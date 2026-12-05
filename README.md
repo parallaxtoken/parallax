@@ -10,7 +10,7 @@
 </p>
 
 > **Live Web App:** [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app)  
-> **Honest Network Status:** Live Mainnet market pricing (Jupiter Solana xStocks, LI.FI Base→BSC bStocks, Binance Web3, Circle Iris fees) + live **Stellar Testnet** Soroban v27 contracts ([`.deployments/testnet.json`](.deployments/testnet.json)). Stellar Mainnet & destination CCTP receiver contracts are pending audit & Mainnet deployment ([`.deployments/mainnet.json`](.deployments/mainnet.json)).
+> **Honest Network Status:** Live **Stellar Mainnet** Soroban v27 contracts (`ParallaxCctpEntry` wired to Circle Mainnet CCTP V2 + `ParallaxRouter`) and **Base Mainnet** (`ParallaxCctpReceiver` + `WrapperRegistry`) are deployed and verified ([`.deployments/mainnet.json`](.deployments/mainnet.json)), alongside live Mainnet market quotes (Jupiter Solana xStocks, LI.FI Base→BSC bStocks, Binance Web3, Circle Iris fees) and full Stellar Testnet sandbox contracts ([`.deployments/testnet.json`](.deployments/testnet.json)).
 
 <p align="center">
   <b>Wrappers quote. Shares decide.</b><br />
@@ -57,6 +57,7 @@ flowchart LR
 
 ### Deployed & Live Today
 - **Web App (`apps/web`):** Live on Vercel Production (`sin1`, Node 22.x) at [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app) — Home (`/`), Shelf (`/app`), Stock Buy (`/app/t/[ticker]`), Docs (`/docs`), Claim Recovery (`/app/claim`).
+- **Stellar Mainnet Soroban v27 (LIVE — Circle CCTP V2):** `ParallaxCctpEntry` (`CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`, wired to live Circle Mainnet CCTP V2 `CAE2G5Z7...NFTXL` with Solana, Base, Arbitrum, and X Layer domains enabled) & `ParallaxRouter` (`CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`) — see [`.deployments/mainnet.json`](.deployments/mainnet.json).
 - **Stellar Testnet Soroban v27 Contracts (6/6 deployed):** `ParallaxBook`, `WrapperRegistry`, `ParallaxRouter`, `ParallaxOracle`, `ParallaxCctpEntry`, `MockCctpMessenger` — see [`.deployments/testnet.json`](.deployments/testnet.json).
 - **Dedicated Supabase Postgres (`ap-southeast-1`):** 5 RLS tables migrated (`quotes`, `keeper_actions`, `orders_cache`, `sessions`, `cctp_transfers`).
 - **Convex Cloud (Production):** Live `irisBudget` serializable rate-limiter and `cctpTransfers` transfer log.
@@ -66,9 +67,9 @@ flowchart LR
 - **Legacy BSC Mainnet Contracts:** `ParallaxBook.sol` (`0xa440a217B64c01659A1c911b795371C3C2e1A13e`) & `WrapperRegistry.sol` (`0xdDf50D8e6C4283eAD3A28878AF2bb604c1F6B2ea`).
 
 ### Pending to Be Deployed
-- **Stellar Mainnet Soroban Deployment:** Audit + Mainnet deployment of all Soroban contracts (`ParallaxCctpEntry` wired to real Circle Mainnet CCTP V2 TokenMessenger instead of `MockCctpMessenger`).
-- **Solana Mainnet Execution:** Using **Option B** (direct CCTP USDC delivery + client-signed Jupiter swap — \$0 program rent); optional custom Anchor forwarder (`contracts/solana/`) ready whenever 1-click automated CPI is desired.
-- **Mainnet Environment Flip:** Flip `STELLAR_NETWORK=mainnet` and `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` once Stellar Mainnet contracts are live.
+- **Vercel Mainnet Environment Flip:** Flip `STELLAR_NETWORK=mainnet` / `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` and set Mainnet contract IDs in Vercel once ready to switch live frontend execution from Testnet preview to Mainnet.
+- **Solana Mainnet Execution:** Live via **Option B** (direct CCTP USDC + 1-click Phantom/Solflare Jupiter Swap API — \$0 program rent); optional custom Anchor forwarder (`contracts/solana/`) ready whenever automated CPI is desired.
+- **Phase 3 Stellar Mainnet Contracts (`ParallaxBook`, `WrapperRegistry`, `ParallaxOracle`):** Pending third-party audit & regulated RWA issuer onboarding on Stellar Mainnet.
 - **Custom Domain & Hosted Stellar Keeper Daemon:** Custom production domain + always-on Stellar keeper service for Phase 3 native standing orders.
 - **Phase 3 Native & 1:1 Pegged Stocks on Stellar:** Vault-backed Proof-of-Reserve pegged SACs + regulated RWA issuer onboarding on Stellar Mainnet.
 

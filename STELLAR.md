@@ -31,7 +31,10 @@
   - `MockCctpMessenger`: `CBNVUPC44B2JWP3MUSC2VIGRLT2WA6EM4L657HCTXISVFIQ33XMURETI`
   - `Native XLM SAC`: `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
   - `Circle Testnet USDC SAC`: `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`
-- **Stellar Mainnet (Pending):** [`.deployments/mainnet.json`](.deployments/mainnet.json) intentionally leaves contract IDs blank until security audit sign-off and Mainnet CCTP receiver deployment.
+- **Stellar Mainnet (Live — Cross-Chain Core):** Recorded in [`.deployments/mainnet.json`](.deployments/mainnet.json):
+  - `ParallaxCctpEntry`: `CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3` (wired to live Circle Mainnet CCTP V2 `CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL` & Circle Mainnet USDC `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75`; Solana `5`, Base `6`, Arbitrum `3`, X Layer `37` enabled)
+  - `ParallaxRouter`: `CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`
+  - Phase 3 Native Orderbook (`ParallaxBook`, `WrapperRegistry`, `ParallaxOracle`): pending audit & native RWA issuer launch.
 
 ---
 

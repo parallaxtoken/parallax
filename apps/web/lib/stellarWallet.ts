@@ -24,15 +24,21 @@ export function isMainnetMode(): boolean {
 }
 
 export function getRpcUrl(): string {
-  return process.env.NEXT_PUBLIC_STELLAR_RPC_URL || STELLAR_TESTNET.rpcUrl;
+  if (process.env.NEXT_PUBLIC_STELLAR_RPC_URL) return process.env.NEXT_PUBLIC_STELLAR_RPC_URL;
+  return isMainnetMode() ? 'https://mainnet.sorobanrpc.com' : STELLAR_TESTNET.rpcUrl;
 }
 
 export function getHorizonUrl(): string {
-  return STELLAR_TESTNET.horizonUrl;
+  return isMainnetMode() ? 'https://horizon.stellar.org' : STELLAR_TESTNET.horizonUrl;
 }
 
 export function getNetworkPassphrase(): string {
-  return STELLAR_TESTNET.networkPassphrase;
+  if (process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE) {
+    return process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE;
+  }
+  return isMainnetMode()
+    ? 'Public Global Stellar Network ; September 2015'
+    : STELLAR_TESTNET.networkPassphrase;
 }
 
 /** Reads an already-created Instant Testnet Wallet from localStorage (never active on Mainnet). */

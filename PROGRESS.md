@@ -49,6 +49,7 @@ None that stop the build. The items above need an account action by the owner.
 - **Dedicated Supabase Postgres (`ap-southeast-1`):** `ewydshkdltafpfsmcvky.supabase.co` with 5 RLS tables migrated (`quotes`, `keeper_actions`, `orders_cache`, `sessions`, `cctp_transfers`).
 - **Convex Cloud Production:** `dazzling-boar-933.convex.cloud` running `irisBudget` serializable rate-limiter and `cctpTransfers` log.
 - **Live Authenticated External APIs (`HTTP 200` on Vercel `sin1`):** Circle Iris (`/api/circle-health`), Jupiter Solana Mainnet (9 flagship xStocks), LI.FI (Base→BSC bStocks), Binance Web3 (21 chains via `/api/binance/chains`), CoinGecko/Pyth XLM.
+- **Stellar Mainnet Soroban v27 (LIVE):** `ParallaxCctpEntry` (`CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`, wired to live Circle Mainnet CCTP V2 `CAE2G5Z7...NFTXL` with Solana/Base/Arbitrum/X Layer domains enabled) and `ParallaxRouter` (`CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`) deployed & quote-verified on Stellar Mainnet (`56.51 XLM` spent).
 - **Base Mainnet CCTP Receiver (LIVE — `chainId 8453`):** `WrapperRegistry` (`0x10fB97e94f31659c706848e70600cfC73CcF2D89`, tx `0xce1e5ddb...`) and `ParallaxCctpReceiver` (`0x341C73CbD8703F57394c62882F490265392d55eF`, tx `0x943d1d46...`) deployed & verified on-chain (LI.FI Diamond + Uniswap SwapRouter02 allowlisted; total gas `0.0000102 ETH`).
 - **Verification:** `620/620` protocol hygiene checks + `92/92` SDK tests + `4/4` Foundry Base CCTP tests + `0` TypeScript errors.
 

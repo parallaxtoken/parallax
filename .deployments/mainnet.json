@@ -2,34 +2,37 @@
   "network": "mainnet",
   "networkPassphrase": "Public Global Stellar Network ; September 2015",
   "rpcUrl": "https://mainnet.sorobanrpc.com",
-  "status": "pending_audit_and_mainnet_deploy",
+  "status": "deployed_live_on_stellar_mainnet",
   "contracts": {
     "parallaxBook": {
       "contractId": "",
       "wasmHash": "",
-      "status": "pending_audit"
+      "status": "pending_phase3"
     },
     "wrapperRegistry": {
       "contractId": "",
       "wasmHash": "",
-      "status": "pending_audit"
+      "status": "pending_phase3"
     },
     "parallaxRouter": {
-      "contractId": "",
-      "wasmHash": "",
-      "status": "pending_audit"
+      "contractId": "CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6",
+      "wasmHash": "9c3a318d73257dcf6d08b20764f2ca28c83e2bb3266c88bf08b4d47839670286",
+      "status": "live"
     },
     "parallaxOracle": {
       "contractId": "",
       "wasmHash": "",
-      "status": "pending_audit"
+      "status": "pending_phase3"
     },
     "parallaxCctpEntry": {
-      "contractId": "",
-      "wasmHash": "",
-      "status": "pending_mainnet_cctp_integration"
+      "contractId": "CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3",
+      "wasmHash": "69b6bbf1858fb2062e05e28d528a9cc38500a817e752c98e7681c71985f83cc3",
+      "status": "live"
     },
-    "usdcSac": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+    "usdcSac": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+    "nativeXlmSac": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+    "circleTokenMessengerMinter": "CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL",
+    "circleMessageTransmitter": "CACMENFFJPJMSDAJQLX4R7K3SFZIW2LJSE3R2UMLGSWHFHS353FVXAZV"
   },
   "destinationReceivers": {
     "baseMainnetCctpReceiver": {
@@ -55,5 +58,7 @@
       "source": "contracts/solana/programs/parallax_cctp_forwarder/src/lib.rs",
       "status": "option_b_active_anchor_program_optional_later"
     }
-  }
+  },
+  "deployedAt": "2026-12-05T15:01:12.399Z",
+  "deployer": "GBJ2MKWKWAJHFINAKUBH2NMV4YAM4KOIC2ZF7U22DDSEXQYRIA2X5AVQ"
 }

@@ -286,7 +286,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     const networkPassphrase = getNetworkPassphrase();
     const routerId =
       process.env.NEXT_PUBLIC_STELLAR_ROUTER_ID || STELLAR_TESTNET.parallaxRouterContractId!;
-    const xlmSac = STELLAR_TESTNET.nativeXlmContractId!;
+    const xlmSac = isMainnetMode()
+      ? 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA'
+      : STELLAR_TESTNET.nativeXlmContractId!;
     const cctpEntryId =
       process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID || STELLAR_TESTNET.parallaxCctpEntryContractId!;
 
@@ -373,7 +375,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       setLegStatus({
         txHash: burnHash,
-        explorerUrl: statusJson.explorerUrl || `https://stellar.expert/explorer/testnet/tx/${burnHash}`,
+        explorerUrl:
+          statusJson.explorerUrl ||
+          `https://stellar.expert/explorer/${isMainnetMode() ? 'public' : 'testnet'}/tx/${burnHash}`,
         steps: statusJson.steps ?? [],
         note: statusJson.iris?.note || 'Stellar burn confirmed on-chain.',
       });
