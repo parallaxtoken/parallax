@@ -143,18 +143,27 @@ export function clearInstantTestnetWallet(): void {
   }
 }
 
+function extractFreighterError(err: unknown, fallback: string): string {
+  if (!err) return fallback;
+  if (typeof err === 'string') return err;
+  if (typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message;
+  }
+  return fallback;
+}
+
 /** Connects Freighter browser extension if installed. */
 export async function connectFreighterWallet(): Promise<ActiveStellarWallet> {
   const freighter = await import('@stellar/freighter-api');
   const connected = await freighter.isConnected();
   if (!connected?.isConnected) {
     throw new Error(
-      'Freighter extension not detected. Install Freighter or click "Use Instant Testnet Wallet" to test immediately with zero extension.'
+      'Freighter extension not detected. Install Freighter (freighter.app) or click "Instant Testnet Wallet" to transact immediately.'
     );
   }
   const access = await freighter.requestAccess();
   if (access?.error || !access?.address) {
-    throw new Error(access?.error || 'Freighter connection rejected.');
+    throw new Error(extractFreighterError(access?.error, 'Freighter connection rejected.'));
   }
   return { publicKey: access.address, mode: 'freighter' };
 }
@@ -182,7 +191,7 @@ export async function signStellarTransactionXdr(
     address: wallet.publicKey,
   });
   if (signed?.error || !signed?.signedTxXdr) {
-    throw new Error(signed?.error || 'Freighter declined signature.');
+    throw new Error(extractFreighterError(signed?.error, 'Freighter declined signature.'));
   }
   return signed.signedTxXdr;
 }

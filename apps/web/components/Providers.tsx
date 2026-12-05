@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { WagmiProvider } from 'wagmi';
 import { getConfig } from '@/lib/wagmi';
+import { StellarWalletProvider } from './StellarWalletProvider';
 
 const theme = lightTheme({ accentColor: '#16130E', accentColorForeground: '#F4EFE5', borderRadius: 'large', fontStack: 'system' });
 
@@ -33,7 +34,9 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <WagmiProvider config={config}>
       <QueryClientProvider client={qc}>
-        <RainbowKitProvider theme={theme} locale="en">{children}</RainbowKitProvider>
+        <RainbowKitProvider theme={theme} locale="en">
+          <StellarWalletProvider>{children}</StellarWalletProvider>
+        </RainbowKitProvider>
       </QueryClientProvider>
     </WagmiProvider>
   );

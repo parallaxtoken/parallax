@@ -17,7 +17,7 @@
   "scripts": {
     "dev": "next dev",
     "convex:dev": "convex dev",
-    "build": "next build",
+    "build": "pnpm --filter @parallax/stellar-sdk build && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
