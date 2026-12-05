@@ -7,6 +7,7 @@ import {
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
   computeCrossChainStockQuote,
+  wrappersFor,
   type DestinationNetworkId,
   type FlagshipStockTicker,
 } from '@parallax/registry';
@@ -17,6 +18,8 @@ export const dynamic = 'force-dynamic';
 
 // Pyth Hermes live XLM/USD feed ID (Crypto.XLM/USD) — 100% free, no API key, no geoblock
 const PYTH_XLM_USD_ID = '0xb7a8eba68a997cd0210c2e1e4ee811ad2d174b3611c22d9ebf16f4cb7e9ba850';
+const BASE_USDC_ADDRESS = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const QUOTE_PREVIEW_EVM = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 
 interface LiveJupiterStockData {
   usdPrice: number;
@@ -128,6 +131,50 @@ async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | nu
   return null;
 }
 
+async function fetchLiveLifiBscQuote(
+  ticker: FlagshipStockTicker,
+  netUsdcAmount: number
+): Promise<{
+  tool: string;
+  symbol: string;
+  tokenAddress: string;
+  outShares: number;
+  executionDurationSec: number;
+  toAmountUsd: number | null;
+} | null> {
+  if (netUsdcAmount < 1) return null;
+  const bstock = wrappersFor(ticker).find((w) => w.issuer === 'BSTOCKS');
+  if (!bstock) return null;
+  const lifiKey = process.env.LIFI_API_KEY;
+  const headers: Record<string, string> = lifiKey ? { 'x-lifi-api-key': lifiKey } : {};
+  const fromAmount = Math.floor(netUsdcAmount * 1_000_000); // 6-dec Base USDC
+
+  try {
+    const url =
+      `https://li.quest/v1/quote?fromChain=8453&toChain=56` +
+      `&fromToken=${BASE_USDC_ADDRESS}&toToken=${bstock.token}` +
+      `&fromAmount=${fromAmount}&fromAddress=${QUOTE_PREVIEW_EVM}`;
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(9_000), cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      tool?: string;
+      estimate?: { toAmount?: string; executionDuration?: number; toAmountUSD?: string };
+    };
+    const toRaw = data.estimate?.toAmount;
+    if (!toRaw) return null;
+    return {
+      tool: data.tool || 'lifi',
+      symbol: bstock.symbol,
+      tokenAddress: bstock.token,
+      outShares: Number(toRaw) / 10 ** bstock.decimals,
+      executionDurationSec: Number(data.estimate?.executionDuration ?? 15),
+      toAmountUsd: data.estimate?.toAmountUSD ? Number(data.estimate.toAmountUSD) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | null> {
   const slot = await acquireIrisBudget(1);
   if (!slot.allowed) return null;
@@ -225,12 +272,22 @@ export async function GET(req: Request) {
     return q;
   });
 
-  // Refine Solana quote with exact live Jupiter AMM swap execution output
+  // Refine Solana (Jupiter) AND BSC (LI.FI Base->BSC bStocks) quotes in parallel with exact live DEX/intent output
   const solQuote = quotes.find((q) => q.networkId === 'solana');
-  const liveSolSwap = solQuote ? await fetchLiveJupiterSwapQuote(ticker, solQuote.netUsdcBridged) : null;
+  const bscQuote = quotes.find((q) => q.networkId === 'bsc');
+  const [liveSolSwap, liveLifiBsc] = await Promise.all([
+    solQuote ? fetchLiveJupiterSwapQuote(ticker, solQuote.netUsdcBridged) : Promise.resolve(null),
+    bscQuote ? fetchLiveLifiBscQuote(ticker, bscQuote.netUsdcBridged) : Promise.resolve(null),
+  ]);
+
   if (solQuote && liveSolSwap) {
     solQuote.estimatedRealShares = liveSolSwap.outShares;
     solQuote.recommendedMinShares = liveSolSwap.outShares * (1 - slippageBps / 10_000);
+  }
+  if (bscQuote && liveLifiBsc) {
+    bscQuote.estimatedRealShares = liveLifiBsc.outShares;
+    bscQuote.recommendedMinShares = liveLifiBsc.outShares * (1 - slippageBps / 10_000);
+    bscQuote.estimatedSeconds = 90 + liveLifiBsc.executionDurationSec;
   }
 
   const isMainnet = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet';
@@ -239,8 +296,8 @@ export async function GET(req: Request) {
     mode: isMainnet ? 'mainnet' : 'testnet',
     honestyNotice: isMainnet
       ? 'Mainnet live pricing and Mainnet CCTP execution.'
-      : 'Live Mainnet market prices (Jupiter + Pyth + Circle Iris). Stellar execution is currently on Testnet (MockCctpMessenger) — no real stocks are bridged until Mainnet flip.',
-    priceSource: 'jupiter-solana-mainnet',
+      : 'Live Mainnet market quotes (Jupiter Solana xStocks + LI.FI Base->BSC bStocks + Circle Iris fees). Stellar execution is currently on Testnet (MockCctpMessenger) — no real stocks are bridged until Mainnet flip.',
+    priceSource: 'jupiter-solana-mainnet+lifi-bsc-mainnet',
     xlmPriceSource: xlmLive?.source ?? 'unused',
     ticker,
     payAsset,
@@ -251,6 +308,7 @@ export async function GET(req: Request) {
       ...stockLive,
       priceImpactPct: liveSolSwap?.priceImpactPct ?? null,
     },
+    liveLifiBscMarket: liveLifiBsc,
     liveCircleFeesUsd: {
       stellarToBase: baseIrisFee,
       stellarToSolana: solIrisFee,

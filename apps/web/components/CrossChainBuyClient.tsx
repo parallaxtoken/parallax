@@ -77,6 +77,14 @@ interface QuoteApiResponse {
     isVerified: boolean;
     priceImpactPct: number | null;
   };
+  liveLifiBscMarket?: {
+    tool: string;
+    symbol: string;
+    tokenAddress: string;
+    outShares: number;
+    executionDurationSec: number;
+    toAmountUsd: number | null;
+  } | null;
   quotes: CrossChainQuoteBreakdown[];
   error?: string;
 }
@@ -749,9 +757,18 @@ export function CrossChainBuyClient() {
                 </div>
                 {quoteData?.liveSolanaMarket && (
                   <div className="flex justify-between">
-                    <dt className="text-muted">Live Solana {quoteData.liveSolanaMarket.symbol} Liquidity</dt>
+                    <dt className="text-muted">Live Jupiter Solana ({quoteData.liveSolanaMarket.symbol})</dt>
                     <dd className="font-mono text-ink">
-                      ${Math.round(quoteData.liveSolanaMarket.liquidityUsd).toLocaleString()}
+                      ${Math.round(quoteData.liveSolanaMarket.liquidityUsd).toLocaleString()} liq
+                    </dd>
+                  </div>
+                )}
+                {quoteData?.liveLifiBscMarket && (
+                  <div className="flex justify-between">
+                    <dt className="text-muted">Live LI.FI Base→BSC ({quoteData.liveLifiBscMarket.symbol})</dt>
+                    <dd className="font-mono text-net">
+                      {quoteData.liveLifiBscMarket.outShares.toFixed(4)} via {quoteData.liveLifiBscMarket.tool} (~
+                      {quoteData.liveLifiBscMarket.executionDurationSec}s)
                     </dd>
                   </div>
                 )}
