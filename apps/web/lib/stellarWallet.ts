@@ -187,29 +187,42 @@ export async function signStellarTransactionXdr(
   return signed.signedTxXdr;
 }
 
-/** Fetches live XLM and pUSDC balances for any Stellar Testnet account via Horizon. */
+export interface StellarAssetHolding {
+  code: string;
+  issuer: string | null;
+  balance: number;
+}
+
+/** Fetches live XLM, USDC, and all detected Stellar assets for any connected account via Horizon. */
 export async function fetchStellarWalletBalances(publicKey: string): Promise<{
   xlm: number;
   usdc: number;
   stocks: Record<string, number>;
+  allAssets: StellarAssetHolding[];
 }> {
   try {
     const res = await fetch(`${getHorizonUrl()}/accounts/${publicKey}`, { cache: 'no-store' });
-    if (!res.ok) return { xlm: 0, usdc: 0, stocks: {} };
+    if (!res.ok) return { xlm: 0, usdc: 0, stocks: {}, allAssets: [] };
     const data = (await res.json()) as {
       balances?: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
     };
     let xlm = 0;
     let usdc = 0;
     const stocks: Record<string, number> = {};
+    const allAssets: StellarAssetHolding[] = [];
     for (const b of data.balances ?? []) {
       const val = Number(b.balance) || 0;
-      if (b.asset_type === 'native') xlm = val;
-      else if (b.asset_code === 'pUSDC' || b.asset_code === 'USDC') usdc += val;
-      else if (b.asset_code) stocks[b.asset_code] = val;
+      if (b.asset_type === 'native') {
+        xlm = val;
+        allAssets.push({ code: 'XLM', issuer: null, balance: val });
+      } else if (b.asset_code) {
+        allAssets.push({ code: b.asset_code, issuer: b.asset_issuer ?? null, balance: val });
+        if (b.asset_code === 'pUSDC' || b.asset_code === 'USDC') usdc += val;
+        else stocks[b.asset_code] = val;
+      }
     }
-    return { xlm, usdc, stocks };
+    return { xlm, usdc, stocks, allAssets };
   } catch {
-    return { xlm: 0, usdc: 0, stocks: {} };
+    return { xlm: 0, usdc: 0, stocks: {}, allAssets: [] };
   }
 }

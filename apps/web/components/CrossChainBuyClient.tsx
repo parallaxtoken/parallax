@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowRight,
   CheckCircle2,
+  Clock,
   ExternalLink,
   Globe,
   RefreshCw,
@@ -33,6 +34,7 @@ import {
 } from '@stellar/stellar-sdk';
 import {
   type ActiveStellarWallet,
+  type StellarAssetHolding,
   clearInstantTestnetWallet,
   connectFreighterWallet,
   createAndFundInstantTestnetWallet,
@@ -45,7 +47,14 @@ import {
 } from '@/lib/stellarWallet';
 import { explainSorobanError } from '@/lib/errors';
 
-const TICKERS = FLAGSHIP_STOCK_TICKERS;
+const CROSS_CHAIN_DESTINATIONS: DestinationNetworkId[] = ['solana', 'bsc', 'base', 'xlayer'];
+
+const RECIPIENT_LABELS: Record<Exclude<DestinationNetworkId, 'stellar'>, string> = {
+  solana: 'Paste your Solana wallet address (Base58)',
+  bsc: 'Paste your Binance / BNB Chain wallet address (0x…)',
+  base: 'Paste your Base wallet address (0x…)',
+  xlayer: 'Paste your X Layer / OKX wallet address (0x…)',
+};
 
 interface QuoteApiResponse {
   ok: boolean;
@@ -72,32 +81,42 @@ interface QuoteApiResponse {
   error?: string;
 }
 
+interface RecipientCheck {
+  valid: boolean;
+  recipientState?: string;
+  note?: string;
+  error?: string;
+}
+
 interface LegStatus {
   txHash: string;
   explorerUrl: string;
   destination: DestinationNetworkId;
   ticker: string;
-  payAsset: 'XLM' | 'USDC';
+  payAsset: string;
   steps: Array<{ id: string; label: string; status: string }>;
   note: string;
 }
 
 export function CrossChainBuyClient() {
   const [wallet, setWallet] = useState<ActiveStellarWallet | null>(null);
-  const [balances, setBalances] = useState<{ xlm: number; usdc: number; stocks: Record<string, number> }>({
-    xlm: 0,
-    usdc: 0,
-    stocks: {},
-  });
+  const [balances, setBalances] = useState<{
+    xlm: number;
+    usdc: number;
+    stocks: Record<string, number>;
+    allAssets: StellarAssetHolding[];
+  }>({ xlm: 0, usdc: 0, stocks: {}, allAssets: [] });
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletMsg, setWalletMsg] = useState<string | null>(null);
 
   const [ticker, setTicker] = useState<FlagshipStockTicker>('NVDA');
-  const [networkId, setNetworkId] = useState<DestinationNetworkId>('solana');
-  const [payAsset, setPayAsset] = useState<'XLM' | 'USDC'>('USDC');
+  const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar'>>('solana');
+  const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>('USDC');
   const [amountStr, setAmountStr] = useState('100');
   const [minSharesStr, setMinSharesStr] = useState('');
-  const [recipient, setRecipient] = useState('9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin');
+  const [recipient, setRecipient] = useState('');
+  const [recipientCheck, setRecipientCheck] = useState<RecipientCheck | null>(null);
+  const [checkingRecipient, setCheckingRecipient] = useState(false);
 
   const [quoteData, setQuoteData] = useState<QuoteApiResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -120,20 +139,28 @@ export function CrossChainBuyClient() {
     }
   }, [refreshBalances]);
 
-  // Adjust default amount & recipient placeholder cleanly when switching payAsset / network
+  // Clear recipient check when network changes so user explicitly pastes the matching chain wallet
   useEffect(() => {
-    if (networkId === 'base' || networkId === 'bsc' || networkId === 'xlayer') {
-      if (!/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
-        setRecipient('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
-      }
-    } else if (networkId === 'solana') {
-      if (/^0x|^G/.test(recipient) || recipient.length < 32) {
-        setRecipient('9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin');
-      }
-    } else if (networkId === 'stellar' && wallet) {
-      setRecipient(wallet.publicKey);
+    setRecipientCheck(null);
+  }, [networkId]);
+
+  // Live recipient validation via /api/recipient (Xebra-style ATA & EVM check before signing)
+  useEffect(() => {
+    const addr = recipient.trim();
+    if (!addr) {
+      setRecipientCheck(null);
+      return;
     }
-  }, [networkId, wallet, recipient]);
+    const timer = setTimeout(() => {
+      setCheckingRecipient(true);
+      fetch(`/api/recipient?network=${networkId}&address=${encodeURIComponent(addr)}`)
+        .then((r) => r.json())
+        .then((d: RecipientCheck) => setRecipientCheck(d))
+        .catch(() => setRecipientCheck(null))
+        .finally(() => setCheckingRecipient(false));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [recipient, networkId]);
 
   useEffect(() => {
     const amt = Number(amountStr);
@@ -230,6 +257,14 @@ export function CrossChainBuyClient() {
       setTxError('Connect Freighter or click "Use Instant Testnet Wallet" first.');
       return;
     }
+    if (!recipient.trim()) {
+      setTxError(`Please ${RECIPIENT_LABELS[networkId].toLowerCase()}.`);
+      return;
+    }
+    if (recipientCheck && !recipientCheck.valid) {
+      setTxError(recipientCheck.error || 'Destination wallet address is invalid for the selected network.');
+      return;
+    }
     const payNum = Number(amountStr);
     const minSharesNum = Number(minSharesStr);
     if (!Number.isFinite(payNum) || payNum <= 0) {
@@ -243,24 +278,20 @@ export function CrossChainBuyClient() {
 
     const routerId =
       process.env.NEXT_PUBLIC_STELLAR_ROUTER_ID || STELLAR_TESTNET.parallaxRouterContractId!;
-    const usdcId = process.env.NEXT_PUBLIC_STELLAR_USDC_ID || STELLAR_TESTNET.usdcContractId;
     const xlmSac = STELLAR_TESTNET.nativeXlmContractId!;
     const cctpEntryId =
       process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID || STELLAR_TESTNET.parallaxCctpEntryContractId!;
-    const bookId =
-      process.env.NEXT_PUBLIC_STELLAR_BOOK_ID || STELLAR_TESTNET.parallaxBookContractId;
 
     setTxBusy(true);
     try {
       let usdcStroopsToSpend: bigint;
 
-      // Step 1: If paying with XLM, swap XLM -> pUSDC on ParallaxRouter first!
       if (payAsset === 'XLM') {
         const xlmStroops = BigInt(Math.round(payNum * 1e7));
-        const xlmUsd = quoteData?.xlmPriceUsd ?? 0.25;
-        const expectedUsdc = BigInt(Math.floor(payNum * xlmUsd * 1e7));
-        const minOut = (expectedUsdc * 95n) / 100n;
-        setTxStep(`Step 1/2: Swapping ${payNum} XLM -> ~${(Number(expectedUsdc) / 1e7).toFixed(2)} pUSDC on Stellar…`);
+        // On Testnet ParallaxRouter quotes at 0.25 pUSDC/XLM; Mainnet uses live Stellar SDEX pathPaymentStrictSend
+        const routerExpected = BigInt(Math.floor(payNum * 0.25 * 1e7));
+        const minOut = (routerExpected * 90n) / 100n;
+        setTxStep(`Step 1/2: Converting ${payNum} XLM -> USDC on Stellar before burn…`);
         await submitSorobanOperation(
           new Contract(routerId).call(
             'swap_asset_to_usdc',
@@ -271,7 +302,7 @@ export function CrossChainBuyClient() {
           ),
           wallet
         );
-        usdcStroopsToSpend = expectedUsdc;
+        usdcStroopsToSpend = routerExpected;
       } else {
         usdcStroopsToSpend = BigInt(Math.round(payNum * 1e7));
       }
@@ -281,62 +312,16 @@ export function CrossChainBuyClient() {
       const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600);
       const minSharesWad = BigInt(Math.round(minSharesNum * 1e6)) * 1_000_000_000_000n;
 
-      // Branch A: Local Stellar Native ParallaxBook execution
-      if (networkId === 'stellar') {
-        setTxStep(`Approving pUSDC and placing share-floor buy order for ${ticker} on Stellar…`);
-        await submitSorobanOperation(
-          new Contract(usdcId).call(
-            'approve',
-            new Address(wallet.publicKey).toScVal(),
-            new Address(bookId).toScVal(),
-            nativeToScVal(usdcStroopsToSpend, { type: 'i128' }),
-            nativeToScVal(latestLedger + 40, { type: 'u32' })
-          ),
-          wallet
-        );
-
-        const placeHash = await submitSorobanOperation(
-          new Contract(bookId).call(
-            'place_buy',
-            new Address(wallet.publicKey).toScVal(),
-            nativeToScVal(ticker, { type: 'symbol' }),
-            nativeToScVal(usdcStroopsToSpend, { type: 'i128' }),
-            nativeToScVal(minSharesWad, { type: 'i128' }),
-            nativeToScVal(deadline, { type: 'u64' }),
-            nativeToScVal(1, { type: 'u32' })
-          ),
-          wallet
-        );
-
-        setLegStatus({
-          txHash: placeHash,
-          explorerUrl: `https://stellar.expert/explorer/testnet/tx/${placeHash}`,
-          destination: 'stellar',
-          ticker,
-          payAsset,
-          steps: [
-            { id: 'order', label: 'Order Placed on Stellar ParallaxBook', status: 'done' },
-            { id: 'floor', label: `Share Floor Locked (>= ${minSharesNum.toFixed(4)} ${ticker})`, status: 'done' },
-            { id: 'fill', label: 'Ready to Fill on Orders Page', status: 'pending' },
-          ],
-          note: 'Your Stellar native buy order is live on ParallaxBook! Open /app/orders to click "Fill & Send Stocks" or let the keeper auto-fill.',
-        });
-        await refreshBalances(wallet.publicKey);
-        return;
-      }
-
-      // Branch B: Cross-Chain Circle CCTP V2 Burn via ParallaxCctpEntry (Base / Solana / BSC)
       const recipientBytes =
         activeSpec.addressKind === 'solana'
           ? encodeSolanaRecipient32(recipient)
           : encodeEvmRecipient32(recipient);
 
-      const forwardFeeStroops = BigInt(Math.round(activeSpec.estimatedForwardFeeUsd * 1e7));
+      const forwardFeeStroops = BigInt(Math.round((activeQuote?.forwardFeeUsd ?? activeSpec.estimatedForwardFeeUsd) * 1e7));
       const maxWrapperFeeStroops = BigInt(
         Math.max(5_000_000, Math.round(((activeQuote?.totalFeeUsd ?? 0.5) + 0.5) * 1e7))
       );
 
-      // Soroban contracttype struct encoding: ScVal::ScvMap with keys sorted alphabetically!
       const reqScVal = xdr.ScVal.scvMap([
         new xdr.ScMapEntry({
           key: xdr.ScVal.scvSymbol('amount'),
@@ -389,15 +374,14 @@ export function CrossChainBuyClient() {
       ]);
 
       setTxStep(
-        `Burning ${(Number(usdcStroopsToSpend) / 1e7).toFixed(2)} USDC on Stellar via Circle CCTP V2 -> ${activeSpec.shortLabel} (${ticker})…`
+        `Burning ${(Number(usdcStroopsToSpend) / 1e7).toFixed(2)} USDC on Stellar -> ${activeSpec.shortLabel} (${ticker})…`
       );
       const burnHash = await submitSorobanOperation(
         new Contract(cctpEntryId).call('buy_stock_cross_chain', reqScVal),
         wallet
       );
 
-      // Query our live CCTP leg tracker API
-      setTxStep('Verifying burn & Circle CCTP V2 attestation status…');
+      setTxStep('Verifying burn & cross-chain status…');
       const statusRes = await fetch(`/api/cctp/status?txHash=${burnHash}`);
       const statusJson = (await statusRes.json()) as {
         explorerUrl?: string;
@@ -411,14 +395,8 @@ export function CrossChainBuyClient() {
         destination: networkId,
         ticker,
         payAsset,
-        steps: statusJson.steps ?? [
-          { id: 'stellar_burn', label: 'Stellar Burn Confirmed (Zero Custody)', status: 'done' },
-          { id: 'circle_attest', label: 'CCTP V2 Burn Proof Verified', status: 'done' },
-          { id: 'destination_fill', label: `${activeSpec.shortLabel} ParallaxBook Share-Floor Ready`, status: 'done' },
-        ],
-        note:
-          statusJson.iris?.note ||
-          'Burn confirmed on Stellar Testnet with zero principal custody on ParallaxCctpEntry.',
+        steps: statusJson.steps ?? [],
+        note: statusJson.iris?.note || 'Stellar burn confirmed on-chain with 0 principal custody.',
       });
 
       await refreshBalances(wallet.publicKey);
@@ -436,40 +414,48 @@ export function CrossChainBuyClient() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-net/30 bg-net/10 px-3 py-1 text-xs font-semibold text-net">
-            <Globe className="size-3.5" /> Xebra-Style Circle CCTP V2 Cross-Chain Rail
+            <Globe className="size-3.5" /> Non-Custodial Xebra-Style Cross-Chain Stock Rail
           </span>
           <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-            Buy Real Tokenized Stocks from Stellar
+            Burn on Stellar. Receive Real Stocks on Any Supported Chain.
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-muted">
-            Pay with <strong>XLM</strong> or <strong>USDC</strong> on Stellar, pick your stock and destination
-            network (<strong>Base</strong>, <strong>Solana xStocks</strong>, <strong>BSC ParallaxBook</strong>, or{' '}
-            <strong>Stellar Native</strong>), and enforce a real-share floor (<code className="font-mono">min_shares</code>)
-            with zero-custody atomic CCTP burns.
+            Connect your Stellar wallet (<strong>USDC</strong>, <strong>XLM</strong>, or any Stellar asset via SDEX),
+            pick your stock and destination network (<strong>Solana</strong>, <strong>Binance / BNB Chain</strong>,{' '}
+            <strong>Base</strong>, or <strong>X Layer</strong>), paste your wallet for that chain, and burn with
+            guaranteed <code className="font-mono">min_shares</code> enforcement. Zero custody.
           </p>
         </div>
-        <Link
-          href="/app/claim"
-          className="inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-card px-4 py-2 text-xs font-semibold text-ink hover:border-net"
-        >
-          <ShieldCheck className="size-4 text-net" /> Stuck Transfer? Open /app/claim
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/app/stellar-coming-soon"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-ink hover:border-amber-500/60"
+          >
+            <Clock className="size-3.5 text-amber-600" /> Native Stocks on Stellar: Coming Soon
+          </Link>
+          <Link
+            href="/app/claim"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-card px-4 py-2 text-xs font-semibold text-ink hover:border-net"
+          >
+            <ShieldCheck className="size-4 text-net" /> /app/claim Recovery
+          </Link>
+        </div>
       </div>
 
       {/* Honesty Notice Banner */}
       {quoteData?.honestyNotice && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-ink">
-          <strong>Live Pricing &amp; Network Status:</strong> {quoteData.honestyNotice}
+          <strong>Live Pricing &amp; Execution Status:</strong> {quoteData.honestyNotice}
         </div>
       )}
 
-      {/* Wallet Bar — Works WITH OR WITHOUT Freighter! */}
-      <section className="rounded-2xl border border-hairline bg-card p-5 shadow-sm">
+      {/* Wallet Bar — Auto-detects all Stellar coins in user's wallet */}
+      <section className="rounded-2xl border border-hairline bg-card p-5 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted">
               <Wallet className="size-4 text-net" />
-              Stellar Signer ({isMainnetMode() ? 'Mainnet' : 'Testnet Ready'})
+              Source Stellar Wallet ({isMainnetMode() ? 'Mainnet' : 'Testnet'})
             </div>
             {wallet ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -477,19 +463,12 @@ export function CrossChainBuyClient() {
                   {wallet.publicKey.slice(0, 8)}…{wallet.publicKey.slice(-6)}
                 </span>
                 <span className="rounded-full bg-net/15 px-2.5 py-0.5 text-xs font-medium text-net">
-                  {wallet.mode === 'instant-testnet' ? 'Instant Testnet Browser Wallet' : 'Freighter'}
-                </span>
-                <span className="rounded-full bg-canvas px-2.5 py-0.5 font-mono text-xs text-ink">
-                  {balances.xlm.toFixed(2)} XLM
-                </span>
-                <span className="rounded-full bg-canvas px-2.5 py-0.5 font-mono text-xs text-ink">
-                  {balances.usdc.toFixed(2)} pUSDC
+                  {wallet.mode === 'instant-testnet' ? 'Instant Testnet Wallet' : 'Freighter'}
                 </span>
               </div>
             ) : (
               <p className="text-sm text-muted">
-                No Freighter extension installed? Click <strong>Instant Testnet Wallet</strong> to generate and
-                auto-fund a real Stellar Testnet wallet in 1 click.
+                Connect Freighter—or click <strong>Instant Testnet Wallet</strong> to test immediately without an extension.
               </p>
             )}
             {walletMsg && <p className="text-xs text-net">{walletMsg}</p>}
@@ -507,7 +486,7 @@ export function CrossChainBuyClient() {
                 {walletBusy
                   ? 'Setting up…'
                   : wallet?.mode === 'instant-testnet'
-                    ? 'Top-Up / Refresh Instant Wallet'
+                    ? 'Top-Up / Refresh'
                     : 'Use Instant Testnet Wallet (No Freighter)'}
               </button>
             )}
@@ -524,7 +503,7 @@ export function CrossChainBuyClient() {
                 type="button"
                 onClick={() => refreshBalances(wallet.publicKey)}
                 className="inline-flex items-center gap-1 rounded-xl border border-hairline bg-canvas px-3 py-2.5 text-xs text-muted hover:text-ink"
-                title="Refresh balances"
+                title="Refresh Stellar balances"
               >
                 <RefreshCw className="size-3.5" />
               </button>
@@ -535,7 +514,7 @@ export function CrossChainBuyClient() {
                 onClick={() => {
                   clearInstantTestnetWallet();
                   setWallet(null);
-                  setBalances({ xlm: 0, usdc: 0, stocks: {} });
+                  setBalances({ xlm: 0, usdc: 0, stocks: {}, allAssets: [] });
                   setWalletMsg(null);
                 }}
                 className="rounded-xl px-2.5 py-2 text-xs text-muted hover:text-red-500"
@@ -545,19 +524,35 @@ export function CrossChainBuyClient() {
             )}
           </div>
         </div>
+
+        {/* Detected Stellar Coins Strip */}
+        {wallet && balances.allAssets.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
+            <span className="text-[11px] font-medium text-muted">Detected Stellar Coins:</span>
+            {balances.allAssets
+              .filter((a) => a.balance > 0)
+              .map((a) => (
+                <span
+                  key={`${a.code}:${a.issuer ?? 'native'}`}
+                  className="rounded-full border border-hairline bg-canvas px-2.5 py-0.5 font-mono text-[11px] text-ink"
+                >
+                  {a.balance.toFixed(2)} {a.code}
+                </span>
+              ))}
+          </div>
+        )}
       </section>
 
-      {/* Main Grid: Order Builder + Side-by-Side Network Quotes */}
+      {/* Main Grid: Pure Non-Custodial Cross-Chain Form + Live Quote */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Buy Form */}
         <section className="lg:col-span-7 rounded-2xl border border-hairline bg-card p-6 shadow-sm space-y-5">
           {/* 1. Pick Stock */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-2">
-              1. Pick Flagship Stock (9 Verified Liquid Tickers)
+              1. Pick Stock (9 Verified Liquid Mainnet Tickers)
             </label>
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-              {TICKERS.map((t) => (
+              {FLAGSHIP_STOCK_TICKERS.map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -574,13 +569,13 @@ export function CrossChainBuyClient() {
             </div>
           </div>
 
-          {/* 2. Select Destination Network */}
+          {/* 2. Select Destination Network (Strictly Cross-Chain — Stellar Native is separate Coming Soon) */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-2">
-              2. Select Destination Network (Where You Want Your Stock Delivered)
+              2. Select Destination Network (Where You Want Your Stock)
             </label>
             <div className="grid gap-2 sm:grid-cols-2">
-              {(['solana', 'base', 'xlayer', 'bsc', 'stellar'] as DestinationNetworkId[]).map((id) => {
+              {CROSS_CHAIN_DESTINATIONS.map((id) => {
                 const spec = DESTINATION_NETWORKS[id];
                 const q = quoteData?.quotes.find((x) => x.networkId === id);
                 const selected = networkId === id;
@@ -588,7 +583,7 @@ export function CrossChainBuyClient() {
                   <button
                     key={id}
                     type="button"
-                    onClick={() => setNetworkId(id)}
+                    onClick={() => setNetworkId(id as Exclude<DestinationNetworkId, 'stellar'>)}
                     className={`rounded-xl border p-3.5 text-left transition ${
                       selected
                         ? 'border-net bg-net/10 ring-1 ring-net/40'
@@ -613,14 +608,40 @@ export function CrossChainBuyClient() {
             </div>
           </div>
 
-          {/* 3. Pay With XLM or USDC */}
-          <div className="grid gap-4 sm:grid-cols-2">
+          {/* 3. Paste Destination Wallet Address (Validated Live by /api/recipient) */}
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-2">
+              3. {RECIPIENT_LABELS[networkId]}
+            </label>
+            <input
+              type="text"
+              value={recipient}
+              onChange={(e) => setRecipient(e.target.value)}
+              placeholder={activeSpec.addressPlaceholder}
+              className="w-full rounded-xl border border-hairline bg-canvas px-4 py-3 font-mono text-xs text-ink outline-none focus:border-net"
+            />
+            {checkingRecipient && (
+              <p className="mt-1.5 text-[11px] text-muted">Validating destination wallet address…</p>
+            )}
+            {recipientCheck && !checkingRecipient && (
+              <p
+                className={`mt-1.5 text-[11px] ${
+                  recipientCheck.valid ? 'text-net' : 'text-red-500 font-medium'
+                }`}
+              >
+                {recipientCheck.valid ? `✓ ${recipientCheck.note}` : `✗ ${recipientCheck.error}`}
+              </p>
+            )}
+          </div>
+
+          {/* 4. Pay With Stellar Coin + Amount + Share Floor */}
+          <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-2">
-                3. Pay With (On Stellar)
+                4. Burn Asset on Stellar
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                {(['XLM', 'USDC'] as const).map((asset) => (
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['USDC', 'XLM'] as const).map((asset) => (
                   <button
                     key={asset}
                     type="button"
@@ -628,7 +649,7 @@ export function CrossChainBuyClient() {
                       setPayAsset(asset);
                       setAmountStr(asset === 'XLM' ? '400' : '100');
                     }}
-                    className={`rounded-xl border py-2.5 text-sm font-semibold transition ${
+                    className={`rounded-xl border py-2.5 text-xs font-semibold transition ${
                       payAsset === asset
                         ? 'border-net bg-net/10 text-net'
                         : 'border-hairline bg-canvas text-ink'
@@ -650,16 +671,13 @@ export function CrossChainBuyClient() {
                 step="any"
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
-                className="w-full rounded-xl border border-hairline bg-canvas px-4 py-2.5 font-mono text-sm text-ink outline-none focus:border-net"
+                className="w-full rounded-xl border border-hairline bg-canvas px-3 py-2.5 font-mono text-sm text-ink outline-none focus:border-net"
               />
             </div>
-          </div>
 
-          {/* 4. Parallax Share Floor + Recipient */}
-          <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-2">
-                4. Min Real {ticker} Shares (Parallax Floor)
+                Min Real {ticker} Shares
               </label>
               <input
                 type="number"
@@ -667,35 +685,11 @@ export function CrossChainBuyClient() {
                 step="0.0001"
                 value={minSharesStr}
                 onChange={(e) => setMinSharesStr(e.target.value)}
-                className="w-full rounded-xl border border-hairline bg-canvas px-4 py-2.5 font-mono text-sm text-ink outline-none focus:border-net"
+                className="w-full rounded-xl border border-hairline bg-canvas px-3 py-2.5 font-mono text-sm text-ink outline-none focus:border-net"
               />
-              <p className="mt-1 text-[11px] text-muted">
-                Enforced on-chain in WAD (<code className="font-mono">min_shares_wad</code>). Never blindly accepts drifted wrappers.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-2">
-                5. Recipient Wallet on {activeSpec.shortLabel}
-              </label>
-              <input
-                type="text"
-                value={recipient}
-                onChange={(e) => setRecipient(e.target.value)}
-                placeholder={activeSpec.addressPlaceholder}
-                className="w-full rounded-xl border border-hairline bg-canvas px-3 py-2.5 font-mono text-xs text-ink outline-none focus:border-net"
-              />
-              <p className="mt-1 text-[11px] text-muted">
-                {activeSpec.addressKind === 'evm'
-                  ? '20-byte EVM address (0x…) left-padded for CCTP V2.'
-                  : activeSpec.addressKind === 'solana'
-                    ? '32-byte Base58 Solana public key.'
-                    : 'Your Stellar G… account.'}
-              </p>
             </div>
           </div>
 
-          {/* Error / Status */}
           {txError && (
             <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -705,16 +699,16 @@ export function CrossChainBuyClient() {
 
           <button
             type="button"
-            disabled={txBusy || !wallet}
+            disabled={txBusy || !wallet || (recipientCheck !== null && !recipientCheck.valid)}
             onClick={handleExecute}
             className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-5 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:opacity-90 disabled:opacity-50"
           >
             {txBusy ? (
-              <span>{txStep || 'Signing & submitting on Stellar…'}</span>
+              <span>{txStep || 'Signing & burning on Stellar…'}</span>
             ) : (
               <>
                 <span>
-                  Pay {amountStr} {payAsset} → Buy {ticker} on {activeSpec.shortLabel}
+                  Burn {amountStr} {payAsset} on Stellar → Receive {ticker} on {activeSpec.shortLabel}
                 </span>
                 <ArrowRight className="size-4" />
               </>
@@ -722,12 +716,12 @@ export function CrossChainBuyClient() {
           </button>
         </section>
 
-        {/* Right: Live Quote Breakdown + Side-by-Side Comparison + Leg Tracker */}
+        {/* Right: Live Quote + Leg Status + Separate "Coming Soon on Stellar" Card */}
         <aside className="lg:col-span-5 space-y-5">
           <div className="rounded-2xl border border-hairline bg-card p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold text-ink">
-                Route &amp; Share-Floor Summary ({activeSpec.shortLabel})
+                Live Cross-Chain Quote ({activeSpec.shortLabel})
               </h2>
               {quoteLoading && <span className="text-xs text-muted">Updating…</span>}
             </div>
@@ -738,12 +732,12 @@ export function CrossChainBuyClient() {
                   <dd className="font-mono text-ink">${activeQuote.usdcEquivalent.toFixed(2)} USDC</dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-muted">Circle CCTP Forward Fee</dt>
-                  <dd className="font-mono text-ink">${activeQuote.forwardFeeUsd.toFixed(2)}</dd>
+                  <dt className="text-muted">Live Circle CCTP Forward Fee</dt>
+                  <dd className="font-mono text-ink">${activeQuote.forwardFeeUsd.toFixed(4)}</dd>
                 </div>
                 <div className="flex justify-between">
                   <dt className="text-muted">Parallax Protocol Fee (25 bps)</dt>
-                  <dd className="font-mono text-ink">${activeQuote.wrapperFeeUsd.toFixed(2)}</dd>
+                  <dd className="font-mono text-ink">${activeQuote.wrapperFeeUsd.toFixed(4)}</dd>
                 </div>
                 <div className="flex justify-between border-t border-hairline pt-2 font-semibold">
                   <dt className="text-ink">Net USDC Burned (10-stroop exact)</dt>
@@ -758,14 +752,12 @@ export function CrossChainBuyClient() {
                     <dt className="text-muted">Live Solana {quoteData.liveSolanaMarket.symbol} Liquidity</dt>
                     <dd className="font-mono text-ink">
                       ${Math.round(quoteData.liveSolanaMarket.liquidityUsd).toLocaleString()}
-                      {quoteData.liveSolanaMarket.priceImpactPct !== null &&
-                        ` (${quoteData.liveSolanaMarket.priceImpactPct.toFixed(3)}% impact)`}
                     </dd>
                   </div>
                 )}
                 <div className="flex justify-between">
                   <dt className="text-muted">Contract Principal Custody</dt>
-                  <dd className="font-mono text-net">0.00 USDC (Invariant T1)</dd>
+                  <dd className="font-mono text-net">0.00 USDC (Non-Custodial)</dd>
                 </div>
               </dl>
             )}
@@ -776,7 +768,7 @@ export function CrossChainBuyClient() {
             <div className="rounded-2xl border border-net/40 bg-net/5 p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold uppercase tracking-wider text-net">
-                  Live Cross-Chain Proof Confirmed
+                  Stellar Burn Receipt
                 </span>
                 <a
                   href={legStatus.explorerUrl}
@@ -792,33 +784,46 @@ export function CrossChainBuyClient() {
                 {legStatus.steps.map((s) => (
                   <div key={s.id} className="flex items-center gap-2 text-xs text-ink">
                     <CheckCircle2
-                      className={`size-4 shrink-0 ${s.status === 'done' ? 'text-net' : 'text-muted'}`}
+                      className={`size-4 shrink-0 ${
+                        s.status === 'done'
+                          ? 'text-net'
+                          : s.status === 'simulated'
+                            ? 'text-amber-500'
+                            : 'text-muted'
+                      }`}
                     />
-                    <span>{s.label}</span>
+                    <span>
+                      {s.label}{' '}
+                      <span className="font-mono text-[10px] uppercase text-muted">({s.status})</span>
+                    </span>
                   </div>
                 ))}
               </div>
               <p className="text-[11px] text-muted">{legStatus.note}</p>
-              <Link
-                href="/app/claim"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-net hover:underline"
-              >
-                Inspect in /app/claim recovery tool <ArrowRight className="size-3" />
-              </Link>
             </div>
           )}
 
-          {/* Phase-3 Roadmap Callout */}
-          <div className="rounded-2xl border border-hairline bg-card p-5 space-y-2">
-            <div className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Roadmap — Phase 3: Native &amp; Pegged Stellar Stocks
+          {/* SEPARATE "COMING SOON ON STELLAR" CARD */}
+          <div className="rounded-2xl border border-amber-500/30 bg-card p-5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-ink">
+                Native &amp; Pegged Stocks on Stellar
+              </span>
+              <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
+                Coming Soon on Stellar
+              </span>
             </div>
             <p className="text-xs text-muted">
-              Today Parallax unlocks liquid stocks on Base, Solana, and BSC directly from Stellar via Circle CCTP V2.
-              Next on our roadmap: vault-backed 1:1 pegged Stellar stock receipts (verified via{' '}
-              <code className="font-mono">ParallaxOracle</code> SEP-40 Proof-of-Reserve) and compliance-preserving
-              native RWA bridging so stocks live directly inside Stellar wallets.
+              Kept strictly separate from our non-custodial cross-chain rail: holding pegged or issuer-native
+              tokenized stocks directly inside your Stellar wallet is on our Phase-3 roadmap once regulated
+              compliance-preserving Stellar RWA liquidity matures.
             </p>
+            <Link
+              href="/app/stellar-coming-soon"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-net hover:underline"
+            >
+              View Stellar Native Roadmap <ArrowRight className="size-3" />
+            </Link>
           </div>
         </aside>
       </div>

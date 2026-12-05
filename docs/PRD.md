@@ -198,6 +198,7 @@ Because deep tokenized equity liquidity currently concentrates on **Base**, **So
    - **Solana (1-hop CCTP Domain 5):** Routes via Circle Forwarding Service into xStocks (`NVDAx`, `AAPLx`, `TSLAx`, `MSFTx`).
    - **BSC (2-hop CCTP → Base → Intent Solver):** Settles on Parallax's live BSC Mainnet `ParallaxBook` (`0xa440a217B64c01659A1c911b795371C3C2e1A13e`, 75 wrappers).
    - **Permissionless Recovery (`/app/claim`):** Users inspect any Stellar burn hash and recover 100% of native USDC if Circle Forwarding stalls or a share floor is not met.
-3. **Phase-3 Roadmap — Native & Pegged Stocks on Stellar:**
+3. **Phase-3 Roadmap — Coming Soon on Stellar (Native & Pegged Stocks, Kept Separate from Cross-Chain Rail):**
+   - Explicitly badged **`Coming Soon on Stellar`** on its own dedicated page (`/app/stellar-coming-soon`) so the non-custodial cross-chain rail (`/app/bridge`) stays pure and unambiguous.
    - **Vault-Backed Pegged SACs:** Regulated/multisig vault holds exact underlying stocks purchased via `ParallaxBook`, publishes cryptographic Proof-of-Reserve + live `shares_per_token` to `ParallaxOracle` (SEP-40), and mints 1:1 redeemable pegged Stellar stock tokens.
    - **Compliance-Preserving Native Bridging:** Partner with RWA issuers (Backed, Ondo, Franklin, Centrifuge) via Axelar ITS / LayerZero OFT + SEP-57 / ERC-3643 to bring native stocks with issuer controls directly into Soroban `ParallaxBook`.
