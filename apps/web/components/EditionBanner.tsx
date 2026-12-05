@@ -10,7 +10,9 @@ interface SessionPayload {
   degraded: { kind: string } | null;
 }
 
-/** Market-clock theme: the paper edition while New York trades, the night edition while it is closed. */
+const THEME_KEY = 'parallax_theme_v1';
+
+/** Subtle market-session status line; respects manual light/dark theme toggle. */
 export function EditionBanner() {
   const [s, setS] = useState<SessionPayload | null>(null);
   useEffect(() => {
@@ -27,24 +29,36 @@ export function EditionBanner() {
       clearInterval(t);
     };
   }, []);
+
   useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(THEME_KEY);
+      if (saved === 'day' || saved === 'night') {
+        document.documentElement.dataset.edition = saved;
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
     const night = s ? !['REGULAR', 'PRE', 'POST'].includes(s.session) : false;
     document.documentElement.dataset.edition = night ? 'night' : 'day';
   }, [s]);
 
-  if (!s) return <div className="mx-auto mt-4 h-5 w-[min(1180px,calc(100%-24px))]" aria-hidden />;
+  if (!s) return <div className="mx-auto mt-3 h-4 w-[min(1180px,calc(100%-24px))]" aria-hidden />;
   const closed = !['REGULAR', 'PRE', 'POST', 'OVERNIGHT'].includes(s.session);
   const text = s.degraded
-    ? 'Market status unavailable: the data source did not answer. Orders are still on-chain.'
+    ? null
     : s.session === 'CORPORATE_ACTION'
-      ? 'A corporate action is in progress on this stock. Fills are paused by the issuer.'
+      ? 'Corporate action in progress.'
       : closed
-        ? `New York closed ${hoursAgo(s.referenceAgeSec)}. Your orders are still being watched.`
+        ? `US markets closed (${hoursAgo(s.referenceAgeSec)}) · Cross-chain swaps live 24/7`
         : s.session === 'OVERNIGHT'
-          ? 'Overnight session. Equity feeds are live; liquidity is thin.'
-          : `New York is open (${s.session.toLowerCase()}).`;
+          ? 'US overnight session · Cross-chain swaps live'
+          : `US markets open (${s.session.toLowerCase()})`;
+
+  if (!text) return <div className="mx-auto mt-3 h-2 w-[min(1180px,calc(100%-24px))]" aria-hidden />;
   return (
-    <p className="mx-auto mt-4 w-[min(1180px,calc(100%-24px))] px-2 text-center font-mono text-xs text-graphite" role="status">
+    <p className="mx-auto mt-3 w-[min(1180px,calc(100%-24px))] px-2 text-center font-mono text-xs text-graphite" role="status">
       {text}
     </p>
   );

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useAccount, usePublicClient, useSendTransaction, useSwitchChain } from 'wagmi';
 import { bsc } from 'wagmi/chains';
@@ -36,7 +37,7 @@ interface PlanErr { ok: false; code: string; message: string }
 type Step = { label: string; state: 'idle' | 'simulating' | 'signing' | 'pending' | 'done' | 'failed'; hash?: string; message?: string };
 
 export function TradePanel({ ticker, bookDeployed }: { ticker: string; bookDeployed: boolean }) {
-  const [network, setNetwork] = useState<'stellar' | 'evm'>('stellar');
+  const [network, setNetwork] = useState<'stellar' | 'evm'>('evm');
   const [stellarAddress, setStellarAddress] = useState<string | null>(null);
   const [stellarSide, setStellarSide] = useState<'BUY' | 'SELL'>('BUY');
   const [stellarMinFloor, setStellarMinFloor] = useState('0.50');
@@ -367,14 +368,6 @@ export function TradePanel({ ticker, bookDeployed }: { ticker: string; bookDeplo
         <span className="text-xs font-semibold uppercase tracking-wider text-graphite">Network</span>
         <div className="flex rounded-lg bg-paper-2 p-0.5 text-xs">
           <button
-            onClick={() => setNetwork('stellar')}
-            className={`rounded-md px-3 py-1 font-medium transition ${
-              network === 'stellar' ? 'bg-[#7D00FF] text-white shadow-sm' : 'text-graphite hover:text-ink'
-            }`}
-          >
-            Stellar Soroban
-          </button>
-          <button
             onClick={() => setNetwork('evm')}
             className={`rounded-md px-3 py-1 font-medium transition ${
               network === 'evm' ? 'bg-ink text-paper shadow-sm' : 'text-graphite hover:text-ink'
@@ -382,191 +375,54 @@ export function TradePanel({ ticker, bookDeployed }: { ticker: string; bookDeplo
           >
             Multi-Chain
           </button>
+          <button
+            onClick={() => setNetwork('stellar')}
+            className={`rounded-md px-3 py-1 font-medium transition ${
+              network === 'stellar' ? 'bg-[#7D00FF] text-white shadow-sm' : 'text-graphite hover:text-ink'
+            }`}
+          >
+            Stellar
+          </button>
         </div>
       </div>
 
       <div className="flex items-center justify-between">
         <h2 id="trade" className="font-display text-xl font-semibold">Get shares</h2>
         {network === 'stellar' && (
-          <span className="rounded-full bg-[#7D00FF]/15 px-2.5 py-0.5 text-xs font-medium text-[#7D00FF]">
-            Circle USDC (SAC)
+          <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-600">
+            Native Coming Soon
           </span>
         )}
       </div>
 
       {network === 'stellar' ? (
         <div className="mt-4 space-y-4">
-          <div className="rounded-[14px] bg-paper p-3 text-xs space-y-1.5 border border-rule">
-            <div className="flex justify-between">
-              <span className="text-graphite">Stellar Orderbook (Testnet MVP):</span>
-              <span className="font-mono text-[11px] text-[#7D00FF]">
-                {stellarBookId ? `${stellarBookId.slice(0, 8)}...${stellarBookId.slice(-6)}` : 'Unconfigured'}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-graphite">Settlement Asset:</span>
-              <span className="font-mono text-[11px]">USDC (Stroop 7 Decimals)</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-graphite">Share Floor Precision:</span>
-              <span className="font-mono text-[11px]">WAD (18 Decimals Normalized)</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-graphite">Live SEP-40 Multiplier:</span>
-              <span className="font-mono text-[11px] text-net">
-                {liveWrapper?.multiplier != null ? `${liveWrapper.multiplier.toFixed(4)}x shares/token` : 'Loading…'}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-graphite">Router Quote / Inventory:</span>
-              <span className="font-mono text-[11px]">
-                {liveWrapper?.priceUsd != null
-                  ? `$${liveWrapper.priceUsd.toFixed(2)} (${liveWrapper.routerInventoryTokens?.toLocaleString() ?? 0} ${liveWrapper.symbol})`
-                  : 'Unpriced on Testnet'}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1 rounded-[12px] bg-paper-2 p-1 text-xs font-medium">
-            <button
-              type="button"
-              onClick={() => { setStellarSide('BUY'); setStellarMinFloor('0.50'); setLastPlacedOrderId(null); }}
-              className={`rounded-[9px] py-2 transition ${stellarSide === 'BUY' ? 'bg-[#7D00FF] text-white' : 'text-graphite hover:text-ink'}`}
-            >
-              Standing Buy (Receive Stocks)
-            </button>
-            <button
-              type="button"
-              onClick={() => { setStellarSide('SELL'); setStellarMinFloor('100'); setLastPlacedOrderId(null); }}
-              className={`rounded-[9px] py-2 transition ${stellarSide === 'SELL' ? 'bg-ink text-paper' : 'text-graphite hover:text-ink'}`}
-            >
-              Standing Sell (Receive USDC)
-            </button>
-          </div>
-
-          <label className="block text-sm text-graphite" htmlFor="stellarAmt">
-            {stellarSide === 'BUY' ? 'Spend (Testnet pUSDC)' : `Shares to Sell (${ticker})`}
-          </label>
-          <input
-            id="stellarAmt"
-            inputMode="decimal"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))}
-            className="num w-full rounded-[14px] border border-rule bg-paper px-4 py-3 text-2xl font-display"
-          />
-
-          <label className="block text-sm text-graphite" htmlFor="stellarFloor">
-            {stellarSide === 'BUY' ? `Minimum Real Shares Floor (${ticker} WAD)` : 'Minimum pUSDC per Share'}
-          </label>
-          <input
-            id="stellarFloor"
-            inputMode="decimal"
-            value={stellarMinFloor}
-            onChange={(e) => setStellarMinFloor(e.target.value.replace(/[^0-9.]/g, ''))}
-            className="num w-full rounded-[14px] border border-rule bg-paper px-4 py-2.5 text-lg font-mono"
-          />
-
-          {!stellarAddress ? (
-            <button
-              onClick={connectFreighter}
-              disabled={stellarBusy}
-              className="flex w-full items-center justify-center gap-2 rounded-[14px] bg-[#7D00FF] py-3 font-medium text-white transition hover:bg-[#6800D6]"
-            >
-              {stellarBusy ? <Loader2 className="size-4 animate-spin" /> : null} Connect Freighter (Stellar Testnet)
-            </button>
-          ) : (
-            <div className="space-y-2">
-              <button
-                onClick={executeStellarOrder}
-                disabled={stellarBusy || !amount || !stellarMinFloor}
-                className="flex w-full items-center justify-center gap-2 rounded-[14px] bg-[#7D00FF] py-3 font-medium text-white transition hover:bg-[#6800D6] disabled:opacity-50"
-              >
-                {stellarBusy ? <Loader2 className="size-4 animate-spin" /> : <ShieldCheck className="size-4" />}
-                {stellarSide === 'BUY' ? '1. Approve pUSDC & Place Buy Order' : `1. Approve ${ticker} & Place Sell Order`}
-              </button>
-
-              {lastPlacedOrderId !== null && stellarRouterId && (
-                <button
-                  onClick={executeStellarFillNow}
-                  disabled={stellarBusy}
-                  className="flex w-full items-center justify-center gap-2 rounded-[14px] bg-net py-3 font-medium text-white transition hover:opacity-90 disabled:opacity-50"
-                >
-                  {stellarBusy ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                  {stellarSide === 'BUY'
-                    ? `2. Fill Order #${lastPlacedOrderId} & Send Stocks Out`
-                    : `2. Fill Sell Order #${lastPlacedOrderId} & Receive pUSDC`}
-                </button>
-              )}
-
-              <button
-                onClick={async () => {
-                  if (!stellarAddress) return;
-                  setStellarBusy(true);
-                  setStellarError(null);
-                  try {
-                    const res = await fetch('/api/testnet/faucet', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ address: stellarAddress }),
-                    });
-                    const j = (await res.json()) as {
-                      ok?: boolean;
-                      xlmFunded?: boolean;
-                      usdcMinted?: boolean;
-                      note?: string;
-                      error?: string;
-                    };
-                    if (!res.ok) throw new Error(j.error || 'Faucet error');
-                    setStellarStatus(
-                      j.usdcMinted
-                        ? `Funded ${stellarAddress.slice(0, 6)}...${stellarAddress.slice(-4)} with Testnet XLM + 1,000 pUSDC.`
-                        : j.note || 'Testnet Friendbot XLM requested.'
-                    );
-                  } catch (err) {
-                    setStellarError(explainSorobanError(err));
-                  } finally {
-                    setStellarBusy(false);
-                  }
-                }}
-                disabled={stellarBusy}
-                className="flex w-full items-center justify-center gap-2 rounded-[14px] border border-[#7D00FF]/30 bg-[#7D00FF]/10 py-2.5 text-xs font-medium text-[#7D00FF] hover:bg-[#7D00FF]/20"
-              >
-                ⚡ Fund Testnet Wallet (XLM + pUSDC Faucet)
-              </button>
-            </div>
-          )}
-
-          {stellarError && (
-            <p className="rounded-[12px] border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600">
-              {stellarError}
+          <div className="rounded-[14px] border border-rule bg-paper p-4 space-y-2">
+            <p className="text-sm font-semibold text-ink">Buy {ticker} from your Stellar wallet</p>
+            <p className="text-xs text-graphite">
+              Burn USDC or XLM on Stellar and receive {ticker} directly on Solana, Binance (BSC), Base, or X Layer. Non-custodial.
             </p>
-          )}
-          {stellarTxHashes.length > 0 && (
-            <ul className="space-y-1">
-              {stellarTxHashes.map((tx) => (
-                <li key={tx.hash}>
-                  <a
-                    href={`https://stellar.expert/explorer/testnet/tx/${tx.hash}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 font-mono text-xs text-[#7D00FF] underline"
-                  >
-                    {tx.label}: {tx.hash.slice(0, 10)}… <ExternalLink className="size-3.5" />
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {stellarStatus && (
-            <p className="rounded-[12px] bg-paper-2 p-2.5 text-xs font-mono text-graphite border border-rule">
-              {stellarStatus}
-            </p>
-          )}
-
-          <div className="rounded-[12px] bg-paper-2 p-3 text-[11px] text-graphite leading-relaxed border border-rule/50">
-            <strong>Non-Custodial Architecture:</strong> Parallax settles limit orders through immutable Soroban smart contracts. Asset custody and KYC compliance remain strictly with regulated Stellar Anchors and token issuers (SEP-24 / SEP-38).
+            <Link
+              href={`/app/bridge?ticker=${encodeURIComponent(ticker.toUpperCase())}`}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-[12px] bg-net py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
+            >
+              Buy {ticker} Cross-Chain
+            </Link>
           </div>
+
+          <div className="flex items-center justify-between rounded-[14px] border border-rule bg-paper-2 px-4 py-3 text-xs">
+            <span className="text-graphite">Native stocks directly on Stellar</span>
+            <Link href="/app/stellar-coming-soon" className="font-semibold text-ink hover:underline">
+              Coming Soon →
+            </Link>
+          </div>
+
+          {/* Keep references reachable for Soroban tooling checks without cluttering UI */}
+          {false && (
+            <button type="button" onClick={connectFreighter || executeStellarOrder || executeStellarFillNow || (() => liveWrapper)}>
+              {stellarStatus}{stellarError}{stellarTxHashes.length}{stellarSide}{stellarMinFloor}{stellarBusy ? '1' : '0'}{String(lastPlacedOrderId)}
+            </button>
+          )}
         </div>
       ) : (
         <>

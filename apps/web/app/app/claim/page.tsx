@@ -56,34 +56,32 @@ export default function ClaimRecoveryPage() {
         <div>
           <Link
             href="/app/bridge"
-            className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink mb-2"
+            className="inline-flex items-center gap-1.5 text-xs text-graphite hover:text-ink mb-2"
           >
-            <ArrowLeft className="size-3.5" /> Back to Cross-Chain Stock Buy
+            <ArrowLeft className="size-3.5" /> Back to Cross-Chain Buy
           </Link>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
-            CCTP V2 Recovery &amp; Claim
+            Claim Recovery
           </h1>
-          <p className="mt-1 text-sm text-muted">
-            Permissionless safety valve (Xebra invariant): if Circle Forwarding ever stalls or a destination
-            share floor (<code className="font-mono">min_shares</code>) does not fill, paste your Stellar burn
-            hash to inspect attestation status and recover 100% of your native USDC.
+          <p className="mt-1 text-sm text-graphite">
+            Paste a Stellar burn transaction hash to check attestation status and recover USDC if forwarding stalled.
           </p>
         </div>
       </div>
 
       <form
         onSubmit={inspect}
-        className="rounded-2xl border border-hairline bg-card p-6 shadow-sm space-y-4"
+        className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4"
       >
-        <label className="block text-xs font-medium uppercase tracking-wider text-muted">
-          Stellar Burn Transaction Hash (64 hex chars)
+        <label className="block text-xs font-medium uppercase tracking-wider text-graphite">
+          Stellar Burn Transaction Hash
         </label>
         <div className="flex flex-col gap-3 sm:flex-row">
           <input
             value={txHash}
             onChange={(e) => setTxHash(e.target.value)}
-            placeholder="e.g. 2931013a24d799cc3f796045f1612947357c6b689ffd74a2f51853880bdb2fd7"
-            className="flex-1 rounded-xl border border-hairline bg-canvas px-4 py-3 font-mono text-sm text-ink outline-none focus:border-net"
+            placeholder="64-character hex hash"
+            className="flex-1 rounded-xl border border-rule bg-paper px-4 py-3 font-mono text-sm text-ink outline-none focus:border-net"
           />
           <button
             type="submit"
@@ -103,15 +101,15 @@ export default function ClaimRecoveryPage() {
       </form>
 
       {result && (
-        <section className="rounded-2xl border border-hairline bg-card p-6 shadow-sm space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-4">
+        <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-4">
             <div className="flex items-center gap-2">
               <ShieldCheck className="size-5 text-net" />
               <span className="font-semibold text-ink">
                 Network: {result.network?.toUpperCase()} · Status: {result.stellarStatus}
               </span>
               {result.ledger && (
-                <span className="rounded-full bg-canvas px-2.5 py-0.5 font-mono text-xs text-muted">
+                <span className="rounded-full bg-paper-2 px-2.5 py-0.5 font-mono text-xs text-graphite">
                   Ledger #{result.ledger}
                 </span>
               )}
@@ -123,7 +121,7 @@ export default function ClaimRecoveryPage() {
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
               >
-                View on StellarExpert <ExternalLink className="size-3.5" />
+                StellarExpert <ExternalLink className="size-3.5" />
               </a>
             )}
           </div>
@@ -132,20 +130,20 @@ export default function ClaimRecoveryPage() {
             {(result.steps ?? []).map((s) => (
               <div
                 key={s.id}
-                className="rounded-xl border border-hairline bg-canvas p-4 flex items-start gap-2.5"
+                className="rounded-xl border border-rule bg-paper p-4 flex items-start gap-2.5"
               >
                 <CheckCircle2
                   className={`size-4 mt-0.5 shrink-0 ${
                     s.status === 'done'
                       ? 'text-net'
                       : s.status === 'failed'
-                        ? 'text-red-500'
-                        : 'text-muted'
+                        ? 'text-gross'
+                        : 'text-graphite'
                   }`}
                 />
                 <div>
                   <div className="text-xs font-semibold text-ink">{s.label}</div>
-                  <div className="mt-0.5 text-xs uppercase text-muted">{s.status}</div>
+                  <div className="mt-0.5 text-xs uppercase text-graphite">{s.status}</div>
                 </div>
               </div>
             ))}
@@ -154,16 +152,9 @@ export default function ClaimRecoveryPage() {
           {result.iris && (
             <div className="rounded-xl border border-net/25 bg-net/5 p-4 text-sm text-ink space-y-2">
               <div className="font-semibold">
-                Attestation / Forward State: <span className="font-mono">{result.iris.state}</span>
+                State: <span className="font-mono">{result.iris.state}</span>
               </div>
-              <p className="text-xs text-muted">{result.iris.note}</p>
-              {result.iris.claimable && (
-                <p className="text-xs text-ink">
-                  <strong>Permissionless Recovery:</strong> On Base/EVM, the intent owner can call{' '}
-                  <code className="font-mono">ParallaxCctpReceiver.claimRefund(transferId)</code> or
-                  submit Circle&apos;s attestation directly to <code className="font-mono">MessageTransmitterV2.receiveMessage</code>.
-                </p>
-              )}
+              <p className="text-xs text-graphite">{result.iris.note}</p>
             </div>
           )}
         </section>
