@@ -39,6 +39,18 @@ export default function ClaimRecoveryPage() {
   const [result, setResult] = useState<StatusResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  const [settleBusy, setSettleBusy] = useState(false);
+  const [settleErr, setSettleErr] = useState<string | null>(null);
+  const [settleRes, setSettleRes] = useState<{
+    state?: string;
+    note?: string;
+    stockSymbol?: string;
+    stockAmount?: string;
+    stockExplorerUrl?: string;
+    walletTokenUrl?: string;
+    error?: string;
+  } | null>(null);
+
   const [solTicker, setSolTicker] = useState<FlagshipStockTicker>('NVDA');
   const [solUsdc, setSolUsdc] = useState('100');
   const [solBusy, setSolBusy] = useState(false);
@@ -85,6 +97,37 @@ export default function ClaimRecoveryPage() {
     }
   }
 
+  async function settleStock() {
+    setSettleErr(null);
+    setSettleRes(null);
+    setSettleBusy(true);
+    try {
+      const res = await fetch('/api/cctp/settle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ txHash: txHash.trim() }),
+      });
+      const data = (await res.json()) as {
+        state?: string;
+        note?: string;
+        stockSymbol?: string;
+        stockAmount?: string;
+        stockExplorerUrl?: string;
+        walletTokenUrl?: string;
+        error?: string;
+      };
+      if (!res.ok && res.status !== 202) {
+        setSettleErr(data.error || 'Settlement request failed.');
+      } else {
+        setSettleRes(data);
+      }
+    } catch (e2) {
+      setSettleErr(e2 instanceof Error ? e2.message : 'Network error');
+    } finally {
+      setSettleBusy(false);
+    }
+  }
+
   return (
     <main className="mx-auto w-[min(920px,calc(100%-24px))] py-10 space-y-6">
       <div className="flex items-center justify-between gap-4">
@@ -126,11 +169,58 @@ export default function ClaimRecoveryPage() {
             <Search className="size-4" />
             {loading ? 'Checking…' : 'Inspect Burn'}
           </button>
+          <button
+            type="button"
+            disabled={settleBusy || txHash.trim().length < 64}
+            onClick={() => void settleStock()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-net/50 bg-paper px-4 py-3 text-sm font-semibold text-net transition hover:bg-net/10 disabled:opacity-50"
+          >
+            {settleBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+            <span>{settleBusy ? 'Settling…' : 'Settle Stock Delivery'}</span>
+          </button>
         </div>
         {err && (
           <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-600">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             <span>{err}</span>
+          </div>
+        )}
+        {settleErr && (
+          <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-600">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>{settleErr}</span>
+          </div>
+        )}
+        {settleRes && (
+          <div className="rounded-xl border border-net/30 bg-net/10 p-4 text-xs text-ink space-y-2">
+            <div className="font-semibold text-net">
+              Auto-Settlement Status: {settleRes.state}
+            </div>
+            {settleRes.note && <p className="text-graphite">{settleRes.note}</p>}
+            {(settleRes.stockExplorerUrl || settleRes.walletTokenUrl) && (
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                {settleRes.stockExplorerUrl && (
+                  <a
+                    href={settleRes.stockExplorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-net hover:underline"
+                  >
+                    Track Swap <ExternalLink className="size-3.5" />
+                  </a>
+                )}
+                {settleRes.walletTokenUrl && (
+                  <a
+                    href={settleRes.walletTokenUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-net hover:underline"
+                  >
+                    View {settleRes.stockSymbol ?? 'Stock'} in Wallet <ExternalLink className="size-3.5" />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         )}
       </form>

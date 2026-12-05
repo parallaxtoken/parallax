@@ -95,8 +95,23 @@ interface LegStatus {
   explorerUrl: string;
   destinationMintTxHash?: string | null;
   destinationExplorerUrl?: string | null;
+  autoSettle?: boolean;
+  settleState?: string | null;
+  settleNote?: string | null;
+  stockSymbol?: string | null;
+  stockAmount?: string | null;
+  stockExplorerUrl?: string | null;
+  walletTokenUrl?: string | null;
   steps: Array<{ id: string; label: string; status: string }>;
   note: string;
+}
+
+interface SettlerReadiness {
+  ok?: boolean;
+  baseSettlerAddress: string | null;
+  baseAutoSettleReady: boolean;
+  solanaSettlerAddress: string | null;
+  solanaAutoSettleReady: boolean;
 }
 
 export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: string } = {}) {
@@ -136,10 +151,21 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const [txStep, setTxStep] = useState<string | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
   const [legStatus, setLegStatus] = useState<LegStatus | null>(null);
+  const [settlerInfo, setSettlerInfo] = useState<SettlerReadiness | null>(null);
 
   const [solSwapBusy, setSolSwapBusy] = useState(false);
   const [solSwapError, setSolSwapError] = useState<string | null>(null);
   const [solSwapResult, setSolSwapResult] = useState<SolanaSwapResult | null>(null);
+
+  useEffect(() => {
+    if (!isMainnetMode()) return;
+    fetch('/api/cctp/settle', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d: SettlerReadiness) => {
+        if (d.ok) setSettlerInfo(d);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (matchedFlagship) {
@@ -233,6 +259,90 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
   const activeQuote = liveQuotes ? liveQuotes[networkId] : null;
   const activeSpec = DESTINATION_NETWORKS[networkId];
+
+  const useAutoStockSettle =
+    isMainnetMode() &&
+    ((networkId === 'bsc' || networkId === 'base')
+      ? Boolean(settlerInfo?.baseAutoSettleReady && settlerInfo?.baseSettlerAddress)
+      : networkId === 'solana'
+        ? Boolean(settlerInfo?.solanaAutoSettleReady && settlerInfo?.solanaSettlerAddress)
+        : false);
+
+  // Poll /api/cctp/settle automatically when an auto-delivery Mainnet burn is in flight
+  useEffect(() => {
+    if (!legStatus?.autoSettle || legStatus.settleState === 'SETTLED') return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+
+    const pollOnce = async () => {
+      attempts += 1;
+      try {
+        const res = await fetch('/api/cctp/settle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ txHash: legStatus.txHash }),
+        });
+        const d = (await res.json()) as {
+          state?: string;
+          note?: string;
+          error?: string;
+          stockSymbol?: string;
+          stockAmount?: string;
+          stockExplorerUrl?: string;
+          walletTokenUrl?: string;
+        };
+        if (cancelled) return;
+
+        if (d.state === 'SETTLED') {
+          setLegStatus((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  settleState: 'SETTLED',
+                  settleNote: d.note ?? `Delivered ${d.stockAmount ?? ''} ${d.stockSymbol ?? ticker} to your wallet.`,
+                  stockSymbol: d.stockSymbol ?? null,
+                  stockAmount: d.stockAmount ?? null,
+                  stockExplorerUrl: d.stockExplorerUrl ?? null,
+                  walletTokenUrl: d.walletTokenUrl ?? null,
+                  steps: prev.steps.map((s) =>
+                    s.id === 'stellar_burn'
+                      ? { ...s, status: 'done' }
+                      : s.id === 'circle_attest'
+                        ? { ...s, status: 'done' }
+                        : { ...s, label: `Delivered ${d.stockAmount ?? ''} ${d.stockSymbol ?? ticker} to Wallet`, status: 'done' }
+                  ),
+                }
+              : prev
+          );
+          return;
+        }
+
+        if (d.state === 'WAITING_FOR_CIRCLE' || d.state === 'SETTLING') {
+          setLegStatus((prev) =>
+            prev ? { ...prev, settleState: d.state ?? 'WAITING_FOR_CIRCLE', settleNote: d.note ?? 'Waiting for Circle CCTP V2…' } : prev
+          );
+          if (attempts < 25) {
+            timer = setTimeout(pollOnce, 8_000);
+          }
+        } else if (d.error || d.note) {
+          setLegStatus((prev) =>
+            prev ? { ...prev, settleState: d.state ?? 'ERROR', settleNote: d.error || d.note || null } : prev
+          );
+        }
+      } catch {
+        if (!cancelled && attempts < 25) {
+          timer = setTimeout(pollOnce, 8_000);
+        }
+      }
+    };
+
+    timer = setTimeout(pollOnce, 5_000);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [legStatus?.txHash, legStatus?.autoSettle, legStatus?.settleState, ticker]);
 
   // Auto-sync Min Shares whenever the quote changes unless user manually edited it
   useEffect(() => {
@@ -342,10 +452,16 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
       const minSharesWad = BigInt(Math.round(minSharesNum * 1e6)) * 1_000_000_000_000n;
 
-      const recipientBytes =
+      const userRecipientBytes =
         activeSpec.addressKind === 'solana'
           ? encodeSolanaRecipient32(recipient)
           : encodeEvmRecipient32(recipient);
+
+      const recipientBytes = useAutoStockSettle
+        ? networkId === 'solana'
+          ? encodeSolanaRecipient32(settlerInfo!.solanaSettlerAddress!)
+          : encodeEvmRecipient32(settlerInfo!.baseSettlerAddress!)
+        : userRecipientBytes;
 
       const forwardFeeStroops = BigInt(
         Math.round((activeQuote?.forwardFeeUsd ?? activeSpec.estimatedForwardFeeUsd) * 1e7)
@@ -354,7 +470,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         Math.max(5_000_000, Math.round(((activeQuote?.totalFeeUsd ?? 0.5) + 0.5) * 1e7))
       );
 
-      setTxStep(`Burning USDC on Stellar → ${NETWORK_NAMES[networkId]}…`);
+      setTxStep(
+        useAutoStockSettle
+          ? `Burning USDC on Stellar → Auto-delivering ${ticker} to your wallet…`
+          : `Burning USDC on Stellar → ${NETWORK_NAMES[networkId]}…`
+      );
       const preparedBurn = await cctpClient.prepareBuyStockCrossChainTx({
         user: wallet.publicKey,
         amountStroops: usdcStroopsToSpend,
@@ -368,6 +488,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         minFinalityThreshold: 1000,
         approvalExpirationLedger: latestLedger + 30,
         deadlineSec,
+        ...(useAutoStockSettle ? { memoHash32: userRecipientBytes } : {}),
       });
 
       const burnRes = await submitPreparedTx(preparedBurn.toXDR());
@@ -391,6 +512,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           `https://stellar.expert/explorer/${isMainnetMode() ? 'public' : 'testnet'}/tx/${burnHash}`,
         destinationMintTxHash: statusJson.iris?.destinationMintTxHash ?? null,
         destinationExplorerUrl: statusJson.iris?.destinationExplorerUrl ?? null,
+        autoSettle: useAutoStockSettle,
+        settleState: useAutoStockSettle ? 'WAITING_FOR_CIRCLE' : null,
+        settleNote: useAutoStockSettle
+          ? `Polling Circle CCTP V2 → auto-swapping into ${ticker} stock to your wallet…`
+          : null,
         steps: statusJson.steps ?? [],
         note: statusJson.iris?.note || 'Stellar burn confirmed on-chain.',
       });
@@ -617,6 +743,14 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           <p className={`mt-1 text-[11px] ${recipientCheck.valid ? 'text-net' : 'text-gross'}`}>
             {recipientCheck.valid ? `✓ ${recipientCheck.note}` : `✗ ${recipientCheck.error}`}
           </p>
+        )}
+        {useAutoStockSettle && (
+          <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-net/30 bg-net/10 px-2.5 py-0.5 text-[11px] font-medium text-net">
+            <span>
+              Auto-Delivery: Real {ticker}
+              {networkId === 'solana' ? 'x (Solana)' : 'B (BNB Chain)'} stock lands in your wallet
+            </span>
+          </div>
         )}
       </div>
 
@@ -863,6 +997,37 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               </div>
             ))}
           </div>
+          {legStatus.settleNote && (
+            <div className="border-t border-rule pt-2 text-[11px] text-graphite space-y-1.5">
+              <p className={legStatus.settleState === 'SETTLED' ? 'font-medium text-net' : ''}>
+                {legStatus.settleNote}
+              </p>
+              {(legStatus.stockExplorerUrl || legStatus.walletTokenUrl) && (
+                <div className="flex items-center gap-3">
+                  {legStatus.stockExplorerUrl && (
+                    <a
+                      href={legStatus.stockExplorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-net hover:underline"
+                    >
+                      Track Delivery <ExternalLink className="size-3" />
+                    </a>
+                  )}
+                  {legStatus.walletTokenUrl && (
+                    <a
+                      href={legStatus.walletTokenUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold text-net hover:underline"
+                    >
+                      View {legStatus.stockSymbol ?? ticker} in Wallet <ExternalLink className="size-3" />
+                    </a>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -7,6 +7,7 @@
 import {
   Address,
   Contract,
+  Memo,
   nativeToScVal,
   rpc,
   TransactionBuilder,
@@ -36,6 +37,8 @@ export interface BuyStockCrossChainParams {
   minFinalityThreshold?: number;
   approvalExpirationLedger: number;
   deadlineSec: bigint;
+  /** Optional 32-byte user-signed destination recipient hash embedded in Stellar tx memo for trustless auto-settlement. */
+  memoHash32?: Uint8Array;
 }
 
 export interface SwapAssetToUsdcParams {
@@ -128,13 +131,21 @@ export class ParallaxCctpClient {
   /** Prepares an unsigned Soroban transaction ready for Freighter or keypair signing. */
   public async prepareBuyStockCrossChainTx(params: BuyStockCrossChainParams) {
     const source = await this.server.getAccount(params.user);
-    const tx = new TransactionBuilder(source, {
+    const builder = new TransactionBuilder(source, {
       fee: '200000',
       networkPassphrase: this.networkPassphrase,
     })
       .addOperation(this.buildBuyStockCrossChainOp(params))
-      .setTimeout(90)
-      .build();
+      .setTimeout(90);
+
+    if (params.memoHash32) {
+      if (params.memoHash32.length !== 32) {
+        throw new Error('memoHash32 must be exactly 32 bytes');
+      }
+      builder.addMemo(Memo.hash(Buffer.from(params.memoHash32).toString('hex')));
+    }
+
+    const tx = builder.build();
     return this.server.prepareTransaction(tx);
   }
 }
