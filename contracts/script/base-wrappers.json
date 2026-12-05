@@ -1,0 +1,19 @@
+{
+  "network": "base-mainnet",
+  "chainId": 8453,
+  "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "ondoOracle": "0x0000000000000000000000000000000000000000",
+  "routers": [
+    {
+      "name": "LI.FI Diamond (Base)",
+      "address": "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE",
+      "provenance": "https://docs.li.fi/smart-contracts/deployments"
+    },
+    {
+      "name": "Uniswap SwapRouter02 (Base)",
+      "address": "0x2626664c2603336E57B271c5C0b26F421741e481",
+      "provenance": "https://docs.uniswap.org/contracts/v3/reference/deployments/base-deployments"
+    }
+  ],
+  "wrappers": []
+}

@@ -25,5 +25,7 @@ video/out/
 *.wav
 .agents/
 contracts/soroban/target/
+contracts/solana/target/
+contracts/solana/.anchor/
 apps/web/AGENTS.md
 apps/web/CLAUDE.md

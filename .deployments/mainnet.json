@@ -34,12 +34,15 @@
   "destinationReceivers": {
     "baseMainnetCctpReceiver": {
       "address": "",
+      "registryAddress": "",
       "source": "contracts/src/ParallaxCctpReceiver.sol",
-      "status": "pending_deploy"
+      "deployScript": "contracts/script/DeployBaseCctp.s.sol",
+      "status": "ready_to_deploy_pending_wallet_and_foundry"
     },
     "solanaMainnetForwarder": {
       "programId": "",
-      "status": "pending_implementation_and_deploy"
+      "source": "contracts/solana/programs/parallax_cctp_forwarder/src/lib.rs",
+      "status": "ready_to_deploy_pending_anchor_and_sol_funding"
     }
   }
 }
