@@ -260,7 +260,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const activeQuote = liveQuotes ? liveQuotes[networkId] : null;
   const activeSpec = DESTINATION_NETWORKS[networkId];
 
+  // Auto-delivery is paused: Soroban transactions cannot carry a Memo, so the recipient
+  // must be bound via a signed off-chain intent (not yet built). Direct USDC delivery is used.
+  const AUTO_SETTLE_ENABLED = false;
   const useAutoStockSettle =
+    AUTO_SETTLE_ENABLED &&
     isMainnetMode() &&
     ((networkId === 'bsc' || networkId === 'base')
       ? Boolean(settlerInfo?.baseAutoSettleReady && settlerInfo?.baseSettlerAddress)
