@@ -98,10 +98,10 @@ export class SignedClient {
     }
   }
 
-  /** Aggregated quote. Routes come back sorted by toTokenAmount, each with a ~30s quoteId. */
-  quote(p: { from: string; to: string; amountRaw: string; taker: string; vendor?: string }): Promise<Result<QuoteRoute[]>> {
+  /** Aggregated quote across BSC ('56'), Base ('8453'), X Layer ('196'), Solana ('CT_501'), etc. */
+  quote(p: { from: string; to: string; amountRaw: string; taker: string; vendor?: string; chainId?: string }): Promise<Result<QuoteRoute[]>> {
     return this.call('GET', '/api/v1/dex/aggregator/quote', {
-      binanceChainId: '56', fromTokenAddress: p.from, toTokenAddress: p.to, amount: p.amountRaw, userWalletAddress: p.taker, ...(p.vendor ? { vendor: p.vendor } : {}),
+      binanceChainId: p.chainId ?? '56', fromTokenAddress: p.from, toTokenAddress: p.to, amount: p.amountRaw, userWalletAddress: p.taker, ...(p.vendor ? { vendor: p.vendor } : {}),
     }, undefined, (d) => {
       const list = Array.isArray(d) ? d : obj(d) && Array.isArray(obj(d)?.routes) ? (obj(d)?.routes as unknown[]) : null;
       if (!list) return null;
@@ -114,14 +114,41 @@ export class SignedClient {
     });
   }
 
-  swap(p: { quoteId: string; from: string; to: string; amountRaw: string; taker: string; slippagePercent: string }): Promise<Result<BuiltSwap>> {
+  swap(p: { quoteId: string; from: string; to: string; amountRaw: string; taker: string; slippagePercent: string; chainId?: string }): Promise<Result<BuiltSwap>> {
     return this.call('GET', '/api/v1/dex/aggregator/swap', {
-      binanceChainId: '56', quoteId: p.quoteId, fromTokenAddress: p.from, toTokenAddress: p.to, amount: p.amountRaw, userWalletAddress: p.taker, slippagePercent: p.slippagePercent,
+      binanceChainId: p.chainId ?? '56', quoteId: p.quoteId, fromTokenAddress: p.from, toTokenAddress: p.to, amount: p.amountRaw, userWalletAddress: p.taker, slippagePercent: p.slippagePercent,
     }, undefined, (d) => {
       const tx = obj(obj(d)?.tx);
       const to = s(tx?.to), data = s(tx?.data), from = s(tx?.from);
       if (!tx || !to || !data || !from) return null;
       return { from, to, data, value: s(tx.value) ?? '0', gas: s(tx.gas), gasPrice: s(tx.gasPrice) };
+    });
+  }
+
+  /** Supported chains for DEX Aggregator (Quote / Swap / RFQ). */
+  supportedAggregatorChains(): Promise<Result<unknown[]>> {
+    return this.call('GET', '/api/v1/dex/aggregator/supported/chain', {}, undefined, (d) => {
+      if (Array.isArray(d)) return d;
+      const o = obj(d);
+      return Array.isArray(o?.list) ? (o?.list as unknown[]) : Array.isArray(o?.chains) ? (o?.chains as unknown[]) : null;
+    });
+  }
+
+  /** Supported chains for Market Service. */
+  supportedMarketChains(): Promise<Result<unknown[]>> {
+    return this.call('GET', '/api/v1/dex/market/supported/chain', {}, undefined, (d) => {
+      if (Array.isArray(d)) return d;
+      const o = obj(d);
+      return Array.isArray(o?.list) ? (o?.list as unknown[]) : Array.isArray(o?.chains) ? (o?.chains as unknown[]) : null;
+    });
+  }
+
+  /** Supported chains for Wallet Balances API. */
+  supportedWalletChains(chainId?: string): Promise<Result<unknown[]>> {
+    return this.call('GET', '/api/v1/dex/balance/supported/chain', chainId ? { binanceChainId: chainId } : {}, undefined, (d) => {
+      if (Array.isArray(d)) return d;
+      const o = obj(d);
+      return Array.isArray(o?.list) ? (o?.list as unknown[]) : Array.isArray(o?.chains) ? (o?.chains as unknown[]) : null;
     });
   }
 
@@ -193,8 +220,8 @@ export class SignedClient {
     return this.call(method, path, params, body, (d) => (d === undefined ? null : d));
   }
 
-  walletBalances(address: string): Promise<Result<unknown[]>> {
-    return this.call('GET', '/api/v1/dex/balance/all-token-balances-by-address', { binanceChainId: '56', address }, undefined, (d) => {
+  walletBalances(address: string, chainId = '56'): Promise<Result<unknown[]>> {
+    return this.call('GET', '/api/v1/dex/balance/all-token-balances-by-address', { binanceChainId: chainId, address }, undefined, (d) => {
       const o = obj(d);
       const list = Array.isArray(d) ? d : Array.isArray(o?.tokenAssets) ? (o?.tokenAssets as unknown[]) : Array.isArray(o?.list) ? (o?.list as unknown[]) : null;
       return list;

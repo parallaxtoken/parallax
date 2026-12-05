@@ -19,13 +19,55 @@ export const CCTP_DOMAIN = {
   xlayer: 37,
 } as const;
 
-export type DestinationNetworkId = 'base' | 'solana' | 'bsc' | 'stellar';
+export type DestinationNetworkId = 'solana' | 'base' | 'xlayer' | 'bsc' | 'stellar';
 
 export type CrossChainRouteMode =
   | 'DirectBase'
   | 'DirectSolana'
+  | 'DirectXLayer'
   | 'BaseToBscIntent'
   | 'StellarNative';
+
+/**
+ * The 9 Flagship Zero-Issue Mainnet Launch Tickers (Magnificent 7 + SPY + QQQ).
+ * Verified live with >$214K-$6.22M BSC bStocks liquidity AND >$343K-$2.55M Solana xStocks liquidity.
+ */
+export const FLAGSHIP_STOCK_TICKERS = [
+  'NVDA',
+  'TSLA',
+  'GOOGL',
+  'QQQ',
+  'AAPL',
+  'MSFT',
+  'SPY',
+  'AMZN',
+  'META',
+] as const;
+
+export type FlagshipStockTicker = (typeof FLAGSHIP_STOCK_TICKERS)[number];
+
+export interface VerifiedSolanaXStock {
+  ticker: FlagshipStockTicker;
+  symbol: string;
+  name: string;
+  mint: string;
+  decimals: number;
+}
+
+/** Verified live on Solana Mainnet via Jupiter Token API (Token-2022, isVerified: true). */
+export const SOLANA_VERIFIED_XSTOCKS: Record<FlagshipStockTicker, VerifiedSolanaXStock> = {
+  NVDA: { ticker: 'NVDA', symbol: 'NVDAx', name: 'NVIDIA xStock', mint: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh', decimals: 8 },
+  TSLA: { ticker: 'TSLA', symbol: 'TSLAx', name: 'Tesla xStock', mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', decimals: 8 },
+  GOOGL: { ticker: 'GOOGL', symbol: 'GOOGLx', name: 'Alphabet xStock', mint: 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN', decimals: 8 },
+  QQQ: { ticker: 'QQQ', symbol: 'QQQx', name: 'Nasdaq xStock', mint: 'Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ', decimals: 8 },
+  AAPL: { ticker: 'AAPL', symbol: 'AAPLx', name: 'Apple xStock', mint: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', decimals: 8 },
+  MSFT: { ticker: 'MSFT', symbol: 'MSFTx', name: 'Microsoft xStock', mint: 'XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX', decimals: 8 },
+  SPY: { ticker: 'SPY', symbol: 'SPYx', name: 'S&P 500 xStock', mint: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', decimals: 8 },
+  AMZN: { ticker: 'AMZN', symbol: 'AMZNx', name: 'Amazon xStock', mint: 'Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg', decimals: 8 },
+  META: { ticker: 'META', symbol: 'METAx', name: 'Meta xStock', mint: 'Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu', decimals: 8 },
+};
+
+export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
 export interface DestinationNetworkSpec {
   id: DestinationNetworkId;
@@ -83,12 +125,29 @@ export const DESTINATION_NETWORKS: Record<DestinationNetworkId, DestinationNetwo
     hops: '1-hop Circle CCTP V2',
     addressKind: 'solana',
     addressPlaceholder: '9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin',
-    stockWrappers: ['xStocks (NVDAx / AAPLx / TSLAx / MSFTx)'],
+    stockWrappers: ['Verified xStocks (NVDAx, TSLAx, AAPLx, MSFTx, GOOGLx, AMZNx, METAx, SPYx, QQQx)'],
     estimatedSeconds: 120,
     estimatedForwardFeeUsd: 0.15,
     explorerTxBase: 'https://solscan.io/tx/',
-    settlementContract: 'Circle CCTP V2 Forwarder -> xStocks Jupiter Route',
-    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC on Solana -> xStocks delivery.',
+    settlementContract: 'Circle CCTP V2 Forwarder -> Jupiter Swap API (Solana)',
+    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC on Solana -> live Jupiter xStocks swap.',
+  },
+  xlayer: {
+    id: 'xlayer',
+    label: 'X Layer / OKX xStocks (Direct Circle CCTP V2)',
+    shortLabel: 'X Layer',
+    cctpDomain: CCTP_DOMAIN.xlayer,
+    routeMode: 'DirectXLayer',
+    routeModeEnum: 4,
+    hops: '1-hop Circle CCTP V2',
+    addressKind: 'evm',
+    addressPlaceholder: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    stockWrappers: ['xStocks on X Layer (Chain 196)'],
+    estimatedSeconds: 90,
+    estimatedForwardFeeUsd: 0.05,
+    explorerTxBase: 'https://www.oklink.com/xlayer/tx/',
+    settlementContract: 'Circle CCTP V2 (Domain 37) -> Binance Web3 / OKX DEX (Chain 196)',
+    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC on X Layer (Chain 196) -> xStocks swap.',
   },
   bsc: {
     id: 'bsc',

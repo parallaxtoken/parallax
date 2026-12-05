@@ -1,81 +1,209 @@
 import { NextResponse } from 'next/server';
 import {
+  CCTP_DOMAIN,
   DESTINATION_NETWORKS,
+  FLAGSHIP_STOCK_TICKERS,
+  SOLANA_USDC_MINT,
+  SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
-  STELLAR_TESTNET,
   computeCrossChainStockQuote,
   type DestinationNetworkId,
+  type FlagshipStockTicker,
 } from '@parallax/registry';
-import { Address, Contract, Keypair, TransactionBuilder, rpc, scValToNative } from '@stellar/stellar-sdk';
+import { acquireIrisBudget } from '@/lib/server/iris';
 
+export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
 
-const DEFAULT_PRICES: Record<string, number> = {
-  NVDA: 145,
-  AAPL: 225,
-  TSLA: 250,
-  MSFT: 400,
-};
+// Pyth Hermes live XLM/USD feed ID (Crypto.XLM/USD) — 100% free, no API key, no geoblock
+const PYTH_XLM_USD_ID = '0xb7a8eba68a997cd0210c2e1e4ee811ad2d174b3611c22d9ebf16f4cb7e9ba850';
 
-const TOKEN_BY_TICKER: Record<string, string> = {
-  NVDA: 'CAOZ7W4UWQABE4ODOEJXTHLAJABBQCFN5QWTHYCBN6YV7HEKAQNXUEQ4',
-  AAPL: 'CD7J2P4S6PL6ARDWJBPZQZDMNQWOOKIP5UHKW3RPU2YGOE2FTRDYBATZ',
-  TSLA: 'CBRULU2SD2XEQNXMUV47L373U6XNUW2T7SS2OHNS2AQV4GLBZEI37EJC',
-  MSFT: 'CA7CQP2PQEQ2NBHPKUJSAS4NDUR7NMFZYSDJVJD3DYIJQDVID54RZ6QB',
-};
+interface LiveJupiterStockData {
+  usdPrice: number;
+  liquidityUsd: number;
+  holderCount: number;
+  mint: string;
+  symbol: string;
+  name: string;
+  isVerified: boolean;
+}
 
-const TESTNET_XLM_SAC = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
+async function fetchLiveJupiterStock(ticker: FlagshipStockTicker): Promise<LiveJupiterStockData | null> {
+  const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
+  const jupKey = process.env.JUPITER_API_KEY;
+  const headers: Record<string, string> = jupKey ? { 'x-api-key': jupKey } : {};
 
-async function readRouterPriceUsd(tokenId: string, fallback: number): Promise<number> {
   try {
-    const rpcUrl = process.env.NEXT_PUBLIC_STELLAR_RPC_URL || STELLAR_TESTNET.rpcUrl;
-    const routerId = process.env.NEXT_PUBLIC_STELLAR_ROUTER_ID || STELLAR_TESTNET.parallaxRouterContractId;
-    if (!routerId) return fallback;
-
-    const server = new rpc.Server(rpcUrl);
-    const dummy = Keypair.random();
-    const acct = {
-      accountId: () => dummy.publicKey(),
-      sequenceNumber: () => '0',
-      incrementSequenceNumber: () => {},
+    const res = await fetch(
+      `https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(spec.mint)}`,
+      { headers, signal: AbortSignal.timeout(8_000), cache: 'no-store' }
+    );
+    if (!res.ok) return null;
+    const arr = (await res.json()) as Array<{
+      id?: string;
+      symbol?: string;
+      name?: string;
+      usdPrice?: number;
+      liquidity?: number;
+      holderCount?: number;
+      isVerified?: boolean;
+    }>;
+    const match = arr.find((x) => x.id === spec.mint) ?? arr[0];
+    if (!match || typeof match.usdPrice !== 'number' || match.usdPrice <= 0) return null;
+    return {
+      usdPrice: match.usdPrice,
+      liquidityUsd: Number(match.liquidity ?? 0),
+      holderCount: Number(match.holderCount ?? 0),
+      mint: spec.mint,
+      symbol: match.symbol || spec.symbol,
+      name: match.name || spec.name,
+      isVerified: Boolean(match.isVerified),
     };
-    const tx = new TransactionBuilder(acct, {
-      fee: '100',
-      networkPassphrase: STELLAR_TESTNET.networkPassphrase,
-    })
-      .addOperation(new Contract(routerId).call('get_rate', new Address(tokenId).toScVal()))
-      .setTimeout(30)
-      .build();
-    const sim = await server.simulateTransaction(tx);
-    if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
-      const raw = scValToNative(sim.result.retval);
-      if (raw !== null && raw !== undefined) {
-        const val = Number(BigInt(raw)) / 1e7;
-        if (val > 0) return val;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchLiveJupiterSwapQuote(
+  ticker: FlagshipStockTicker,
+  netUsdcAmount: number
+): Promise<{ outShares: number; priceImpactPct: number } | null> {
+  if (netUsdcAmount < 1) return null;
+  const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
+  const jupKey = process.env.JUPITER_API_KEY;
+  const headers: Record<string, string> = jupKey ? { 'x-api-key': jupKey } : {};
+  const rawUsdc = Math.floor(netUsdcAmount * 1_000_000); // 6-dec Solana USDC
+
+  try {
+    const url = `https://api.jup.ag/swap/v1/quote?inputMint=${SOLANA_USDC_MINT}&outputMint=${spec.mint}&amount=${rawUsdc}&slippageBps=50`;
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(8_000), cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { outAmount?: string; priceImpactPct?: string };
+    if (!data.outAmount) return null;
+    return {
+      outShares: Number(data.outAmount) / 10 ** spec.decimals,
+      priceImpactPct: Number(data.priceImpactPct ?? 0) * 100,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | null> {
+  // 1. Primary: Pyth Hermes live XLM/USD
+  try {
+    const res = await fetch(
+      `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_USD_ID}`,
+      { signal: AbortSignal.timeout(6_000), cache: 'no-store' }
+    );
+    if (res.ok) {
+      const data = (await res.json()) as {
+        parsed?: Array<{ price?: { price?: string; expo?: number } }>;
+      };
+      const p = data.parsed?.[0]?.price;
+      if (p?.price && typeof p.expo === 'number') {
+        const val = Number(p.price) * 10 ** p.expo;
+        if (val > 0 && Number.isFinite(val)) return { price: val, source: 'pyth-hermes' };
       }
     }
   } catch {
-    // Fall back to registered rate
+    /* fallback below */
   }
-  return fallback;
+
+  // 2. Fallback: CoinGecko simple price
+  try {
+    const res = await fetch(
+      'https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd',
+      { signal: AbortSignal.timeout(6_000), cache: 'no-store' }
+    );
+    if (res.ok) {
+      const data = (await res.json()) as { stellar?: { usd?: number } };
+      if (data.stellar?.usd && data.stellar.usd > 0) {
+        return { price: data.stellar.usd, source: 'coingecko' };
+      }
+    }
+  } catch {
+    /* fail closed */
+  }
+  return null;
 }
 
+async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | null> {
+  const slot = await acquireIrisBudget(1);
+  if (!slot.allowed) return null;
+  try {
+    const url = `${STELLAR_MAINNET_CCTP.irisApiBase}/v2/burn/USDC/fees/${CCTP_DOMAIN.stellar}/${destDomain}?forward=true`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(6_000), cache: 'no-store' });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{ forwardFee?: { high?: number } }>;
+    const high = rows?.[0]?.forwardFee?.high;
+    if (typeof high === 'number' && high > 0) {
+      return high / 1_000_000; // Circle Iris fees are in 6-decimal USDC micro-units
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * 100% Honest Live Market Quote Route:
+ * - Zero hardcoded or synthetic stock prices.
+ * - Reads live verified Solana Mainnet xStocks prices & swap output from Jupiter API.
+ * - Reads live XLM/USD price from Pyth Hermes.
+ * - Reads live Circle CCTP V2 forward fees from Circle Iris (guarded by Convex irisBudget).
+ */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const ticker = (searchParams.get('ticker') || 'NVDA').toUpperCase();
+  const rawTicker = (searchParams.get('ticker') || 'NVDA').toUpperCase();
+  if (!(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Unsupported ticker "${rawTicker}". Flagship verified tickers: ${FLAGSHIP_STOCK_TICKERS.join(', ')}.`,
+      },
+      { status: 400 }
+    );
+  }
+  const ticker = rawTicker as FlagshipStockTicker;
   const payAsset = (searchParams.get('payAsset') || 'USDC').toUpperCase() === 'XLM' ? 'XLM' : 'USDC';
   const payAmount = Math.max(0, Number(searchParams.get('amount') || '100') || 0);
   const slippageBps = Math.min(1000, Math.max(25, Number(searchParams.get('slippageBps') || '200') || 200));
 
-  const tokenId = TOKEN_BY_TICKER[ticker];
-  const [stockPriceUsd, xlmPriceUsd] = await Promise.all([
-    tokenId ? readRouterPriceUsd(tokenId, DEFAULT_PRICES[ticker] ?? 150) : Promise.resolve(DEFAULT_PRICES[ticker] ?? 150),
-    readRouterPriceUsd(TESTNET_XLM_SAC, 0.25),
+  const [stockLive, xlmLive, baseIrisFee, solIrisFee] = await Promise.all([
+    fetchLiveJupiterStock(ticker),
+    fetchLiveXlmUsd(),
+    fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.base),
+    fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.solana),
   ]);
 
-  const networkIds: DestinationNetworkId[] = ['base', 'solana', 'bsc', 'stellar'];
-  const quotes = networkIds.map((networkId) =>
-    computeCrossChainStockQuote({
+  if (!stockLive) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: `Live Jupiter market price for ${ticker} is temporarily unavailable. Parallax refuses to serve fake prices.`,
+        priceSource: 'unavailable',
+      },
+      { status: 503 }
+    );
+  }
+  if (payAsset === 'XLM' && !xlmLive) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: 'Live XLM/USD price (Pyth Hermes / CoinGecko) is temporarily unavailable. Parallax refuses to serve a hardcoded XLM rate.',
+        priceSource: 'unavailable',
+      },
+      { status: 503 }
+    );
+  }
+
+  const xlmPriceUsd = xlmLive?.price ?? 0;
+  const stockPriceUsd = stockLive.usdPrice;
+  const networkIds: DestinationNetworkId[] = ['solana', 'base', 'xlayer', 'bsc', 'stellar'];
+
+  const quotes = networkIds.map((networkId) => {
+    const q = computeCrossChainStockQuote({
       networkId,
       ticker,
       payAsset,
@@ -83,18 +211,50 @@ export async function GET(req: Request) {
       xlmPriceUsd,
       stockPriceUsd,
       slippageBps,
-    })
-  );
+    });
+    // Override with live Circle Iris forward fees when available
+    if (networkId === 'base' && baseIrisFee !== null) {
+      q.forwardFeeUsd = baseIrisFee;
+      q.totalFeeUsd = Math.max(q.totalFeeUsd, baseIrisFee);
+      q.wrapperFeeUsd = Math.max(0, q.totalFeeUsd - baseIrisFee);
+    } else if (networkId === 'solana' && solIrisFee !== null) {
+      q.forwardFeeUsd = solIrisFee;
+      q.totalFeeUsd = Math.max(q.totalFeeUsd, solIrisFee);
+      q.wrapperFeeUsd = Math.max(0, q.totalFeeUsd - solIrisFee);
+    }
+    return q;
+  });
+
+  // Refine Solana quote with exact live Jupiter AMM swap execution output
+  const solQuote = quotes.find((q) => q.networkId === 'solana');
+  const liveSolSwap = solQuote ? await fetchLiveJupiterSwapQuote(ticker, solQuote.netUsdcBridged) : null;
+  if (solQuote && liveSolSwap) {
+    solQuote.estimatedRealShares = liveSolSwap.outShares;
+    solQuote.recommendedMinShares = liveSolSwap.outShares * (1 - slippageBps / 10_000);
+  }
 
   const isMainnet = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet';
   return NextResponse.json({
     ok: true,
     mode: isMainnet ? 'mainnet' : 'testnet',
+    honestyNotice: isMainnet
+      ? 'Mainnet live pricing and Mainnet CCTP execution.'
+      : 'Live Mainnet market prices (Jupiter + Pyth + Circle Iris). Stellar execution is currently on Testnet (MockCctpMessenger) — no real stocks are bridged until Mainnet flip.',
+    priceSource: 'jupiter-solana-mainnet',
+    xlmPriceSource: xlmLive?.source ?? 'unused',
     ticker,
     payAsset,
     payAmount,
     xlmPriceUsd,
     stockPriceUsd,
+    liveSolanaMarket: {
+      ...stockLive,
+      priceImpactPct: liveSolSwap?.priceImpactPct ?? null,
+    },
+    liveCircleFeesUsd: {
+      stellarToBase: baseIrisFee,
+      stellarToSolana: solIrisFee,
+    },
     cctpMainnet: STELLAR_MAINNET_CCTP,
     networks: DESTINATION_NETWORKS,
     quotes,

@@ -2,25 +2,23 @@ import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Honest SEP-24 capability response:
+ * Parallax is non-custodial and does not operate a licensed fiat/stock SEP-24 anchor.
+ * All custodial deposit/withdraw rails are explicitly marked enabled: false.
+ */
 export async function GET() {
   return NextResponse.json(
     {
       deposit: {
-        USDC: { enabled: true, min_amount: 1, max_amount: 1000000, fee_fixed: 0 },
-        bNVDA: { enabled: true, min_amount: 0.01, fee_fixed: 0 },
-        bAAPL: { enabled: true, min_amount: 0.01, fee_fixed: 0 },
-        bTSLA: { enabled: true, min_amount: 0.01, fee_fixed: 0 },
-        BENJI: { enabled: true, min_amount: 1, fee_fixed: 0 },
+        USDC: { enabled: false },
       },
       withdraw: {
-        USDC: { enabled: true, min_amount: 1, fee_fixed: 0 },
-        bNVDA: { enabled: true, min_amount: 0.01, fee_fixed: 0 },
-        bAAPL: { enabled: true, min_amount: 0.01, fee_fixed: 0 },
-        bTSLA: { enabled: true, min_amount: 0.01, fee_fixed: 0 },
-        BENJI: { enabled: true, min_amount: 1, fee_fixed: 0 },
+        USDC: { enabled: false },
       },
       fee: { enabled: false },
-      features: { account_creation: true, claimable_balances: true },
+      features: { account_creation: false, claimable_balances: false },
+      note: 'Parallax is a non-custodial execution protocol. Custodial SEP-24 anchor deposit/withdraw is disabled.',
     },
     {
       headers: {
@@ -40,4 +38,3 @@ export async function OPTIONS() {
     },
   });
 }
-

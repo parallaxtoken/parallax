@@ -104,8 +104,8 @@ export async function GET(req: Request) {
       } else {
         irisStatus = {
           state: 'TESTNET_MOCK_VERIFIED',
-          claimable: true,
-          note: 'Confirmed on Stellar Testnet via ParallaxCctpEntry + MockCctpMessenger (zero principal custody). Ready for destination Base/Solana/BSC ParallaxBook settlement or /app/claim test recovery.',
+          claimable: false,
+          note: 'HONEST TESTNET STATUS: Your Stellar Testnet burn succeeded on ParallaxCctpEntry + MockCctpMessenger (0 principal custody), but Testnet mock burns do NOT mint real USDC or deliver real stocks on Base/Solana/BSC. Switch to Mainnet CCTP V2 for real cross-chain delivery.',
         };
       }
     }
@@ -122,16 +122,17 @@ export async function GET(req: Request) {
       steps: [
         {
           id: 'stellar_burn',
-          label: 'Stellar Burn & Intent Emitted',
+          label: 'Stellar Burn & Share-Floor Intent Confirmed On-Chain',
           status: stellarConfirmed ? 'done' : tx.status === rpc.Api.GetTransactionStatus.FAILED ? 'failed' : 'pending',
         },
         {
           id: 'circle_attest',
-          label: isMainnet ? 'Circle Iris Attestation (CCTP V2)' : 'CCTP V2 Burn Proof (Testnet Twin)',
-          status:
-            irisStatus.state === 'ATTESTED' ||
-            irisStatus.state === 'FORWARDED' ||
-            irisStatus.state === 'TESTNET_MOCK_VERIFIED'
+          label: isMainnet
+            ? 'Circle Iris Attestation (CCTP V2)'
+            : 'Circle Iris Attestation (Testnet Simulation Only — Not Bridged)',
+          status: !isMainnet
+            ? 'simulated'
+            : irisStatus.state === 'ATTESTED' || irisStatus.state === 'FORWARDED'
               ? 'done'
               : irisStatus.state === 'FAILED'
                 ? 'failed'
@@ -139,9 +140,12 @@ export async function GET(req: Request) {
         },
         {
           id: 'destination_fill',
-          label: 'Destination ParallaxBook Share-Floor Fill',
-          status:
-            irisStatus.state === 'FORWARDED' || irisStatus.state === 'TESTNET_MOCK_VERIFIED'
+          label: isMainnet
+            ? 'Destination ParallaxBook Share-Floor Fill'
+            : 'Destination Stock Delivery (Not Executed on Testnet)',
+          status: !isMainnet
+            ? 'simulated'
+            : irisStatus.state === 'FORWARDED'
               ? 'done'
               : 'pending',
         },

@@ -15,11 +15,13 @@ import {
 } from 'lucide-react';
 import {
   DESTINATION_NETWORKS,
+  FLAGSHIP_STOCK_TICKERS,
   STELLAR_TESTNET,
   encodeEvmRecipient32,
   encodeSolanaRecipient32,
   type CrossChainQuoteBreakdown,
   type DestinationNetworkId,
+  type FlagshipStockTicker,
 } from '@parallax/registry';
 import {
   Address,
@@ -43,18 +45,31 @@ import {
 } from '@/lib/stellarWallet';
 import { explainSorobanError } from '@/lib/errors';
 
-const TICKERS = ['NVDA', 'AAPL', 'TSLA', 'MSFT'] as const;
-const STROOP = 10_000_000n;
+const TICKERS = FLAGSHIP_STOCK_TICKERS;
 
 interface QuoteApiResponse {
   ok: boolean;
   mode: 'testnet' | 'mainnet';
+  honestyNotice?: string;
+  priceSource?: string;
+  xlmPriceSource?: string;
   ticker: string;
   payAsset: 'XLM' | 'USDC';
   payAmount: number;
   xlmPriceUsd: number;
   stockPriceUsd: number;
+  liveSolanaMarket?: {
+    usdPrice: number;
+    liquidityUsd: number;
+    holderCount: number;
+    mint: string;
+    symbol: string;
+    name: string;
+    isVerified: boolean;
+    priceImpactPct: number | null;
+  };
   quotes: CrossChainQuoteBreakdown[];
+  error?: string;
 }
 
 interface LegStatus {
@@ -77,12 +92,12 @@ export function CrossChainBuyClient() {
   const [walletBusy, setWalletBusy] = useState(false);
   const [walletMsg, setWalletMsg] = useState<string | null>(null);
 
-  const [ticker, setTicker] = useState<(typeof TICKERS)[number]>('NVDA');
-  const [networkId, setNetworkId] = useState<DestinationNetworkId>('base');
-  const [payAsset, setPayAsset] = useState<'XLM' | 'USDC'>('XLM');
-  const [amountStr, setAmountStr] = useState('400');
+  const [ticker, setTicker] = useState<FlagshipStockTicker>('NVDA');
+  const [networkId, setNetworkId] = useState<DestinationNetworkId>('solana');
+  const [payAsset, setPayAsset] = useState<'XLM' | 'USDC'>('USDC');
+  const [amountStr, setAmountStr] = useState('100');
   const [minSharesStr, setMinSharesStr] = useState('');
-  const [recipient, setRecipient] = useState('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+  const [recipient, setRecipient] = useState('9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin');
 
   const [quoteData, setQuoteData] = useState<QuoteApiResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
@@ -107,7 +122,7 @@ export function CrossChainBuyClient() {
 
   // Adjust default amount & recipient placeholder cleanly when switching payAsset / network
   useEffect(() => {
-    if (networkId === 'base' || networkId === 'bsc') {
+    if (networkId === 'base' || networkId === 'bsc' || networkId === 'xlayer') {
       if (!/^0x[0-9a-fA-F]{40}$/.test(recipient)) {
         setRecipient('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
       }
@@ -441,6 +456,13 @@ export function CrossChainBuyClient() {
         </Link>
       </div>
 
+      {/* Honesty Notice Banner */}
+      {quoteData?.honestyNotice && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-ink">
+          <strong>Live Pricing &amp; Network Status:</strong> {quoteData.honestyNotice}
+        </div>
+      )}
+
       {/* Wallet Bar — Works WITH OR WITHOUT Freighter! */}
       <section className="rounded-2xl border border-hairline bg-card p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -532,9 +554,9 @@ export function CrossChainBuyClient() {
           {/* 1. Pick Stock */}
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wider text-muted mb-2">
-              1. Pick Stock
+              1. Pick Flagship Stock (9 Verified Liquid Tickers)
             </label>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
               {TICKERS.map((t) => (
                 <button
                   key={t}
@@ -558,7 +580,7 @@ export function CrossChainBuyClient() {
               2. Select Destination Network (Where You Want Your Stock Delivered)
             </label>
             <div className="grid gap-2 sm:grid-cols-2">
-              {(['base', 'solana', 'bsc', 'stellar'] as DestinationNetworkId[]).map((id) => {
+              {(['solana', 'base', 'xlayer', 'bsc', 'stellar'] as DestinationNetworkId[]).map((id) => {
                 const spec = DESTINATION_NETWORKS[id];
                 const q = quoteData?.quotes.find((x) => x.networkId === id);
                 const selected = networkId === id;
@@ -728,9 +750,19 @@ export function CrossChainBuyClient() {
                   <dd className="font-mono text-ink">${activeQuote.netUsdcBridged.toFixed(4)} USDC</dd>
                 </div>
                 <div className="flex justify-between font-semibold text-net">
-                  <dt>Est. Real {ticker} Shares (@ ${activeQuote.referenceSharePriceUsd})</dt>
+                  <dt>Est. Real {ticker} Shares (@ ${activeQuote.referenceSharePriceUsd.toFixed(2)} live)</dt>
                   <dd className="font-mono">{activeQuote.estimatedRealShares.toFixed(4)} shares</dd>
                 </div>
+                {quoteData?.liveSolanaMarket && (
+                  <div className="flex justify-between">
+                    <dt className="text-muted">Live Solana {quoteData.liveSolanaMarket.symbol} Liquidity</dt>
+                    <dd className="font-mono text-ink">
+                      ${Math.round(quoteData.liveSolanaMarket.liquidityUsd).toLocaleString()}
+                      {quoteData.liveSolanaMarket.priceImpactPct !== null &&
+                        ` (${quoteData.liveSolanaMarket.priceImpactPct.toFixed(3)}% impact)`}
+                    </dd>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <dt className="text-muted">Contract Principal Custody</dt>
                   <dd className="font-mono text-net">0.00 USDC (Invariant T1)</dd>
