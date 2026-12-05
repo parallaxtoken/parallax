@@ -1,140 +1,105 @@
 # @parallax/stellar-sdk
 
-Official TypeScript Developer SDK for **Parallax** on Stellar.
+Official TypeScript Developer SDK for **Parallax** on Stellar Soroban.
 
-Parallax is a decentralized share-equivalence standing limit order protocol deployed on Stellar Soroban for tokenized equities (NVDA, AAPL, TSLA, BENJI) with Binance price pegging, Stellar SEP compliance (SEP-1, SEP-10, SEP-24, SEP-38), and automated keeper settlement.
+Integrated directly into `apps/web` to prepare and execute non-custodial cross-chain stock purchases (`ParallaxCctpClient`, `ParallaxRouterClient`), standing limit orders (`ParallaxBookClient`), on-chain share multiplier reads (`WrapperRegistryClient`), and Stellar SEP utilities (`Sep10Client`, `Sep38Client`).
 
 ---
 
 ## Features
 
-- **Typed Soroban RPC Bindings**: Full TypeScript clients for `ParallaxBook` and `WrapperRegistry`.
-- **ScVal Serialization Utilities**: Seamless bidirectional conversion between native TypeScript models (`Order`, `Wrapper`, `FillArgs`) and Soroban XDR `ScVal`.
-- **SEP-10 WebAuth Utilities**: Request challenges, inspect timebounds/nonces, sign via Freighter wallet or secret key, and authenticate bearer JWTs.
-- **SEP-38 Anchor RFQ & Peg Engine**: Price discovery, firm binding RFQ quotes, and secondary market Binance spot peg divergence evaluation against a 250 bps threshold with automated ShareFloor checks.
-- **Zero Heavy Native Dependencies**: Pure TypeScript compiled to modern ESM with complete type declarations (`.d.ts`).
-
----
-
-## Installation
-
-```bash
-pnpm add @parallax/stellar-sdk
-# or
-npm install @parallax/stellar-sdk
-```
+- **`ParallaxCctpClient` & `ParallaxRouterClient`**: Typed Soroban v27 transaction builders for `buy_stock_cross_chain` (Circle CCTP V2 entry with 32-byte Solana/EVM recipient + `min_shares_wad` floor) and `swap_asset_to_usdc` (native Stellar XLM SAC → settlement USDC).
+- **`ParallaxBookClient` & `WrapperRegistryClient`**: Typed Soroban RPC clients for standing limit orders and live SEP-40 share multiplier reads.
+- **ScVal Serialization Utilities**: Bidirectional conversion between TypeScript models and Soroban XDR `ScVal`.
+- **SEP-10 & SEP-38 Utilities**: Stellar WebAuth challenge signing/JWT verification and RFQ peg divergence helpers.
+- **92 Automated Unit & Fuzz Tests**: Pure TypeScript compiled to modern ESM with full `.d.ts` declarations.
 
 ---
 
 ## Quickstart
 
-### 1. Interacting with `ParallaxBook`
+### 1. Cross-Chain Stock Buy (`ParallaxCctpClient` & `ParallaxRouterClient`)
 
 ```typescript
-import { ParallaxBookClient, STELLAR_TESTNET_PASSPHRASE } from '@parallax/stellar-sdk';
+import {
+  ParallaxCctpClient,
+  ParallaxRouterClient,
+  STELLAR_TESTNET_PASSPHRASE,
+} from '@parallax/stellar-sdk';
 
-const book = new ParallaxBookClient({
+const router = new ParallaxRouterClient({
+  contractId: 'CBWWSPN2I662A5MB2RKZ55I7YCATWQJXDWFYATLF2SK3N5WAVA6DNZP5',
   rpcUrl: 'https://soroban-testnet.stellar.org',
   networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
 });
 
-// Check if book is paused
-const paused = await book.isPaused();
-console.log('Book paused:', paused);
+// Optional: swap native XLM SAC -> settlement USDC on Stellar
+const swapTx = await router.prepareSwapAssetToUsdcTx({
+  user: 'G...',
+  assetInContractId: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
+  amountInStroops: 400_0000000n,
+  minUsdcOutStroops: 35_0000000n,
+});
 
-// Query an open standing order
-const order = await book.getOrder(101n);
-console.log(`Order #${order.id}: ${order.tickerId} amount=${order.amount} limit=${order.limit}`);
+const cctp = new ParallaxCctpClient({
+  contractId: 'CAKKM3V7OS7X5I76GNWHUCU4243KBCZ3G6CKGXEV34MZCIBYUJCBLT37',
+  rpcUrl: 'https://soroban-testnet.stellar.org',
+  networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+});
 
-// Build an un-signed transaction to place a buy order
-const tx = await book.buildPlaceBuyTx({
-  sourceAccount: 'GAKGBUCRSX6MVYBXBDWPHFXC2Y53QXK2GCVLEA77ETKGE4LN7XXXRWTF',
+// Prepare cross-chain USDC burn with destination wallet & share floor
+const burnTx = await cctp.prepareBuyStockCrossChainTx({
+  user: 'G...',
+  amountStroops: 100_0000000n,
+  destinationDomain: 5, // Solana
+  routeMode: 1,
+  mintRecipient32: new Uint8Array(32), // 32-byte Solana pubkey or left-padded EVM address
   ticker: 'NVDA',
-  payAmountUsdcStroops: 145_0000000n, // 145 USDC (7 decimals)
-  minSharesWad: 1_000000000000000000n, // 1.0 real share (18 decimals)
-  deadlineSeconds: Math.floor(Date.now() / 1000) + 86400,
+  minSharesWad: 730_000_000_000_000_000n,
+  maxFeeStroops: 500_000n,
+  maxWrapperFeeStroops: 5_000_000n,
+  approvalExpirationLedger: 1_000_000,
+  deadlineSec: BigInt(Math.floor(Date.now() / 1000) + 3600),
 });
 ```
 
-### 2. Querying `WrapperRegistry`
+### 2. Standing Orders & Share Multipliers (`ParallaxBookClient` & `WrapperRegistryClient`)
 
 ```typescript
-import { WrapperRegistryClient } from '@parallax/stellar-sdk';
+import { ParallaxBookClient, WrapperRegistryClient } from '@parallax/stellar-sdk';
+
+const book = new ParallaxBookClient();
+const paused = await book.isPaused();
 
 const registry = new WrapperRegistryClient();
-
-// Query number of registered wrappers for Apple
-const count = await registry.getWrapperCount('AAPL');
-
-// Query wrapper at index 0
-const wrapper = await registry.getWrapperAt('AAPL', 0);
-console.log(`AAPL wrapper token: ${wrapper.token}, active: ${wrapper.active}`);
-
-// Query real-time unit multiplier in 18-decimal fixed point WAD
-const unit = await registry.getSharesPerToken(wrapper.token);
-console.log(`Shares per token: ${unit} (1.0 = 10^18)`);
-```
-
-### 3. SEP-10 WebAuth Flow
-
-```typescript
-import { Sep10Client } from '@parallax/stellar-sdk';
-
-const sep10 = new Sep10Client({
-  webAuthEndpoint: 'https://auth.parallax.finance/auth',
-  serverSigningKey: 'GDGQD7FOHX...SERVER_KEY',
-});
-
-// End-to-end programmatic authentication (for automated keepers / bots)
-const jwt = await sep10.authenticateWithSecret('SBHYTZBNY7...SECRET_KEY');
-
-// Verify claims and expiration
-const claims = sep10.verifyJwt(jwt);
-console.log(`Authenticated as ${claims.sub}, expires at ${claims.exp}`);
-```
-
-### 4. SEP-38 Quotes & Secondary Market Binance Peg Analysis
-
-```typescript
-import { Sep38Client } from '@parallax/stellar-sdk';
-
-const sep38 = new Sep38Client({ quoteServer: 'https://quotes.parallax.finance' });
-
-// Evaluate Binance spot reference price against Stellar DEX price
-const quote = await sep38.fetchPeggedQuote({
-  ticker: 'NVDA',
-  sellAmountUsdc: '145.00',
-  binanceRefPriceUsd: 145.20,
-});
-
-console.log(`Divergence: ${quote.pegDivergenceBps} bps, Pegged: ${quote.isPegged}`);
-console.log(`Action: ${quote.action}, Estimated Shares: ${quote.estimatedSharesWad}`);
+const wrapper = await registry.getWrapperAt('NVDA', 0);
+const unitWad = await registry.getSharesPerToken(wrapper.token);
 ```
 
 ---
 
-## Testnet Contract Addresses (Verified Live — `.deployments/testnet.json`)
+## Verified Stellar Testnet Contracts (`.deployments/testnet.json`)
 
-| Component | Contract Address |
-|-----------|------------------|
+| Contract | Testnet Contract ID |
+|----------|---------------------|
+| **ParallaxCctpEntry** | `CAKKM3V7OS7X5I76GNWHUCU4243KBCZ3G6CKGXEV34MZCIBYUJCBLT37` |
+| **MockCctpMessenger** | `CBNVUPC44B2JWP3MUSC2VIGRLT2WA6EM4L657HCTXISVFIQ33XMURETI` |
+| **ParallaxRouter** | `CBWWSPN2I662A5MB2RKZ55I7YCATWQJXDWFYATLF2SK3N5WAVA6DNZP5` |
 | **ParallaxBook** | `CBQBFMUKKWW5P6Y37NKRM77PSGZGAGXQKUE2LWKVJ34MUFGYY2OPES4G` |
 | **WrapperRegistry** | `CCMRGJKG2OCHEK47CIWYDEMJIEXGFGZR3MSHCC3JFQSJ3AM55II5ZIZ4` |
-| **ParallaxRouter** | `CBWWSPN2I662A5MB2RKZ55I7YCATWQJXDWFYATLF2SK3N5WAVA6DNZP5` |
 | **ParallaxOracle (SEP-40)** | `CBTJKZKIOEJUV2ELX7L3NB6D3W2KT7OPLBRGT2ZIC3TORNJFPMF54L42` |
-| **Testnet Settlement pUSDC SAC** | `CBA7KQWJZP4RDSWH72X7W7DOYF7Q22KIZFCCMICCFX4K3BIDVOAG24Q5` |
-| **pNVDA (Testnet Demo SAC)** | `CAOZ7W4UWQABE4ODOEJXTHLAJABBQCFN5QWTHYCBN6YV7HEKAQNXUEQ4` |
-| **pAAPL (Testnet Demo SAC)** | `CD7J2P4S6PL6ARDWJBPZQZDMNQWOOKIP5UHKW3RPU2YGOE2FTRDYBATZ` |
-| **pTSLA (Testnet Demo SAC)** | `CBRULU2SD2XEQNXMUV47L373U6XNUW2T7SS2OHNS2AQV4GLBZEI37EJC` |
+| **Native XLM SAC** | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
+| **Circle Testnet USDC SAC** | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
 
 ---
 
 ## Exports
 
-- `@parallax/stellar-sdk` — Main entrypoint
+- `@parallax/stellar-sdk` — Main entrypoint (`ParallaxCctpClient`, `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient`, `Sep10Client`, `Sep38Client`)
 - `@parallax/stellar-sdk/contracts` — Contract clients and ScVal serializers
 - `@parallax/stellar-sdk/sep` — SEP-10 & SEP-38 clients
 - `@parallax/stellar-sdk/types` — TypeScript interfaces and enums
-- `@parallax/stellar-sdk/constants` — Deployed addresses, network passphrases, and math constants
+- `@parallax/stellar-sdk/constants` — Network passphrases, contract addresses, and math constants
 
 ---
 

@@ -19,12 +19,11 @@ data/discovery/raw/t.*
 data/discovery/recorder.log
 logs/
 
-.vercel
-.vercel
-
 # demo video (kept in reference/, never committed)
 video/out/
 *.mp4
 *.wav
 .agents/
 contracts/soroban/target/
+apps/web/AGENTS.md
+apps/web/CLAUDE.md

@@ -2,16 +2,44 @@
   "network": "mainnet",
   "networkPassphrase": "Public Global Stellar Network ; September 2015",
   "rpcUrl": "https://mainnet.sorobanrpc.com",
-  "status": "not_deployed_pending_audit",
+  "status": "pending_audit_and_mainnet_deploy",
   "contracts": {
     "parallaxBook": {
       "contractId": "",
-      "wasmHash": ""
+      "wasmHash": "",
+      "status": "pending_audit"
     },
     "wrapperRegistry": {
       "contractId": "",
-      "wasmHash": ""
+      "wasmHash": "",
+      "status": "pending_audit"
+    },
+    "parallaxRouter": {
+      "contractId": "",
+      "wasmHash": "",
+      "status": "pending_audit"
+    },
+    "parallaxOracle": {
+      "contractId": "",
+      "wasmHash": "",
+      "status": "pending_audit"
+    },
+    "parallaxCctpEntry": {
+      "contractId": "",
+      "wasmHash": "",
+      "status": "pending_mainnet_cctp_integration"
     },
     "usdcSac": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75"
+  },
+  "destinationReceivers": {
+    "baseMainnetCctpReceiver": {
+      "address": "",
+      "source": "contracts/src/ParallaxCctpReceiver.sol",
+      "status": "pending_deploy"
+    },
+    "solanaMainnetForwarder": {
+      "programId": "",
+      "status": "pending_implementation_and_deploy"
+    }
   }
 }
