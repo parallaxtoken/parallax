@@ -2,7 +2,13 @@
  * SEP-38 Anchor RFQ (Request for Quote) & Secondary Market Peg Engine Client
  */
 
-import { computeStellarShares, STROOP, WAD } from '@parallax/kernel';
+const STROOP = 10n ** 7n; // 7 decimals for Stellar native assets / USDC
+const WAD = 10n ** 18n; // 18 decimals fixed-point share precision
+
+function computeStellarShares(tokensOut: bigint, unitWad: bigint): bigint {
+  const tokensWad = tokensOut * 10n ** 11n;
+  return (tokensWad * unitWad) / WAD;
+}
 import {
   CIRCUIT_BREAKER_DIVERGENCE_BPS,
   MAX_PEG_DIVERGENCE_BPS,

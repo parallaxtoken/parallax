@@ -22,7 +22,7 @@ import {
   type DestinationNetworkId,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { ParallaxCctpClient, ParallaxRouterClient } from '@parallax/stellar-sdk';
+import { ParallaxCctpClient, ParallaxRouterClient } from '@parallaxtoken/stellar-sdk';
 import { TransactionBuilder, rpc, scValToNative } from '@stellar/stellar-sdk';
 import {
   getNetworkPassphrase,
@@ -301,7 +301,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         const liveRate = quoteData?.xlmPriceUsd ?? 0.1;
         const minOutStroops = BigInt(Math.max(10_000, Math.floor(payNum * liveRate * 0.85 * 1e7)));
 
-        setTxStep('Swapping XLM → USDC on Stellar via @parallax/stellar-sdk…');
+        setTxStep('Swapping XLM → USDC on Stellar via @parallaxtoken/stellar-sdk…');
         const preparedSwap = await routerClient.prepareSwapAssetToUsdcTx({
           user: wallet.publicKey,
           assetInContractId: xlmSac,

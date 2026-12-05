@@ -1,4 +1,4 @@
-# @parallax/stellar-sdk
+# @parallaxtoken/stellar-sdk
 
 Official TypeScript Developer SDK for **Parallax** on Stellar Soroban.
 
@@ -25,7 +25,7 @@ import {
   ParallaxCctpClient,
   ParallaxRouterClient,
   STELLAR_TESTNET_PASSPHRASE,
-} from '@parallax/stellar-sdk';
+} from '@parallaxtoken/stellar-sdk';
 
 const router = new ParallaxRouterClient({
   contractId: 'CBWWSPN2I662A5MB2RKZ55I7YCATWQJXDWFYATLF2SK3N5WAVA6DNZP5',
@@ -66,7 +66,7 @@ const burnTx = await cctp.prepareBuyStockCrossChainTx({
 ### 2. Standing Orders & Share Multipliers (`ParallaxBookClient` & `WrapperRegistryClient`)
 
 ```typescript
-import { ParallaxBookClient, WrapperRegistryClient } from '@parallax/stellar-sdk';
+import { ParallaxBookClient, WrapperRegistryClient } from '@parallaxtoken/stellar-sdk';
 
 const book = new ParallaxBookClient();
 const paused = await book.isPaused();
@@ -95,11 +95,11 @@ const unitWad = await registry.getSharesPerToken(wrapper.token);
 
 ## Exports
 
-- `@parallax/stellar-sdk` — Main entrypoint (`ParallaxCctpClient`, `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient`, `Sep10Client`, `Sep38Client`)
-- `@parallax/stellar-sdk/contracts` — Contract clients and ScVal serializers
-- `@parallax/stellar-sdk/sep` — SEP-10 & SEP-38 clients
-- `@parallax/stellar-sdk/types` — TypeScript interfaces and enums
-- `@parallax/stellar-sdk/constants` — Network passphrases, contract addresses, and math constants
+- `@parallaxtoken/stellar-sdk` — Main entrypoint (`ParallaxCctpClient`, `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient`, `Sep10Client`, `Sep38Client`)
+- `@parallaxtoken/stellar-sdk/contracts` — Contract clients and ScVal serializers
+- `@parallaxtoken/stellar-sdk/sep` — SEP-10 & SEP-38 clients
+- `@parallaxtoken/stellar-sdk/types` — TypeScript interfaces and enums
+- `@parallaxtoken/stellar-sdk/constants` — Network passphrases, contract addresses, and math constants
 
 ---
 

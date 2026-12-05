@@ -61,7 +61,7 @@ flowchart LR
 - **Dedicated Supabase Postgres (`ap-southeast-1`):** 5 RLS tables migrated (`quotes`, `keeper_actions`, `orders_cache`, `sessions`, `cctp_transfers`).
 - **Convex Cloud (Production):** Live `irisBudget` serializable rate-limiter and `cctpTransfers` transfer log.
 - **Live Authenticated External APIs:** Jupiter Solana Mainnet (9 flagship xStocks), LI.FI (Base→BSC bStocks), Binance Web3 (21 chains), Circle Iris, CoinGecko/Pyth XLM.
-- **Official SDK (`@parallax/stellar-sdk`):** Built, tested (92/92 unit tests), and integrated directly into `apps/web`.
+- **Official SDK (`@parallaxtoken/stellar-sdk`):** Published live on npm (`@parallaxtoken/stellar-sdk@0.1.0`), tested (92/92 unit tests), and integrated directly into `apps/web`.
 - **Legacy BSC Mainnet Contracts:** `ParallaxBook.sol` (`0xa440a217B64c01659A1c911b795371C3C2e1A13e`) & `WrapperRegistry.sol` (`0xdDf50D8e6C4283eAD3A28878AF2bb604c1F6B2ea`).
 
 ### Pending to Be Deployed
@@ -70,14 +70,13 @@ flowchart LR
 - **Solana Mainnet CCTP Receiver / Forwarder:** Live Jupiter quoting is deployed; on-chain Solana CCTP forwarding program is pending implementation & deployment.
 - **Mainnet Environment Flip:** Flip `STELLAR_NETWORK=mainnet` and `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` once Mainnet contracts and receivers are live.
 - **Custom Domain & Hosted Stellar Keeper Daemon:** Custom production domain + always-on Stellar keeper service for Phase 3 native standing orders.
-- **npm Publication of `@parallax/stellar-sdk`:** Currently workspace-linked and bundled in `apps/web`; pending public npm release.
 - **Phase 3 Native & 1:1 Pegged Stocks on Stellar:** Vault-backed Proof-of-Reserve pegged SACs + regulated RWA issuer onboarding on Stellar Mainnet.
 
 ---
 
 ## SDK Integration
 
-Parallax ships its own TypeScript SDK at [`packages/stellar-sdk`](packages/stellar-sdk/README.md), directly integrated into `apps/web`:
+Parallax ships its own TypeScript SDK on npm ([`@parallaxtoken/stellar-sdk`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk), source in [`packages/stellar-sdk`](packages/stellar-sdk/README.md)), directly integrated into `apps/web`:
 
 - `ParallaxCctpClient` — prepares `buy_stock_cross_chain` Soroban transactions
 - `ParallaxRouterClient` — prepares `swap_asset_to_usdc` Soroban transactions
@@ -92,9 +91,9 @@ Parallax ships its own TypeScript SDK at [`packages/stellar-sdk`](packages/stell
 # 1. Install dependencies
 pnpm install
 
-# 2. Build @parallax/stellar-sdk & run tests (92 SDK tests + 620 protocol hygiene checks)
-pnpm --filter @parallax/stellar-sdk build
-pnpm --filter @parallax/stellar-sdk test
+# 2. Build @parallaxtoken/stellar-sdk & run tests (92 SDK tests + 620 protocol hygiene checks)
+pnpm --filter @parallaxtoken/stellar-sdk build
+pnpm --filter @parallaxtoken/stellar-sdk test
 pnpm test:hygiene
 
 # 3. Start the web app (http://localhost:3000)

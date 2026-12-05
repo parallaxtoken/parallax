@@ -44,7 +44,7 @@ None that stop the build. The items above need an account action by the owner.
 - **Vercel Production (`sin1`, Node 22.x):** `https://web-mu-rosy-80.vercel.app`
   - Unified 3-item navigation (`Home`, `Shelf`, `Docs`), Dark/Light theme toggle, unified Stellar Wallet Connect (`StellarWalletProvider` + Freighter + 1-click Instant Testnet Wallet), clean Shelf rows with `Buy` CTAs, embedded Cross-Chain Buy inside `/app/t/[ticker]` (removed separate `/app/bridge` nav and EVM Multi-Chain tab), and in-app `/docs` overview.
   - Instant 0ms live reactive pricing when toggling `USDC`/`XLM` or editing spend amount, reading real on-chain `usdc_out` from `ParallaxRouter.swap_asset_to_usdc`.
-- **Official `@parallax/stellar-sdk` Integrated:** Added `ParallaxCctpClient` and `ParallaxRouterClient` (92/92 tests passing) and wired directly into `apps/web/components/CrossChainBuyClient.tsx`.
+- **Official `@parallaxtoken/stellar-sdk` Published & Integrated:** Published live on npm (`@parallaxtoken/stellar-sdk@0.1.0`), added `ParallaxCctpClient` and `ParallaxRouterClient` (92/92 tests passing), and wired directly into `apps/web/components/CrossChainBuyClient.tsx`.
 - **Stellar Testnet Soroban v27 (6/6 contracts deployed — `.deployments/testnet.json`):** `ParallaxBook`, `WrapperRegistry`, `ParallaxRouter`, `ParallaxOracle`, `ParallaxCctpEntry`, `MockCctpMessenger`.
 - **Dedicated Supabase Postgres (`ap-southeast-1`):** `ewydshkdltafpfsmcvky.supabase.co` with 5 RLS tables migrated (`quotes`, `keeper_actions`, `orders_cache`, `sessions`, `cctp_transfers`).
 - **Convex Cloud Production:** `dazzling-boar-933.convex.cloud` running `irisBudget` serializable rate-limiter and `cctpTransfers` log.
@@ -57,7 +57,6 @@ None that stop the build. The items above need an account action by the owner.
 - **Solana Mainnet CCTP Forwarder:** Implement and deploy on-chain Solana CCTP swap forwarder for automated Mainnet xStocks settlement.
 - **Mainnet Environment Flip:** Switch Vercel env `STELLAR_NETWORK=mainnet` / `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` once Mainnet contracts are live.
 - **Custom Production Domain:** Attach custom domain to Vercel project `web` (currently `web-mu-rosy-80.vercel.app`).
-- **Public npm Package Release:** Publish `@parallax/stellar-sdk` to npm.
 - **Hosted Stellar Keeper Daemon & SEP-24 Fiat Anchors:** Always-on keeper for Phase 3 standing orders and licensed SEP-24 anchor integration (currently disabled `enabled: false`).
 - **Phase 3 Native & 1:1 Pegged Stocks on Stellar:** Vault-backed Proof-of-Reserve pegged SACs + regulated RWA issuer onboarding on Stellar Mainnet.
 

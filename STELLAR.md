@@ -15,7 +15,7 @@
   - **`ParallaxCctpEntry`** (`crates/cctp-entry`): Circle CCTP V2 cross-chain entry contract encoding destination domain, 32-byte recipient address (Solana Ed25519 or EVM `0x`), ticker, and `min_shares_wad` on-chain with 10-stroop normalization.
   - **`MockCctpMessenger`** (`crates/mock-cctp`): Testnet-only CCTP messenger used until Stellar Mainnet Circle CCTP V2 flip.
   - **Standards:** CAP-0058 atomic `__constructor`, CAP-0067 `#[contractevent]`, typed `#[contracterror]`, dynamic `token.decimals()`, checked `i128` math, and SEP-49 gated `upgrade()`.
-- **Official TypeScript SDK (`@parallax/stellar-sdk`):** Integrated directly into `apps/web`, exporting `ParallaxCctpClient`, `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient`, `Sep10Client`, and `Sep38Client` on top of `@stellar/stellar-sdk` v17+.
+- **Official TypeScript SDK (`@parallaxtoken/stellar-sdk`):** Published on npm (`v0.1.0`) and integrated directly into `apps/web`, exporting `ParallaxCctpClient`, `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient`, `Sep10Client`, and `Sep38Client` on top of `@stellar/stellar-sdk` v17+.
 - **Honesty & Fail-Closed Policy:** Live quotes come from real Mainnet markets (Jupiter Solana xStocks, LI.FI Base→BSC bStocks, CoinGecko/Pyth XLM, Circle Iris fees). Unimplemented custodial SEP-24/SEP-38 anchor rails explicitly return disabled/`501`.
 
 ---
@@ -46,8 +46,8 @@ cargo test -- --nocapture
 # Build optimized wasm32v1-none release artifacts
 cargo build --target wasm32v1-none --release
 
-# Run @parallax/stellar-sdk test suite (92 tests)
-pnpm --filter @parallax/stellar-sdk test
+# Run @parallaxtoken/stellar-sdk test suite (92 tests)
+pnpm --filter @parallaxtoken/stellar-sdk test
 ```
 
 ---

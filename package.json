@@ -42,7 +42,7 @@
     "@parallax/independent": "workspace:*",
     "@parallax/kernel": "workspace:*",
     "@parallax/registry": "workspace:*",
-    "@parallax/stellar-sdk": "workspace:*",
+    "@parallaxtoken/stellar-sdk": "workspace:*",
     "@parallax/verify": "workspace:*",
     "viem": "2.21.55"
   },

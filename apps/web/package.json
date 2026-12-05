@@ -17,7 +17,7 @@
   "scripts": {
     "dev": "next dev",
     "convex:dev": "convex dev",
-    "build": "pnpm --filter @parallax/stellar-sdk build && next build",
+    "build": "pnpm --filter @parallaxtoken/stellar-sdk build && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test"
@@ -28,7 +28,7 @@
     "@parallax/independent": "workspace:*",
     "@parallax/kernel": "workspace:*",
     "@parallax/registry": "workspace:*",
-    "@parallax/stellar-sdk": "workspace:*",
+    "@parallaxtoken/stellar-sdk": "workspace:*",
     "@parallax/verify": "workspace:*",
     "@rainbow-me/rainbowkit": "2.2.1",
     "@stellar/freighter-api": "^6.0.1",

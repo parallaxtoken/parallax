@@ -1,5 +1,5 @@
 {
-  "name": "@parallax/stellar-sdk",
+  "name": "@parallaxtoken/stellar-sdk",
   "version": "0.1.0",
   "description": "Official TypeScript Developer SDK for Parallax on Stellar (Soroban smart contracts, SEP-10 WebAuth, SEP-38 quotes)",
   "type": "module",
@@ -8,7 +8,7 @@
   "homepage": "https://web-mu-rosy-80.vercel.app",
   "repository": {
     "type": "git",
-    "url": "https://github.com/parallaxtoken/parallax.git",
+    "url": "git+https://github.com/parallaxtoken/parallax.git",
     "directory": "packages/stellar-sdk"
   },
   "bugs": {
@@ -45,7 +45,20 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "stellar",
+    "soroban",
+    "cctp",
+    "rwa",
+    "tokenized-stocks",
+    "defi",
+    "parallax"
   ],
   "scripts": {
     "build": "tsc",
@@ -53,8 +66,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^17.4.0",
-    "@parallax/kernel": "workspace:*"
+    "@stellar/stellar-sdk": "^17.4.0"
   },
   "devDependencies": {
     "@types/node": "22.9.0",

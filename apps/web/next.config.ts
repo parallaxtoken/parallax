@@ -6,7 +6,7 @@ const root = path.join(__dirname, '..', '..');
 const config: NextConfig = {
   outputFileTracingRoot: root,
   outputFileTracingIncludes: { '/**': ['../../data/**/*.json', '../../data/**/*.jsonl', '../../docs/CLAIMS.json', '../../evidence/**/*'] },
-  transpilePackages: ['@parallax/kernel', '@parallax/registry', '@parallax/binance', '@parallax/verify', '@parallax/independent', '@parallax/stellar-sdk'],
+  transpilePackages: ['@parallax/kernel', '@parallax/registry', '@parallax/binance', '@parallax/verify', '@parallax/independent', '@parallaxtoken/stellar-sdk'],
   poweredByHeader: false,
   // Dot-prefixed route folders are not served reliably by the App Router; the well-known path is rewritten.
   async rewrites() {

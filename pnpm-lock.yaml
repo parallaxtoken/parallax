@@ -20,12 +20,12 @@ importers:
       '@parallax/registry':
         specifier: workspace:*
         version: link:packages/registry
-      '@parallax/stellar-sdk':
-        specifier: workspace:*
-        version: link:packages/stellar-sdk
       '@parallax/verify':
         specifier: workspace:*
         version: link:packages/verify
+      '@parallaxtoken/stellar-sdk':
+        specifier: workspace:*
+        version: link:packages/stellar-sdk
       viem:
         specifier: 2.21.55
         version: 2.21.55(bufferutil@4.1.0)(typescript@5.6.3)(utf-8-validate@5.0.10)
@@ -60,12 +60,12 @@ importers:
       '@parallax/registry':
         specifier: workspace:*
         version: link:../../packages/registry
-      '@parallax/stellar-sdk':
-        specifier: workspace:*
-        version: link:../../packages/stellar-sdk
       '@parallax/verify':
         specifier: workspace:*
         version: link:../../packages/verify
+      '@parallaxtoken/stellar-sdk':
+        specifier: workspace:*
+        version: link:../../packages/stellar-sdk
       '@rainbow-me/rainbowkit':
         specifier: 2.2.1
         version: 2.2.1(@tanstack/react-query@5.62.7(react@19.0.0))(@types/react@19.0.2)(react-dom@19.0.0(react@19.0.0))(react@19.0.0)(viem@2.21.55(bufferutil@4.1.0)(typescript@5.6.3)(utf-8-validate@5.0.10))(wagmi@2.14.3(@tanstack/query-core@5.62.7)(@tanstack/react-query@5.62.7(react@19.0.0))(@types/react@19.0.2)(bufferutil@4.1.0)(react@19.0.0)(typescript@5.6.3)(utf-8-validate@5.0.10)(viem@2.21.55(bufferutil@4.1.0)(typescript@5.6.3)(utf-8-validate@5.0.10)))
@@ -195,9 +195,6 @@ importers:
 
   packages/stellar-sdk:
     dependencies:
-      '@parallax/kernel':
-        specifier: workspace:*
-        version: link:../kernel
       '@stellar/stellar-sdk':
         specifier: ^17.4.0
         version: 17.4.0(debug@4.4.3)
