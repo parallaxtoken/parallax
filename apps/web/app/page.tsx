@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Pen, Scale, ExternalLink } from 'lucide-react';
+import { Pen, Scale } from 'lucide-react';
 import { BalanceArtifact } from '@/components/hero/BalanceArtifact';
 import { LiveShelfStrip } from '@/components/LiveShelfStrip';
 
@@ -38,14 +38,12 @@ export default async function Landing() {
             >
               Open Shelf
             </Link>
-            <a
-              href="https://github.com/parallaxtoken/parallax"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-2 rounded-[var(--radius-capsule)] border border-rule bg-paper-3 px-6 py-3 font-medium transition hover:-translate-y-0.5"
+            <Link
+              href="/docs"
+              className="rounded-[var(--radius-capsule)] border border-rule bg-paper-3 px-6 py-3 font-medium transition hover:-translate-y-0.5"
             >
-              Docs <ExternalLink className="size-4" />
-            </a>
+              Docs
+            </Link>
           </div>
           <ol className="mt-8 flex flex-wrap gap-3 text-sm">
             {['Pick a stock', 'Select network & wallet', 'Receive real shares'].map((t, i) => (

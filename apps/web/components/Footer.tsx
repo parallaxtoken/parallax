@@ -18,14 +18,7 @@ export function Footer() {
         <nav aria-label="Footer" className="flex flex-wrap items-center gap-5 text-xs">
           <Link className="hover:text-ink" href="/">Home</Link>
           <Link className="hover:text-ink" href="/app">Shelf</Link>
-          <a
-            className="hover:text-ink"
-            href="https://github.com/parallaxtoken/parallax"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Docs
-          </a>
+          <Link className="hover:text-ink" href="/docs">Docs</Link>
           <Link className="hover:text-ink" href="/app/claim">Claim Recovery</Link>
         </nav>
       </div>
