@@ -61,7 +61,7 @@ flowchart LR
 - **Dedicated Supabase Postgres (`ap-southeast-1`):** 5 RLS tables migrated (`quotes`, `keeper_actions`, `orders_cache`, `sessions`, `cctp_transfers`).
 - **Convex Cloud (Production):** Live `irisBudget` serializable rate-limiter and `cctpTransfers` transfer log.
 - **Live Authenticated External APIs:** Jupiter Solana Mainnet (9 flagship xStocks), LI.FI (Base→BSC bStocks), Binance Web3 (21 chains), Circle Iris, CoinGecko/Pyth XLM.
-- **Official SDK (`@parallaxtoken/stellar-sdk`):** Published live on npm (`@parallaxtoken/stellar-sdk@0.1.0`), tested (92/92 unit tests), and integrated directly into `apps/web`.
+- **Official SDK (`@parallaxtoken/stellar-sdk`):** Published live on npm (`@parallaxtoken/stellar-sdk@0.1.0`), tested (`92/92` unit tests), and integrated directly into `apps/web`.
 - **Base Mainnet CCTP Receiver (`chainId 8453`, LIVE):** `ParallaxCctpReceiver` (`0x341C73CbD8703F57394c62882F490265392d55eF`) & `WrapperRegistry` (`0x10fB97e94f31659c706848e70600cfC73CcF2D89`) with LI.FI Diamond and Uniswap SwapRouter02 allowlisted — see [`.deployments/mainnet.json`](.deployments/mainnet.json).
 - **Legacy BSC Mainnet Contracts:** `ParallaxBook.sol` (`0xa440a217B64c01659A1c911b795371C3C2e1A13e`) & `WrapperRegistry.sol` (`0xdDf50D8e6C4283eAD3A28878AF2bb604c1F6B2ea`).
 
