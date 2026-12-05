@@ -23,6 +23,9 @@ interface StatusResponse {
     attestation?: string | null;
     message?: string | null;
     forwardState?: string | null;
+    destinationDomain?: string | null;
+    destinationMintTxHash?: string | null;
+    destinationExplorerUrl?: string | null;
     claimable: boolean;
     note: string;
   };
@@ -183,8 +186,25 @@ export default function ClaimRecoveryPage() {
 
           {result.iris && (
             <div className="rounded-xl border border-net/25 bg-net/5 p-4 text-sm text-ink space-y-2">
-              <div className="font-semibold">
-                State: <span className="font-mono">{result.iris.state}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold">
+                  State: <span className="font-mono">{result.iris.state}</span>
+                  {result.iris.forwardState ? (
+                    <span className="ml-2 text-xs font-normal text-graphite">
+                      (Forward: {result.iris.forwardState})
+                    </span>
+                  ) : null}
+                </div>
+                {result.iris.destinationExplorerUrl && (
+                  <a
+                    href={result.iris.destinationExplorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-net hover:underline"
+                  >
+                    Destination Mint Tx <ExternalLink className="size-3.5" />
+                  </a>
+                )}
               </div>
               <p className="text-xs text-graphite">{result.iris.note}</p>
             </div>

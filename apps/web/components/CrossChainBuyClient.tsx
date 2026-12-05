@@ -93,6 +93,8 @@ interface RecipientCheck {
 interface LegStatus {
   txHash: string;
   explorerUrl: string;
+  destinationMintTxHash?: string | null;
+  destinationExplorerUrl?: string | null;
   steps: Array<{ id: string; label: string; status: string }>;
   note: string;
 }
@@ -375,7 +377,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       const statusJson = (await statusRes.json()) as {
         explorerUrl?: string;
         steps?: Array<{ id: string; label: string; status: string }>;
-        iris?: { note?: string };
+        iris?: {
+          note?: string;
+          destinationMintTxHash?: string | null;
+          destinationExplorerUrl?: string | null;
+        };
       };
 
       setLegStatus({
@@ -383,6 +389,8 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         explorerUrl:
           statusJson.explorerUrl ||
           `https://stellar.expert/explorer/${isMainnetMode() ? 'public' : 'testnet'}/tx/${burnHash}`,
+        destinationMintTxHash: statusJson.iris?.destinationMintTxHash ?? null,
+        destinationExplorerUrl: statusJson.iris?.destinationExplorerUrl ?? null,
         steps: statusJson.steps ?? [],
         note: statusJson.iris?.note || 'Stellar burn confirmed on-chain.',
       });
@@ -820,16 +828,28 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       {legStatus && (
         <div className="rounded-xl border border-net/40 bg-paper p-3 space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-net">Receipt</span>
-            <a
-              href={legStatus.explorerUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
-            >
-              Explorer <ExternalLink className="size-3" />
-            </a>
+            <div className="flex items-center gap-3">
+              <a
+                href={legStatus.explorerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
+              >
+                Stellar <ExternalLink className="size-3" />
+              </a>
+              {legStatus.destinationExplorerUrl && (
+                <a
+                  href={legStatus.destinationExplorerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
+                >
+                  Destination Mint <ExternalLink className="size-3" />
+                </a>
+              )}
+            </div>
           </div>
           <div className="space-y-1">
             {legStatus.steps.map((s) => (

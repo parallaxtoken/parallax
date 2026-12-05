@@ -38,12 +38,31 @@ export async function GET(req: Request) {
       attestation?: string | null;
       message?: string | null;
       forwardState?: string | null;
+      destinationDomain?: string | null;
+      destinationMintTxHash?: string | null;
+      destinationExplorerUrl?: string | null;
       claimable: boolean;
       note: string;
     } = {
       state: 'PENDING',
       claimable: false,
       note: 'Waiting for Stellar burn confirmation.',
+    };
+
+    const buildDestinationExplorerUrl = (domain: string | null | undefined, hash: string | null | undefined): string | null => {
+      if (!hash) return null;
+      switch (String(domain ?? '')) {
+        case '6':
+          return `https://basescan.org/tx/${hash}`;
+        case '5':
+          return `https://solscan.io/tx/${hash}`;
+        case '3':
+          return `https://arbiscan.io/tx/${hash}`;
+        case '37':
+          return `https://www.oklink.com/xlayer/tx/${hash}`;
+        default:
+          return null;
+      }
     };
 
     if (stellarConfirmed) {
@@ -67,30 +86,38 @@ export async function GET(req: Request) {
                 attestation?: string;
                 message?: string;
                 forwardState?: string;
+                forwardTxHash?: string;
+                destinationMintTxHash?: string;
+                decodedMessage?: { destinationDomain?: string };
               }>;
             };
             const first = payload.messages?.[0];
             if (first) {
               const attested = first.status === 'complete' && Boolean(first.attestation);
+              const isForwarded =
+                first.forwardState === 'COMPLETE' || first.forwardState === 'CONFIRMED';
+              const destHash = first.destinationMintTxHash ?? first.forwardTxHash ?? null;
+              const destDomain = first.decodedMessage?.destinationDomain ?? null;
               irisStatus = {
-                state:
-                  first.forwardState === 'COMPLETE'
-                    ? 'FORWARDED'
-                    : first.forwardState === 'FAILED'
-                      ? 'FAILED'
-                      : attested
-                        ? 'ATTESTED'
-                        : 'PENDING',
+                state: isForwarded
+                  ? 'FORWARDED'
+                  : first.forwardState === 'FAILED'
+                    ? 'FAILED'
+                    : attested
+                      ? 'ATTESTED'
+                      : 'PENDING',
                 attestation: first.attestation ?? null,
                 message: first.message ?? null,
                 forwardState: first.forwardState ?? null,
-                claimable: attested && first.forwardState !== 'COMPLETE',
-                note:
-                  first.forwardState === 'COMPLETE'
-                    ? 'Circle Forwarding Service minted native USDC on the destination chain.'
-                    : attested
-                      ? 'Circle attestation ready. Forwarding in progress or claimable manually below.'
-                      : 'Circle Iris is attesting your Stellar burn (~1–3 minutes).',
+                destinationDomain: destDomain,
+                destinationMintTxHash: destHash,
+                destinationExplorerUrl: buildDestinationExplorerUrl(destDomain, destHash),
+                claimable: attested && !isForwarded,
+                note: isForwarded
+                  ? 'Circle Forwarding Service minted native USDC on the destination chain.'
+                  : attested
+                    ? 'Circle attestation ready. Forwarding in progress or claimable manually below.'
+                    : 'Circle Iris is attesting your Stellar burn (~1–3 minutes).',
               };
             }
           }
@@ -141,7 +168,9 @@ export async function GET(req: Request) {
         {
           id: 'destination_fill',
           label: isMainnet
-            ? 'Destination ParallaxBook Share-Floor Fill'
+            ? irisStatus.state === 'FORWARDED'
+              ? 'Destination Circle CCTP V2 Mint Confirmed'
+              : 'Destination USDC / Stock Delivery'
             : 'Destination Stock Delivery (Not Executed on Testnet)',
           status: !isMainnet
             ? 'simulated'

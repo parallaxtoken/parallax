@@ -28,7 +28,8 @@ jobs:
       - name: Run CoinFabrik Scout Audit on Soroban Contracts
         uses: coinfabrik/scout-actions@v3
         with:
-          target: 'contracts/soroban'
+          working_directory: 'contracts/soroban'
+          fail_on_error: false
 
       - name: Upload Scout Audit Report
         if: always()

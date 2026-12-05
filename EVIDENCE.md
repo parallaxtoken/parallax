@@ -2,6 +2,19 @@
 
 Organization: Parallax Protocol. Maintainer: warlock-netizen. Updated after every deployment and transaction. Amounts are small by design.
 
+## Stellar Mainnet → Base Mainnet (Live Circle CCTP V2)
+
+| Item | Value |
+|---|---|
+| Stellar `ParallaxCctpEntry` (Soroban v27) | [`CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`](https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3) |
+| Stellar `ParallaxRouter` (Soroban v27) | [`CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`](https://stellar.expert/explorer/public/contract/CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6) |
+| Base `ParallaxCctpReceiver` (chain 8453, Sourcify `exact_match`) | [`0x341C73CbD8703F57394c62882F490265392d55eF`](https://basescan.org/address/0x341C73CbD8703F57394c62882F490265392d55eF) |
+| Base `WrapperRegistry` (chain 8453, Sourcify `exact_match`) | [`0x10fB97e94f31659c706848e70600cfC73CcF2D89`](https://basescan.org/address/0x10fB97e94f31659c706848e70600cfC73CcF2D89) |
+| First live `buy_stock_cross_chain` burn (`NVDA`, Domain 27 → Domain 6) | [`853a19740440761ebc0b05937becb9d9a3adb8f3d579cdc12c77553a8f20617b`](https://stellar.expert/explorer/public/tx/853a19740440761ebc0b05937becb9d9a3adb8f3d579cdc12c77553a8f20617b) (Ledger `65842163`, `2026-12-05T18:56:03Z`, `0.947089 USDC` burned via Circle `TokenMessengerMinter`, `0.0026705 XLM` gas) |
+| Circle Iris CCTP V2 attestation & forwarding | `status: complete`, `forwardState: CONFIRMED`, nonce `0x68fddeef5d08f0d1a5358ee778ca287d1c26cd3d354fb7ed71285d1bc7cae673` (`0.052911 USDC` auto-forward fee) |
+| Base Mainnet destination USDC mint | [`0x332778f922796e35f829ddcf8895894843f768b10bf051a239399fac11e07251`](https://basescan.org/tx/0x332778f922796e35f829ddcf8895894843f768b10bf051a239399fac11e07251) (Block `66532983`, `0.894178 USDC` minted to `0x7bA41Dd2041AC7eB115bBaf48184c8d35a06F4B1`) |
+| Deployment manifest | [`.deployments/mainnet.json`](.deployments/mainnet.json) |
+
 ## Deployment (BSC mainnet, chain 56)
 
 | Item | Value |

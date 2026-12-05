@@ -56,8 +56,9 @@ flowchart LR
 ## Deployment Status (Live vs. Pending)
 
 ### Deployed & Live Today
-- **Web App (`apps/web`):** Live on Vercel Production (`sin1`, Node 22.x) at [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app) — Home (`/`), Shelf (`/app`), Stock Buy (`/app/t/[ticker]`), Docs (`/docs`), Claim Recovery (`/app/claim`).
+- **Web App (`apps/web`):** Live on Vercel Production (`sin1`, Node 22.x, **Stellar Mainnet**) at [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app) — Home (`/`), Shelf (`/app`), Stock Buy (`/app/t/[ticker]`), Docs (`/docs`), Claim Recovery (`/app/claim`).
 - **Stellar Mainnet Soroban v27 (LIVE — Circle CCTP V2):** `ParallaxCctpEntry` (`CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`, wired to live Circle Mainnet CCTP V2 `CAE2G5Z7...NFTXL` with Solana, Base, Arbitrum, and X Layer domains enabled) & `ParallaxRouter` (`CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`) — see [`.deployments/mainnet.json`](.deployments/mainnet.json).
+- **Verified Live Mainnet Execution (Stellar → Base via Circle CCTP V2):** Burn [`853a1974...20617b`](https://stellar.expert/explorer/public/tx/853a19740440761ebc0b05937becb9d9a3adb8f3d579cdc12c77553a8f20617b) (Ledger `65842163`, `NVDA` intent, `0.947089 USDC` burned) → Circle Iris `CONFIRMED` → Base Mainnet mint [`0x332778...07251`](https://basescan.org/tx/0x332778f922796e35f829ddcf8895894843f768b10bf051a239399fac11e07251) (Block `66532983`, `0.894178 USDC` delivered) — full trail in [`EVIDENCE.md`](EVIDENCE.md).
 - **Stellar Testnet Soroban v27 Contracts (6/6 deployed):** `ParallaxBook`, `WrapperRegistry`, `ParallaxRouter`, `ParallaxOracle`, `ParallaxCctpEntry`, `MockCctpMessenger` — see [`.deployments/testnet.json`](.deployments/testnet.json).
 - **Dedicated Supabase Postgres (`ap-southeast-1`):** 5 RLS tables migrated (`quotes`, `keeper_actions`, `orders_cache`, `sessions`, `cctp_transfers`).
 - **Convex Cloud (Production):** Live `irisBudget` serializable rate-limiter and `cctpTransfers` transfer log.
@@ -67,7 +68,6 @@ flowchart LR
 - **Legacy BSC Mainnet Contracts:** `ParallaxBook.sol` (`0xa440a217B64c01659A1c911b795371C3C2e1A13e`) & `WrapperRegistry.sol` (`0xdDf50D8e6C4283eAD3A28878AF2bb604c1F6B2ea`).
 
 ### Pending to Be Deployed
-- **Vercel Mainnet Environment Flip:** Flip `STELLAR_NETWORK=mainnet` / `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` and set Mainnet contract IDs in Vercel once ready to switch live frontend execution from Testnet preview to Mainnet.
 - **Solana Mainnet Execution:** Live via **Option B** (direct CCTP USDC + 1-click Phantom/Solflare Jupiter Swap API — \$0 program rent); optional custom Anchor forwarder (`contracts/solana/`) ready whenever automated CPI is desired.
 - **Phase 3 Stellar Mainnet Contracts (`ParallaxBook`, `WrapperRegistry`, `ParallaxOracle`):** Pending third-party audit & regulated RWA issuer onboarding on Stellar Mainnet.
 - **Custom Domain & Hosted Stellar Keeper Daemon:** Custom production domain + always-on Stellar keeper service for Phase 3 native standing orders.
