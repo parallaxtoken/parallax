@@ -309,6 +309,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       let usdcStroopsToSpend: bigint;
 
       if (payAsset === 'XLM') {
+        if (isMainnetMode()) {
+          setTxError('Direct Circle USDC is active on Stellar Mainnet. XLM auto-routing via Soroswap is coming soon.');
+          setTxBusy(false);
+          return;
+        }
         const xlmStroops = BigInt(Math.round(payNum * 1e7));
         const liveRate = quoteData?.xlmPriceUsd ?? 0.1;
         const minOutStroops = BigInt(Math.max(10_000, Math.floor(payNum * liveRate * 0.85 * 1e7)));
@@ -614,24 +619,36 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             Pay on Stellar
           </label>
           <div className="grid grid-cols-2 gap-1">
-            {(['USDC', 'XLM'] as const).map((asset) => (
-              <button
-                key={asset}
-                type="button"
-                onClick={() => {
-                  setPayAsset(asset);
-                  setMinSharesEdited(false);
-                  setAmountStr(asset === 'XLM' ? '400' : '100');
-                }}
-                className={`rounded-xl border py-2 text-xs font-semibold transition ${
-                  payAsset === asset
-                    ? 'border-net bg-net/15 text-net'
-                    : 'border-rule bg-paper text-ink hover:border-net/50'
-                }`}
-              >
-                {asset}
-              </button>
-            ))}
+            {(['USDC', 'XLM'] as const).map((asset) => {
+              const disabledOnMainnet = asset === 'XLM' && isMainnetMode();
+              return (
+                <button
+                  key={asset}
+                  type="button"
+                  disabled={disabledOnMainnet}
+                  title={
+                    disabledOnMainnet
+                      ? 'Direct Circle USDC active on Mainnet; XLM auto-routing via Soroswap coming soon'
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (disabledOnMainnet) return;
+                    setPayAsset(asset);
+                    setMinSharesEdited(false);
+                    setAmountStr(asset === 'XLM' ? '400' : '100');
+                  }}
+                  className={`rounded-xl border py-2 text-xs font-semibold transition ${
+                    disabledOnMainnet
+                      ? 'cursor-not-allowed border-rule/60 bg-paper-2 text-graphite/70'
+                      : payAsset === asset
+                        ? 'border-net bg-net/15 text-net'
+                        : 'border-rule bg-paper text-ink hover:border-net/50'
+                  }`}
+                >
+                  {disabledOnMainnet ? 'XLM · Soon' : asset}
+                </button>
+              );
+            })}
           </div>
         </div>
         <div>

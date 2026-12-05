@@ -1,0 +1,39 @@
+name: scout-audit
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'contracts/soroban/**'
+      - '.github/workflows/scout.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'contracts/soroban/**'
+  workflow_dispatch:
+
+jobs:
+  scout-audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run CoinFabrik Scout Audit on Soroban Contracts
+        uses: coinfabrik/scout-actions@v3
+        with:
+          target: 'contracts/soroban'
+
+      - name: Upload Scout Audit Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scout-audit-report
+          path: ${{ github.workspace }}/report.md
+          if-no-files-found: ignore

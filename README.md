@@ -75,6 +75,16 @@ flowchart LR
 
 ---
 
+## How Parallax Differs from Existing Stellar Protocols
+
+| Protocol | Primary Focus | How Parallax Complements & Differs |
+|---|---|---|
+| **Pods** *(SCF RWA)* | Permissioned Soroban RFQ settlement for allowlisted institutional market makers | Parallax unlocks **public, non-custodial US equity liquidity today** across Solana xStocks, Base, and BSC directly from Stellar via Circle CCTP V2, normalizing wrappers into real shares (`Wrappers quote. Shares decide.`). |
+| **DeFindex** *(SCF DeFi)* | Composable SEP-56 automated yield vault strategies | Parallax focuses on **cross-issuer tokenized-stock execution & share-floor protection** (not yield vaults) and ships a standalone TypeScript SDK (`@parallaxtoken/stellar-sdk`) for wallets and integrators. |
+| **Raw Circle CCTP V2** | Base USDC burn/mint transport across chains | Raw CCTP only bridges USDC; Parallax adds **real-share normalization, live multi-chain route quoting (Jupiter + LI.FI + Circle Iris), on-chain `min_shares_wad` enforcement, 10-stroop zero-residual normalization, and `/app/claim` recovery**. |
+
+---
+
 ## SDK Integration
 
 Parallax ships its own TypeScript SDK on npm ([`@parallaxtoken/stellar-sdk`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk), source in [`packages/stellar-sdk`](packages/stellar-sdk/README.md)), directly integrated into `apps/web`:

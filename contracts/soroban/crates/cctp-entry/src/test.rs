@@ -205,3 +205,94 @@ fn test_rejects_bad_evm_recipient_shape_and_zero_min_shares() {
     });
     assert!(res2.is_err());
 }
+
+#[test]
+fn test_exact_auth_tree_for_admin_and_user_cctp_burn() {
+    let env = Env::default();
+    env.mock_all_auths();
+    env.ledger().with_mut(|l| {
+        l.timestamp = 1_700_000_000;
+        l.sequence_number = 700;
+    });
+
+    let admin = Address::generate(&env);
+    let fee_recipient = Address::generate(&env);
+    let user = Address::generate(&env);
+
+    let usdc_sac = env.register_stellar_asset_contract_v2(admin.clone());
+    let usdc_id = usdc_sac.address();
+    let usdc_admin = token::StellarAssetClient::new(&env, &usdc_id);
+    usdc_admin.mint(&user, &200_0000000i128);
+
+    let messenger_id = env.register(MockCctpMessenger, (DOMAIN_STELLAR,));
+    let entry_id = env.register(
+        ParallaxCctpEntry,
+        (
+            &admin,
+            &usdc_id,
+            &messenger_id,
+            &fee_recipient,
+            10u32,
+            100_000i128,
+            10_000_000i128,
+            1_000_000_0000000i128,
+        ),
+    );
+    let entry = ParallaxCctpEntryClient::new(&env, &entry_id);
+
+    // 1. set_domain must strictly require admin authorization
+    entry.set_domain(&DOMAIN_BASE, &true, &true, &5_000_000i128, &true);
+    let domain_auths = env.auths();
+    assert_eq!(domain_auths.len(), 1);
+    assert_eq!(domain_auths[0].0, admin);
+
+    // 2. buy_stock_cross_chain must enforce outer-layer user.require_auth()
+    entry.buy_stock_cross_chain(&CrossChainStockRequest {
+        user: user.clone(),
+        amount: 100_0000000i128,
+        destination_domain: DOMAIN_BASE,
+        route_mode: CrossChainRouteMode::DirectBase,
+        mint_recipient: evm_recipient(&env, 0x42),
+        ticker: Symbol::new(&env, "NVDA"),
+        min_shares_wad: 700_000_000_000_000_000i128,
+        max_fee: 500_000i128,
+        min_finality_threshold: 1000,
+        approval_expiration_ledger: 730,
+        max_wrapper_fee: 1_500_000i128,
+        deadline: 1_700_003_600,
+    });
+    let burn_auths = env.auths();
+    assert_eq!(burn_auths.len(), 1);
+    assert_eq!(burn_auths[0].0, user);
+
+    // 3. Emergency pause circuit breaker strictly requires admin & halts burns atomically
+    entry.set_paused(&true);
+    let pause_auths = env.auths();
+    assert_eq!(pause_auths.len(), 1);
+    assert_eq!(pause_auths[0].0, admin);
+
+    let paused_res = entry.try_buy_stock_cross_chain(&CrossChainStockRequest {
+        user: user.clone(),
+        amount: 50_0000000i128,
+        destination_domain: DOMAIN_BASE,
+        route_mode: CrossChainRouteMode::DirectBase,
+        mint_recipient: evm_recipient(&env, 0x42),
+        ticker: Symbol::new(&env, "NVDA"),
+        min_shares_wad: 300_000_000_000_000_000i128,
+        max_fee: 500_000i128,
+        min_finality_threshold: 1000,
+        approval_expiration_ledger: 730,
+        max_wrapper_fee: 1_500_000i128,
+        deadline: 1_700_003_600,
+    });
+    assert!(paused_res.is_err());
+
+    // 4. withdraw_fees requires strictly admin authorization
+    entry.set_paused(&false);
+    let accrued = entry.accrued_fees();
+    assert!(accrued > 0);
+    entry.withdraw_fees(&accrued);
+    let withdraw_auths = env.auths();
+    assert_eq!(withdraw_auths.len(), 1);
+    assert_eq!(withdraw_auths[0].0, admin);
+}
