@@ -2,7 +2,13 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { ShieldCheck, Search, ExternalLink, AlertTriangle, CheckCircle2, ArrowLeft } from 'lucide-react';
+import { ShieldCheck, Search, ExternalLink, AlertTriangle, CheckCircle2, ArrowLeft, Loader2 } from 'lucide-react';
+import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
+import {
+  executeSolanaJupiterSwap,
+  getJupiterFallbackUrl,
+  type SolanaSwapResult,
+} from '@/lib/solanaSwap';
 
 interface StatusResponse {
   ok?: boolean;
@@ -30,6 +36,32 @@ export default function ClaimRecoveryPage() {
   const [result, setResult] = useState<StatusResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  const [solTicker, setSolTicker] = useState<FlagshipStockTicker>('NVDA');
+  const [solUsdc, setSolUsdc] = useState('100');
+  const [solBusy, setSolBusy] = useState(false);
+  const [solErr, setSolErr] = useState<string | null>(null);
+  const [solRes, setSolRes] = useState<SolanaSwapResult | null>(null);
+
+  async function runSolanaSwap() {
+    setSolErr(null);
+    setSolRes(null);
+    const amt = Number(solUsdc);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setSolErr('Enter a valid USDC amount.');
+      return;
+    }
+    setSolBusy(true);
+    try {
+      const r = await executeSolanaJupiterSwap({ ticker: solTicker, usdcAmount: amt });
+      setSolRes(r);
+    } catch (e2) {
+      const msg = e2 instanceof Error ? e2.message : 'Jupiter swap failed.';
+      setSolErr(msg === 'NO_WALLET' ? 'No Phantom/Solflare wallet detected. Use the jup.ag link.' : msg);
+    } finally {
+      setSolBusy(false);
+    }
+  }
+
   async function inspect(e: React.FormEvent) {
     e.preventDefault();
     setErr(null);
@@ -55,10 +87,10 @@ export default function ClaimRecoveryPage() {
       <div className="flex items-center justify-between gap-4">
         <div>
           <Link
-            href="/app/bridge"
+            href="/app"
             className="inline-flex items-center gap-1.5 text-xs text-graphite hover:text-ink mb-2"
           >
-            <ArrowLeft className="size-3.5" /> Back to Cross-Chain Buy
+            <ArrowLeft className="size-3.5" /> Back to Shelf
           </Link>
           <h1 className="font-display text-3xl font-semibold tracking-tight text-ink">
             Claim Recovery
@@ -159,6 +191,77 @@ export default function ClaimRecoveryPage() {
           )}
         </section>
       )}
+
+      {/* Solana Option B: Complete USDC -> xStock Swap via Jupiter */}
+      <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-ink">
+              Complete Solana Swap (Jupiter)
+            </h2>
+            <p className="text-xs text-graphite">
+              Once CCTP USDC arrives in your Solana wallet, swap directly into a verified xStock in 1 signature.
+            </p>
+          </div>
+          <a
+            href={getJupiterFallbackUrl(solTicker)}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
+          >
+            Open jup.ag <ExternalLink className="size-3.5" />
+          </a>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-3">
+          <select
+            value={solTicker}
+            onChange={(e) => setSolTicker(e.target.value as FlagshipStockTicker)}
+            className="rounded-xl border border-rule bg-paper px-3 py-2.5 text-sm font-medium text-ink outline-none focus:border-net"
+          >
+            {FLAGSHIP_STOCK_TICKERS.map((t) => (
+              <option key={t} value={t}>
+                {t}x ({t})
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            min="1"
+            step="any"
+            value={solUsdc}
+            onChange={(e) => setSolUsdc(e.target.value)}
+            placeholder="USDC amount"
+            className="num rounded-xl border border-rule bg-paper px-3 py-2.5 font-mono text-sm text-ink outline-none focus:border-net"
+          />
+          <button
+            type="button"
+            disabled={solBusy}
+            onClick={() => void runSolanaSwap()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-net px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+          >
+            {solBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+            <span>{solBusy ? 'Signing…' : `Swap → ${solTicker}x`}</span>
+          </button>
+        </div>
+
+        {solErr && <p className="text-xs text-gross">{solErr}</p>}
+        {solRes && (
+          <div className="flex items-center justify-between rounded-xl border border-net/30 bg-net/10 px-4 py-3 text-xs text-net">
+            <span>
+              ✓ Swapped ≈ {solRes.expectedOutTokens.toFixed(4)} {solRes.outputSymbol}
+            </span>
+            <a
+              href={solRes.solscanUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-semibold underline"
+            >
+              Solscan <ExternalLink className="size-3.5" />
+            </a>
+          </div>
+        )}
+      </section>
     </main>
   );
 }

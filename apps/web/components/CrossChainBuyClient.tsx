@@ -32,6 +32,12 @@ import {
 } from '@/lib/stellarWallet';
 import { useStellarWallet } from './StellarWalletProvider';
 import { explainSorobanError } from '@/lib/errors';
+import {
+  connectSolanaWalletAddress,
+  executeSolanaJupiterSwap,
+  getJupiterFallbackUrl,
+  type SolanaSwapResult,
+} from '@/lib/solanaSwap';
 
 const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar'>> = ['solana', 'bsc', 'base', 'xlayer'];
 
@@ -128,6 +134,10 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const [txStep, setTxStep] = useState<string | null>(null);
   const [txError, setTxError] = useState<string | null>(null);
   const [legStatus, setLegStatus] = useState<LegStatus | null>(null);
+
+  const [solSwapBusy, setSolSwapBusy] = useState(false);
+  const [solSwapError, setSolSwapError] = useState<string | null>(null);
+  const [solSwapResult, setSolSwapResult] = useState<SolanaSwapResult | null>(null);
 
   useEffect(() => {
     if (matchedFlagship) {
@@ -377,6 +387,44 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     }
   }
 
+  async function handleFillPhantomAddress() {
+    setSolSwapError(null);
+    try {
+      const pub = await connectSolanaWalletAddress();
+      setRecipient(pub);
+    } catch (e) {
+      setSolSwapError(e instanceof Error ? e.message : 'Could not connect Solana wallet.');
+    }
+  }
+
+  async function handleSolanaJupiterSwap() {
+    setSolSwapError(null);
+    setSolSwapResult(null);
+    const spendUsdc = activeQuote ? activeQuote.usdcEquivalent : validAmount;
+    if (!Number.isFinite(spendUsdc) || spendUsdc <= 0) {
+      setSolSwapError('Enter a valid amount first.');
+      return;
+    }
+    setSolSwapBusy(true);
+    try {
+      const res = await executeSolanaJupiterSwap({
+        ticker,
+        usdcAmount: Number(spendUsdc.toFixed(2)),
+        slippageBps: 100,
+      });
+      setSolSwapResult(res);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Jupiter swap failed.';
+      if (msg === 'NO_WALLET') {
+        setSolSwapError('No Solana browser wallet detected (Phantom/Solflare). Use the Jupiter link below.');
+      } else {
+        setSolSwapError(msg);
+      }
+    } finally {
+      setSolSwapBusy(false);
+    }
+  }
+
   return (
     <div className={isEmbedded ? 'mt-4 space-y-4' : 'space-y-6'}>
       {/* Stellar Wallet Bar */}
@@ -526,9 +574,20 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       {/* Destination Wallet */}
       <div>
-        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
-          {RECIPIENT_LABELS[networkId]}
-        </label>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label className="block text-xs font-semibold uppercase tracking-wider text-graphite">
+            {RECIPIENT_LABELS[networkId]}
+          </label>
+          {networkId === 'solana' && (
+            <button
+              type="button"
+              onClick={() => void handleFillPhantomAddress()}
+              className="text-[11px] font-semibold text-net hover:underline"
+            >
+              Connect Phantom
+            </button>
+          )}
+        </div>
         <input
           type="text"
           value={recipient}
@@ -684,6 +743,59 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           </>
         )}
       </button>
+
+      {networkId === 'solana' && (
+        <div className="rounded-xl border border-rule bg-paper p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-graphite">
+              Solana Swap (Jupiter)
+            </span>
+            <a
+              href={getJupiterFallbackUrl(ticker)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] text-graphite hover:text-ink"
+            >
+              jup.ag <ExternalLink className="size-3" />
+            </a>
+          </div>
+          <button
+            type="button"
+            disabled={solSwapBusy || validAmount <= 0}
+            onClick={() => void handleSolanaJupiterSwap()}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-net/50 bg-net/10 px-3 py-2 text-xs font-semibold text-net transition hover:bg-net/15 disabled:opacity-50"
+          >
+            {solSwapBusy ? (
+              <>
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>Building &amp; signing Jupiter swap…</span>
+              </>
+            ) : (
+              <span>
+                Swap {activeQuote ? `$${activeQuote.usdcEquivalent.toFixed(2)}` : ''} USDC → {ticker}x in Solana Wallet
+              </span>
+            )}
+          </button>
+          {solSwapError && (
+            <p className="text-[11px] text-gross">{solSwapError}</p>
+          )}
+          {solSwapResult && (
+            <div className="flex items-center justify-between rounded-lg bg-net/10 px-2.5 py-2 text-[11px] text-net">
+              <span>
+                ✓ Swapped ≈ {solSwapResult.expectedOutTokens.toFixed(4)} {solSwapResult.outputSymbol}
+              </span>
+              <a
+                href={solSwapResult.solscanUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold underline"
+              >
+                Solscan <ExternalLink className="size-3" />
+              </a>
+            </div>
+          )}
+        </div>
+      )}
 
       {legStatus && (
         <div className="rounded-xl border border-net/40 bg-paper p-3 space-y-2">
