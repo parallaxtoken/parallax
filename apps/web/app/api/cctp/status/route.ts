@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { STELLAR_MAINNET_CCTP, STELLAR_TESTNET } from '@parallax/registry';
 import { rpc } from '@stellar/stellar-sdk';
+import { acquireIrisBudget } from '@/lib/server/iris';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,6 +49,13 @@ export async function GET(req: Request) {
     if (stellarConfirmed) {
       if (isMainnet) {
         try {
+          const slot = await acquireIrisBudget(1);
+          if (!slot.allowed) {
+            return NextResponse.json(
+              { error: 'Circle Iris rate limit active; retry shortly.', retryAfterMs: slot.retryAfterMs },
+              { status: 429 }
+            );
+          }
           const irisRes = await fetch(
             `${STELLAR_MAINNET_CCTP.irisApiBase}/v2/messages/${STELLAR_MAINNET_CCTP.domain}?transactionHash=${txHash}`,
             { signal: AbortSignal.timeout(8_000) }
