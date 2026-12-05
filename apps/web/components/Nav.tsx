@@ -43,7 +43,8 @@ export function Nav() {
   }, []);
 
   function toggleTheme() {
-    const next: 'day' | 'night' = theme === 'day' ? 'night' : 'day';
+    const current = document.documentElement.dataset.edition === 'night' ? 'night' : 'day';
+    const next: 'day' | 'night' = current === 'day' ? 'night' : 'day';
     setTheme(next);
     document.documentElement.dataset.edition = next;
     try {
