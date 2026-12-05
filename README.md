@@ -62,13 +62,13 @@ flowchart LR
 - **Convex Cloud (Production):** Live `irisBudget` serializable rate-limiter and `cctpTransfers` transfer log.
 - **Live Authenticated External APIs:** Jupiter Solana Mainnet (9 flagship xStocks), LI.FI (Base→BSC bStocks), Binance Web3 (21 chains), Circle Iris, CoinGecko/Pyth XLM.
 - **Official SDK (`@parallaxtoken/stellar-sdk`):** Published live on npm (`@parallaxtoken/stellar-sdk@0.1.0`), tested (92/92 unit tests), and integrated directly into `apps/web`.
+- **Base Mainnet CCTP Receiver (`chainId 8453`, LIVE):** `ParallaxCctpReceiver` (`0x341C73CbD8703F57394c62882F490265392d55eF`) & `WrapperRegistry` (`0x10fB97e94f31659c706848e70600cfC73CcF2D89`) with LI.FI Diamond and Uniswap SwapRouter02 allowlisted — see [`.deployments/mainnet.json`](.deployments/mainnet.json).
 - **Legacy BSC Mainnet Contracts:** `ParallaxBook.sol` (`0xa440a217B64c01659A1c911b795371C3C2e1A13e`) & `WrapperRegistry.sol` (`0xdDf50D8e6C4283eAD3A28878AF2bb604c1F6B2ea`).
 
 ### Pending to Be Deployed
 - **Stellar Mainnet Soroban Deployment:** Audit + Mainnet deployment of all Soroban contracts (`ParallaxCctpEntry` wired to real Circle Mainnet CCTP V2 TokenMessenger instead of `MockCctpMessenger`).
-- **Base Mainnet CCTP Receiver (`contracts/src/ParallaxCctpReceiver.sol`):** Written and tested locally; pending deployment on Base Mainnet.
-- **Solana Mainnet CCTP Receiver / Forwarder:** Live Jupiter quoting is deployed; on-chain Solana CCTP forwarding program is pending implementation & deployment.
-- **Mainnet Environment Flip:** Flip `STELLAR_NETWORK=mainnet` and `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` once Mainnet contracts and receivers are live.
+- **Solana Mainnet Execution:** Using **Option B** (direct CCTP USDC delivery + client-signed Jupiter swap — \$0 program rent); optional custom Anchor forwarder (`contracts/solana/`) ready whenever 1-click automated CPI is desired.
+- **Mainnet Environment Flip:** Flip `STELLAR_NETWORK=mainnet` and `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` once Stellar Mainnet contracts are live.
 - **Custom Domain & Hosted Stellar Keeper Daemon:** Custom production domain + always-on Stellar keeper service for Phase 3 native standing orders.
 - **Phase 3 Native & 1:1 Pegged Stocks on Stellar:** Vault-backed Proof-of-Reserve pegged SACs + regulated RWA issuer onboarding on Stellar Mainnet.
 

@@ -49,12 +49,12 @@ None that stop the build. The items above need an account action by the owner.
 - **Dedicated Supabase Postgres (`ap-southeast-1`):** `ewydshkdltafpfsmcvky.supabase.co` with 5 RLS tables migrated (`quotes`, `keeper_actions`, `orders_cache`, `sessions`, `cctp_transfers`).
 - **Convex Cloud Production:** `dazzling-boar-933.convex.cloud` running `irisBudget` serializable rate-limiter and `cctpTransfers` log.
 - **Live Authenticated External APIs (`HTTP 200` on Vercel `sin1`):** Circle Iris (`/api/circle-health`), Jupiter Solana Mainnet (9 flagship xStocks), LI.FI (Base→BSC bStocks), Binance Web3 (21 chains via `/api/binance/chains`), CoinGecko/Pyth XLM.
-- **Verification:** `620/620` protocol hygiene checks + `92/92` SDK tests + `0` TypeScript errors.
+- **Base Mainnet CCTP Receiver (LIVE — `chainId 8453`):** `WrapperRegistry` (`0x10fB97e94f31659c706848e70600cfC73CcF2D89`, tx `0xce1e5ddb...`) and `ParallaxCctpReceiver` (`0x341C73CbD8703F57394c62882F490265392d55eF`, tx `0x943d1d46...`) deployed & verified on-chain (LI.FI Diamond + Uniswap SwapRouter02 allowlisted; total gas `0.0000102 ETH`).
+- **Verification:** `620/620` protocol hygiene checks + `92/92` SDK tests + `4/4` Foundry Base CCTP tests + `0` TypeScript errors.
 
 ### Pending to Be Deployed
 - **Stellar Mainnet Soroban Contracts:** Security audit + Mainnet deployment of `ParallaxBook`, `WrapperRegistry`, `ParallaxRouter`, `ParallaxOracle`, and `ParallaxCctpEntry` wired to real Circle Mainnet CCTP V2 TokenMessenger (`.deployments/mainnet.json`).
-- **Base Mainnet CCTP Receiver:** Deploy `contracts/src/ParallaxCctpReceiver.sol` on Base Mainnet.
-- **Solana Mainnet CCTP Forwarder:** Implement and deploy on-chain Solana CCTP swap forwarder for automated Mainnet xStocks settlement.
+- **Solana Mainnet CCTP Flow:** Adopting Option B (direct CCTP USDC + client-signed Jupiter swap, \$0 deploy); custom Anchor forwarder (`contracts/solana/`) ready if/when automated CPI is desired.
 - **Mainnet Environment Flip:** Switch Vercel env `STELLAR_NETWORK=mainnet` / `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` once Mainnet contracts are live.
 - **Custom Production Domain:** Attach custom domain to Vercel project `web` (currently `web-mu-rosy-80.vercel.app`).
 - **Hosted Stellar Keeper Daemon & SEP-24 Fiat Anchors:** Always-on keeper for Phase 3 standing orders and licensed SEP-24 anchor integration (currently disabled `enabled: false`).

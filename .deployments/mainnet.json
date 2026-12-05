@@ -33,16 +33,27 @@
   },
   "destinationReceivers": {
     "baseMainnetCctpReceiver": {
-      "address": "",
-      "registryAddress": "",
+      "chainId": 8453,
+      "address": "0x341C73CbD8703F57394c62882F490265392d55eF",
+      "deployTx": "0x943d1d46b941e1a068100acd4e6714addf855e3fd5fa24d476e1d559779b041b",
+      "registryAddress": "0x10fB97e94f31659c706848e70600cfC73CcF2D89",
+      "registryDeployTx": "0xce1e5ddbc084f473637c3b7b348dabaa28ddd46fe4a6ae4881c589ecf20f7970",
+      "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "deployer": "0xA4327C2dE0e95a02F2171606d0EF554B63Af3bF3",
+      "allowlistedRouters": {
+        "lifiDiamond": "0x1231DEB6f5749EF6cE6943a275A1D3E7486F4EaE",
+        "uniswapSwapRouter02": "0x2626664c2603336E57B271c5C0b26F421741e481"
+      },
       "source": "contracts/src/ParallaxCctpReceiver.sol",
       "deployScript": "contracts/script/DeployBaseCctp.s.sol",
-      "status": "ready_to_deploy_pending_wallet_and_foundry"
+      "deployedAt": "2026-12-05T11:32:34Z",
+      "status": "deployed_and_verified_on_base_mainnet"
     },
     "solanaMainnetForwarder": {
+      "mode": "option_b_direct_cctp_plus_jupiter_swap",
       "programId": "",
       "source": "contracts/solana/programs/parallax_cctp_forwarder/src/lib.rs",
-      "status": "ready_to_deploy_pending_anchor_and_sol_funding"
+      "status": "option_b_active_anchor_program_optional_later"
     }
   }
 }

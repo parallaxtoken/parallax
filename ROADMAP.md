@@ -19,11 +19,12 @@ This roadmap outlines the **3-Stage evolution** of **Parallax Protocol** from **
 - [x] **Official `@parallaxtoken/stellar-sdk` Published & Integrated:** Published `v0.1.0` publicly on npm (`https://www.npmjs.com/package/@parallaxtoken/stellar-sdk`), added `ParallaxCctpClient` & `ParallaxRouterClient` (92/92 unit tests passing), and integrated directly into `apps/web`.
 - [x] **Unified Shelf & Cross-Chain UI (`apps/web`):** Streamlined navigation (`Home`, `Shelf`, `Docs`), embedded Cross-Chain Buy inside each stock page, Dark/Light mode toggle, unified Stellar Wallet Connect (Freighter + Instant Testnet Wallet), instant 0ms USDC/XLM live pricing, and `/docs` technical guide.
 - [x] **Production Backend & Live Market APIs:** Deployed to Vercel (`sin1`), dedicated Supabase Postgres (5 RLS tables), Convex Cloud (`irisBudget` rate-limiter + `cctpTransfers`), Jupiter Solana Mainnet (9 xStocks), LI.FI (Base→BSC bStocks), Binance Web3 (21 chains), and Circle Iris.
-- [x] **Automated Verification:** 620/620 protocol hygiene & invariant checks passing.
+- [x] **Base Mainnet CCTP Receiver Deployed (`chainId 8453`):** Live `WrapperRegistry` (`0x10fB97e94f31659c706848e70600cfC73CcF2D89`) and `ParallaxCctpReceiver` (`0x341C73CbD8703F57394c62882F490265392d55eF`) on Base Mainnet with LI.FI Diamond + Uniswap SwapRouter02 allowlisted.
+- [x] **Automated Verification:** 620/620 protocol hygiene checks + 92/92 SDK tests + 4/4 Foundry Base CCTP tests passing.
 
 ### Pending Deployment & Next Milestones
 - [ ] **Security Audit & Stellar Mainnet Deployment:** Third-party Soroban audit + deploy `ParallaxBook`, `WrapperRegistry`, `ParallaxRouter`, `ParallaxOracle`, and `ParallaxCctpEntry` (wired to real Circle Mainnet CCTP V2 TokenMessenger) to Stellar Mainnet.
-- [ ] **Destination Mainnet Receivers:** Deploy `contracts/src/ParallaxCctpReceiver.sol` on Base Mainnet and implement + deploy the Solana Mainnet CCTP swap forwarder program.
+- [ ] **Solana Mainnet Option B & Optional Anchor Forwarder:** Wire 1-click Phantom/Solflare Jupiter swap for direct CCTP USDC delivery (optional `contracts/solana/` Anchor forwarder ready for future automated CPI).
 - [ ] **Mainnet Flip & Custom Domain:** Flip `STELLAR_NETWORK=mainnet`, configure custom production domain, and enable end-to-end Mainnet bridging.
 - [x] **Public npm Release of `@parallaxtoken/stellar-sdk`:** Published `@parallaxtoken/stellar-sdk@0.1.0` publicly on npm.
 - [ ] **Hosted Stellar Keeper Mesh & Licensed SEP-24 Anchors:** Multi-region keeper daemon for Phase 3 standing orders and licensed fiat on/off-ramp integration.
