@@ -25,7 +25,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install Rust toolchain & Clippy
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32v1-none
+
+      - name: Run Soroban Static Analysis (Clippy)
+        working-directory: contracts/soroban
+        run: cargo clippy --workspace --all-targets
+
       - name: Run CoinFabrik Scout Audit on Soroban Contracts
+        # Upstream dylint_driver v4.1.2 inside scout-actions fails cloning rust-lang/rust 'master' (renamed to 'main').
+        # Kept non-blocking until CoinFabrik bumps dylint_driver in scout-actions.
+        continue-on-error: true
         uses: coinfabrik/scout-actions@main
         with:
           working_directory: 'contracts/soroban'
