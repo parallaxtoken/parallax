@@ -13,9 +13,7 @@ const THEME_KEY = 'parallax_theme_v1';
 const NAV_ITEMS: Array<{ label: string; href: string; external?: boolean }> = [
   { label: 'Home', href: '/' },
   { label: 'Shelf', href: '/app' },
-  { label: 'Cross-Chain', href: '/app/bridge' },
-  { label: 'Roadmap', href: '/app/stellar-coming-soon' },
-  { label: 'Docs', href: 'https://github.com/parallaxtoken/parallax#readme', external: true },
+  { label: 'Docs', href: 'https://github.com/parallaxtoken/parallax', external: true },
 ];
 
 const isActive = (path: string, href: string): boolean => {

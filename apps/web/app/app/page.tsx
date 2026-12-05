@@ -47,10 +47,9 @@ export default async function ShelfPage() {
   const concepts = Array.from(new Set(rows.flatMap((r) => r.concepts))).slice(0, 10);
   return (
     <div className="mx-auto w-[min(1180px,calc(100%-24px))] py-10">
-      <p className="font-mono text-xs uppercase tracking-widest text-graphite">{rows.length} tickers, {WRAPPERS.length} wrappers</p>
+      <p className="font-mono text-xs uppercase tracking-widest text-graphite">{rows.length} stocks</p>
       <h1 className="h2 mt-1">The Shelf</h1>
-      <p className="mt-3 max-w-2xl text-graphite">Every ticker listed here has at least one wrapper a contract can fill. The green glow marks the wrapper that delivers the most shares for $50 right now, counted in shares, not token price.</p>
-      <div className="mt-8"><ShelfBrowser rows={rows} concepts={concepts} /></div>
+      <div className="mt-6"><ShelfBrowser rows={rows} concepts={concepts} /></div>
       <CatalogueBrowser rows={CAT_ROWS} generatedAt={catalogue.generatedAt} tokenCount={catalogue.tokenCount} />
     </div>
   );

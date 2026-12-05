@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { TickerIcon } from './TickerIcon';
+import { usd } from '@/lib/format';
 
 export interface ShelfRowData {
   ticker: string;
@@ -45,11 +46,11 @@ export function ShelfBrowser({ rows, concepts }: { rows: ShelfRowData[]; concept
           ))}
         </div>
       </div>
-      <p className="mt-3 text-sm text-graphite" aria-live="polite">{shown.length} of {rows.length} tickers with at least one contract-fillable wrapper.</p>
+      <p className="mt-3 text-sm text-graphite" aria-live="polite">{shown.length} stocks</p>
       <ul className="mt-4 grid gap-3">
         {shown.map((r) => (
           <li key={r.ticker}>
-            <Link href={`/app/t/${r.ticker}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-4 rounded-[var(--radius-card)] border border-rule bg-paper-3 p-4 transition hover:-translate-y-0.5 hover:shadow-[var(--shadow-lift)]">
+            <Link href={`/app/t/${r.ticker}`} className="group grid grid-cols-[auto_1fr_auto] items-center gap-4 rounded-[var(--radius-card)] border border-rule bg-paper-3 p-4 transition hover:-translate-y-0.5 hover:border-net/50 hover:shadow-[var(--shadow-lift)]">
               <TickerIcon src={r.icon} ticker={r.ticker} />
               <span className="min-w-0">
                 <span className="flex items-center gap-2 font-display text-lg font-semibold">{r.ticker}
@@ -57,23 +58,21 @@ export function ShelfBrowser({ rows, concepts }: { rows: ShelfRowData[]; concept
                 </span>
                 <span className="block truncate text-sm text-graphite">{r.company ?? 'Tokenized equity'}</span>
               </span>
-              <span className="text-right text-sm">
-                {r.live ? (
-                  r.live.bestSymbol ? (
-                    <span className="inline-block rounded-[10px] px-2 py-1 glow-net">
-                      <span className="block font-medium">{r.live.bestSymbol}</span>
-                      <span className="num block text-xs text-graphite">most shares per $50</span>
-                    </span>
-                  ) : <span className="text-graphite">{r.live.unreadable ? 'sources unreadable' : 'no usable route now'}</span>
-                ) : (
-                  <span className="text-graphite">{r.deepestPoolUsd !== null ? `pool $${Math.round(r.deepestPoolUsd).toLocaleString('en-US')}` : '–'}</span>
-                )}
+              <span className="flex items-center gap-3 text-right text-sm">
+                {r.live?.usdPerShare ? (
+                  <span className="num hidden font-mono text-xs text-graphite sm:inline">
+                    {usd(r.live.usdPerShare)}
+                  </span>
+                ) : null}
+                <span className="rounded-xl bg-net px-4 py-2 text-xs font-semibold text-white transition group-hover:opacity-90">
+                  Buy
+                </span>
               </span>
             </Link>
           </li>
         ))}
       </ul>
-      {shown.length === 0 && <p className="mt-6 rounded-[14px] bg-paper-2 p-4 text-sm">Nothing matches that search. Every ticker listed has a wrapper a contract can fill; clear the filter to see them.</p>}
+      {shown.length === 0 && <p className="mt-6 rounded-[14px] bg-paper-2 p-4 text-sm">Nothing matches that search. Clear the filter to see all stocks.</p>}
     </div>
   );
 }

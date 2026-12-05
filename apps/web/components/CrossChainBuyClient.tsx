@@ -101,7 +101,13 @@ interface LegStatus {
   note: string;
 }
 
-export function CrossChainBuyClient() {
+export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: string } = {}) {
+  const isEmbedded = Boolean(embeddedTicker);
+  const matchedFlagship =
+    embeddedTicker && (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(embeddedTicker.toUpperCase())
+      ? (embeddedTicker.toUpperCase() as FlagshipStockTicker)
+      : null;
+
   const [wallet, setWallet] = useState<ActiveStellarWallet | null>(null);
   const [balances, setBalances] = useState<{
     xlm: number;
@@ -110,7 +116,7 @@ export function CrossChainBuyClient() {
   }>({ xlm: 0, usdc: 0, allAssets: [] });
   const [walletBusy, setWalletBusy] = useState(false);
 
-  const [ticker, setTicker] = useState<FlagshipStockTicker>('NVDA');
+  const [ticker, setTicker] = useState<FlagshipStockTicker>(matchedFlagship ?? 'NVDA');
   const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar'>>('solana');
   const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>('USDC');
   const [amountStr, setAmountStr] = useState('100');
@@ -133,7 +139,9 @@ export function CrossChainBuyClient() {
   }, []);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
+    if (matchedFlagship) {
+      setTicker(matchedFlagship);
+    } else if (typeof window !== 'undefined') {
       const q = new URLSearchParams(window.location.search).get('ticker')?.toUpperCase();
       if (q && (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(q)) {
         setTicker(q as FlagshipStockTicker);
@@ -144,7 +152,7 @@ export function CrossChainBuyClient() {
       setWallet(saved);
       void refreshBalances(saved.publicKey);
     }
-  }, [refreshBalances]);
+  }, [matchedFlagship, refreshBalances]);
 
   useEffect(() => {
     setRecipientCheck(null);
@@ -359,6 +367,278 @@ export function CrossChainBuyClient() {
       setTxBusy(false);
       setTxStep(null);
     }
+  }
+
+  if (isEmbedded) {
+    return (
+      <div className="mt-4 space-y-4">
+        {/* Stellar Wallet Bar */}
+        <div className="flex flex-wrap items-center gap-2">
+          {wallet ? (
+            <>
+              <span className="flex-1 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
+                {wallet.publicKey.slice(0, 5)}…{wallet.publicKey.slice(-4)} · {balances.xlm.toFixed(0)} XLM ·{' '}
+                {balances.usdc.toFixed(1)} USDC
+              </span>
+              <button
+                type="button"
+                onClick={() => refreshBalances(wallet.publicKey)}
+                className="grid size-8 shrink-0 place-items-center rounded-xl border border-rule bg-paper text-graphite hover:text-ink"
+                title="Refresh balances"
+              >
+                <RefreshCw className="size-3.5" />
+              </button>
+              {wallet.mode === 'instant-testnet' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearInstantTestnetWallet();
+                    setWallet(null);
+                    setBalances({ xlm: 0, usdc: 0, allAssets: [] });
+                  }}
+                  className="text-[11px] text-graphite hover:text-gross"
+                >
+                  Reset
+                </button>
+              )}
+            </>
+          ) : (
+            <div className="grid w-full grid-cols-2 gap-2">
+              {!isMainnetMode() && (
+                <button
+                  type="button"
+                  disabled={walletBusy}
+                  onClick={handleInstantWallet}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-net px-3 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+                >
+                  <Sparkles className="size-3.5" />
+                  {walletBusy ? 'Setting up…' : 'Instant Wallet'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={walletBusy}
+                onClick={handleFreighter}
+                className={`rounded-xl border border-rule bg-paper px-3 py-2 text-xs font-semibold text-ink hover:border-net disabled:opacity-50 ${
+                  isMainnetMode() ? 'col-span-2' : ''
+                }`}
+              >
+                Connect Freighter
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Fallback stock selector only if current page ticker isn't in flagship cross-chain list */}
+        {!matchedFlagship && (
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
+              Cross-Chain Stock
+            </label>
+            <select
+              value={ticker}
+              onChange={(e) => setTicker(e.target.value as FlagshipStockTicker)}
+              className="w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm font-medium text-ink outline-none focus:border-net"
+            >
+              {FLAGSHIP_STOCK_TICKERS.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Destination Network */}
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
+            Destination Network
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            {DESTINATIONS.map((id) => {
+              const q = quoteData?.quotes.find((x) => x.networkId === id);
+              const selected = networkId === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setNetworkId(id)}
+                  className={`rounded-xl border p-2.5 text-left transition ${
+                    selected
+                      ? 'border-net bg-net/10 ring-1 ring-net/40'
+                      : 'border-rule bg-paper hover:border-net/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-xs font-semibold text-ink">{NETWORK_NAMES[id]}</span>
+                    {q && <span className="font-mono text-[10px] text-graphite">~{q.estimatedSeconds}s</span>}
+                  </div>
+                  {q && (
+                    <div className="mt-0.5 font-mono text-[11px] font-semibold text-net">
+                      ≈ {q.estimatedRealShares.toFixed(4)} {ticker}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-2 flex items-center justify-between rounded-xl border border-rule/70 bg-paper-2 px-3 py-2 text-[11px]">
+            <span className="font-medium text-graphite">Stellar Native</span>
+            <span className="rounded-full bg-session/20 px-2 py-0.5 font-semibold text-ink">Coming Soon</span>
+          </div>
+        </div>
+
+        {/* Destination Wallet */}
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
+            {RECIPIENT_LABELS[networkId]}
+          </label>
+          <input
+            type="text"
+            value={recipient}
+            onChange={(e) => setRecipient(e.target.value)}
+            placeholder={activeSpec.addressPlaceholder}
+            className="w-full rounded-xl border border-rule bg-paper px-3 py-2.5 font-mono text-xs text-ink outline-none focus:border-net"
+          />
+          {checkingRecipient && <p className="mt-1 text-[11px] text-graphite">Checking wallet…</p>}
+          {recipientCheck && !checkingRecipient && (
+            <p className={`mt-1 text-[11px] ${recipientCheck.valid ? 'text-net' : 'text-gross'}`}>
+              {recipientCheck.valid ? `✓ ${recipientCheck.note}` : `✗ ${recipientCheck.error}`}
+            </p>
+          )}
+        </div>
+
+        {/* Pay Asset + Amount + Share Floor */}
+        <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
+              Pay on Stellar
+            </label>
+            <div className="grid grid-cols-2 gap-1">
+              {(['USDC', 'XLM'] as const).map((asset) => (
+                <button
+                  key={asset}
+                  type="button"
+                  onClick={() => {
+                    setPayAsset(asset);
+                    setAmountStr(asset === 'XLM' ? '400' : '100');
+                  }}
+                  className={`rounded-xl border py-2 text-xs font-semibold transition ${
+                    payAsset === asset
+                      ? 'border-net bg-net/15 text-net'
+                      : 'border-rule bg-paper text-ink'
+                  }`}
+                >
+                  {asset}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
+              Amount ({payAsset})
+            </label>
+            <input
+              type="number"
+              min="1"
+              step="any"
+              value={amountStr}
+              onChange={(e) => setAmountStr(e.target.value)}
+              className="num w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
+            Min {ticker} Shares
+          </label>
+          <input
+            type="number"
+            min="0.0001"
+            step="0.0001"
+            value={minSharesStr}
+            onChange={(e) => setMinSharesStr(e.target.value)}
+            className="num w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
+          />
+        </div>
+
+        {/* Compact Live Quote */}
+        {activeQuote && (
+          <div className="rounded-xl border border-rule bg-paper p-3 space-y-1.5 text-xs">
+            <div className="flex justify-between">
+              <span className="text-graphite">Price</span>
+              <span className="num font-mono text-ink">
+                {quoteLoading ? 'Updating…' : quoteData ? `$${quoteData.stockPriceUsd.toFixed(2)}` : '–'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-graphite">Fees (Circle + Protocol)</span>
+              <span className="num font-mono text-ink">
+                ${(activeQuote.forwardFeeUsd + activeQuote.wrapperFeeUsd).toFixed(4)}
+              </span>
+            </div>
+            <div className="flex justify-between border-t border-rule pt-1.5 font-semibold text-net">
+              <span>Est. {ticker} Shares</span>
+              <span className="num font-mono">{activeQuote.estimatedRealShares.toFixed(4)}</span>
+            </div>
+          </div>
+        )}
+
+        {txError && (
+          <div className="flex items-start gap-2 rounded-xl border border-gross/30 bg-gross/10 p-3 text-xs text-gross">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>{txError}</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={txBusy || !wallet || (recipientCheck !== null && !recipientCheck.valid)}
+          onClick={handleExecute}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+        >
+          {txBusy ? (
+            <span>{txStep || 'Signing on Stellar…'}</span>
+          ) : (
+            <>
+              <span>
+                Buy {ticker} on {NETWORK_NAMES[networkId]}
+              </span>
+              <ArrowRight className="size-4" />
+            </>
+          )}
+        </button>
+
+        {legStatus && (
+          <div className="rounded-xl border border-net/40 bg-paper p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-net">Receipt</span>
+              <a
+                href={legStatus.explorerUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
+              >
+                Explorer <ExternalLink className="size-3" />
+              </a>
+            </div>
+            <div className="space-y-1">
+              {legStatus.steps.map((s) => (
+                <div key={s.id} className="flex items-center gap-2 text-xs text-ink">
+                  <CheckCircle2
+                    className={`size-3.5 shrink-0 ${
+                      s.status === 'done' ? 'text-net' : s.status === 'simulated' ? 'text-session' : 'text-graphite'
+                    }`}
+                  />
+                  <span>{s.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (

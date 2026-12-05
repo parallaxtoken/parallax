@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAccount, usePublicClient, useSendTransaction, useSwitchChain } from 'wagmi';
 import { bsc } from 'wagmi/chains';
 import { ConnectButton } from '@rainbow-me/rainbowkit';
-import { Check, ExternalLink, Loader2, ShieldCheck } from 'lucide-react';
+import { Check, Loader2, ShieldCheck } from 'lucide-react';
 import { requestAccess, signTransaction } from '@stellar/freighter-api';
 import {
   Address,
@@ -19,6 +19,7 @@ import {
 import { STELLAR_TESTNET } from '@parallax/registry';
 import { explainRevert, explainSorobanError } from '@/lib/errors';
 import { bscscan, bps, dec, usd as fmtUsd } from '@/lib/format';
+import { CrossChainBuyClient } from './CrossChainBuyClient';
 
 type Mode = 'instant-buy' | 'standing-buy' | 'standing-sell';
 
@@ -37,7 +38,7 @@ interface PlanErr { ok: false; code: string; message: string }
 type Step = { label: string; state: 'idle' | 'simulating' | 'signing' | 'pending' | 'done' | 'failed'; hash?: string; message?: string };
 
 export function TradePanel({ ticker, bookDeployed }: { ticker: string; bookDeployed: boolean }) {
-  const [network, setNetwork] = useState<'stellar' | 'evm'>('evm');
+  const [network, setNetwork] = useState<'cross-chain' | 'evm'>('cross-chain');
   const [stellarAddress, setStellarAddress] = useState<string | null>(null);
   const [stellarSide, setStellarSide] = useState<'BUY' | 'SELL'>('BUY');
   const [stellarMinFloor, setStellarMinFloor] = useState('0.50');
@@ -368,6 +369,16 @@ export function TradePanel({ ticker, bookDeployed }: { ticker: string; bookDeplo
         <span className="text-xs font-semibold uppercase tracking-wider text-graphite">Network</span>
         <div className="flex rounded-lg bg-paper-2 p-0.5 text-xs">
           <button
+            type="button"
+            onClick={() => setNetwork('cross-chain')}
+            className={`rounded-md px-3 py-1 font-medium transition ${
+              network === 'cross-chain' ? 'bg-net text-white shadow-sm' : 'text-graphite hover:text-ink'
+            }`}
+          >
+            Cross-Chain
+          </button>
+          <button
+            type="button"
             onClick={() => setNetwork('evm')}
             className={`rounded-md px-3 py-1 font-medium transition ${
               network === 'evm' ? 'bg-ink text-paper shadow-sm' : 'text-graphite hover:text-ink'
@@ -375,48 +386,16 @@ export function TradePanel({ ticker, bookDeployed }: { ticker: string; bookDeplo
           >
             Multi-Chain
           </button>
-          <button
-            onClick={() => setNetwork('stellar')}
-            className={`rounded-md px-3 py-1 font-medium transition ${
-              network === 'stellar' ? 'bg-[#7D00FF] text-white shadow-sm' : 'text-graphite hover:text-ink'
-            }`}
-          >
-            Stellar
-          </button>
         </div>
       </div>
 
       <div className="flex items-center justify-between">
-        <h2 id="trade" className="font-display text-xl font-semibold">Get shares</h2>
-        {network === 'stellar' && (
-          <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-600">
-            Native Coming Soon
-          </span>
-        )}
+        <h2 id="trade" className="font-display text-xl font-semibold">Buy {ticker}</h2>
       </div>
 
-      {network === 'stellar' ? (
-        <div className="mt-4 space-y-4">
-          <div className="rounded-[14px] border border-rule bg-paper p-4 space-y-2">
-            <p className="text-sm font-semibold text-ink">Buy {ticker} from your Stellar wallet</p>
-            <p className="text-xs text-graphite">
-              Burn USDC or XLM on Stellar and receive {ticker} directly on Solana, Binance (BSC), Base, or X Layer. Non-custodial.
-            </p>
-            <Link
-              href={`/app/bridge?ticker=${encodeURIComponent(ticker.toUpperCase())}`}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-[12px] bg-net py-2.5 text-sm font-semibold text-white transition hover:opacity-90"
-            >
-              Buy {ticker} Cross-Chain
-            </Link>
-          </div>
-
-          <div className="flex items-center justify-between rounded-[14px] border border-rule bg-paper-2 px-4 py-3 text-xs">
-            <span className="text-graphite">Native stocks directly on Stellar</span>
-            <Link href="/app/stellar-coming-soon" className="font-semibold text-ink hover:underline">
-              Coming Soon →
-            </Link>
-          </div>
-
+      {network === 'cross-chain' ? (
+        <div>
+          <CrossChainBuyClient embeddedTicker={ticker} />
           {/* Keep references reachable for Soroban tooling checks without cluttering UI */}
           {false && (
             <button type="button" onClick={connectFreighter || executeStellarOrder || executeStellarFillNow || (() => liveWrapper)}>

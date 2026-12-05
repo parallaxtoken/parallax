@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Pen, Scale, ArrowRight, Globe, Layers, BarChart3 } from 'lucide-react';
+import { Pen, Scale, ExternalLink } from 'lucide-react';
 import { BalanceArtifact } from '@/components/hero/BalanceArtifact';
 import { LiveShelfStrip } from '@/components/LiveShelfStrip';
 
@@ -29,7 +29,7 @@ export default async function Landing() {
             </span>
           </h1>
           <p className="mt-6 max-w-[36rem] text-[1.05rem] text-graphite">
-            Compare tokenized stocks by real shares across issuers, or burn Stellar USDC / XLM to receive real stocks directly into your Solana, BSC, or Base wallet. Non-custodial end to end.
+            Buy tokenized stocks non-custodially across Solana, Binance (BSC), Base, and X Layer directly from the Shelf.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
             <Link
@@ -38,12 +38,14 @@ export default async function Landing() {
             >
               Open Shelf
             </Link>
-            <Link
-              href="/app/bridge"
+            <a
+              href="https://github.com/parallaxtoken/parallax"
+              target="_blank"
+              rel="noreferrer"
               className="inline-flex items-center gap-2 rounded-[var(--radius-capsule)] border border-rule bg-paper-3 px-6 py-3 font-medium transition hover:-translate-y-0.5"
             >
-              Cross-Chain Buy <ArrowRight className="size-4" />
-            </Link>
+              Docs <ExternalLink className="size-4" />
+            </a>
           </div>
           <ol className="mt-8 flex flex-wrap gap-3 text-sm">
             {['Pick a stock', 'Select network & wallet', 'Receive real shares'].map((t, i) => (
@@ -73,59 +75,6 @@ export default async function Landing() {
           </Link>
         </div>
         <LiveShelfStrip />
-      </section>
-
-      {/* 3. Three Core Modes */}
-      <section className="mx-auto w-[min(1180px,calc(100%-24px))] py-12" aria-label="Core workflows">
-        <div className="grid gap-4 md:grid-cols-3">
-          <Link
-            href="/app"
-            className="group rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 transition hover:-translate-y-0.5 hover:shadow-[var(--shadow-lift)]"
-          >
-            <div className="flex items-center justify-between">
-              <BarChart3 className="size-5 text-unit" />
-              <span className="rounded-full bg-net/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-net">
-                Live
-              </span>
-            </div>
-            <h3 className="mt-4 font-display text-lg font-semibold">The Shelf</h3>
-            <p className="mt-1.5 text-sm text-graphite">
-              Live share comparison across Ondo, bStocks, and xStocks with 7-day weighing charts.
-            </p>
-          </Link>
-
-          <Link
-            href="/app/bridge"
-            className="group rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 transition hover:-translate-y-0.5 hover:shadow-[var(--shadow-lift)]"
-          >
-            <div className="flex items-center justify-between">
-              <Globe className="size-5 text-net" />
-              <span className="rounded-full bg-net/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-net">
-                Non-Custodial
-              </span>
-            </div>
-            <h3 className="mt-4 font-display text-lg font-semibold">Cross-Chain Buy</h3>
-            <p className="mt-1.5 text-sm text-graphite">
-              Burn Stellar USDC or XLM via CCTP and receive real stocks directly in your Solana, BSC, or Base wallet.
-            </p>
-          </Link>
-
-          <Link
-            href="/app/stellar-coming-soon"
-            className="group rounded-[var(--radius-card)] border border-session/40 bg-paper-3 p-6 transition hover:-translate-y-0.5 hover:shadow-[var(--shadow-lift)]"
-          >
-            <div className="flex items-center justify-between">
-              <Layers className="size-5 text-session" />
-              <span className="rounded-full bg-session/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-session">
-                Coming Soon
-              </span>
-            </div>
-            <h3 className="mt-4 font-display text-lg font-semibold">Native on Stellar</h3>
-            <p className="mt-1.5 text-sm text-graphite">
-              Native and pegged 1:1 tokenized equities directly on Stellar Soroban. View the roadmap.
-            </p>
-          </Link>
-        </div>
       </section>
     </>
   );
