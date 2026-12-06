@@ -1,20 +1,29 @@
 import 'server-only';
-import { createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import {
   FLAGSHIP_STOCK_TICKERS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
+  encodeSolanaRecipient32,
   wrappersFor,
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import {
   FeeBumpTransaction,
+  Keypair,
+  StrKey,
   TransactionBuilder,
   rpc,
   scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
+import {
+  SEP53_PREFIX,
+  deliveryIntentTransferId,
+  parseDeliveryIntentMessage,
+  type DeliveryIntentPayload,
+} from '@/lib/deliveryIntent';
 import { ConvexHttpClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import {
@@ -115,6 +124,191 @@ const listRecentTransfersRef = makeFunctionReference<
 
 // Per-instance in-memory guard preventing concurrent duplicate swaps in the same lambda
 const localSettlementCache = new Map<string, SettleResult>();
+const localIntentCache = new Map<string, DeliveryIntentPayload>();
+
+export interface SignedIntentInput {
+  message: string;
+  signatureBase64: string;
+  signerAddress: string;
+}
+
+/**
+ * Verifies a Stellar SEP-53 Ed25519 signature over `SHA256("Stellar Signed Message:\n" + message)`.
+ * Handles both standard 64-byte base64 signatures and older Freighter v3 double-base64 Buffers.
+ */
+export function verifySep53Signature(
+  userPublicKey: string,
+  message: string,
+  signatureBase64: string
+): boolean {
+  if (!StrKey.isValidEd25519PublicKey(userPublicKey)) return false;
+  const cleanSig = signatureBase64.trim();
+  if (!cleanSig) return false;
+
+  let sigBuf: Buffer;
+  try {
+    sigBuf = Buffer.from(cleanSig, 'base64');
+    // Older Freighter builds returned a Buffer containing an ASCII base64 string (88 bytes)
+    if (sigBuf.length === 88) {
+      const inner = Buffer.from(sigBuf.toString('utf8'), 'base64');
+      if (inner.length === 64) sigBuf = inner;
+    }
+  } catch {
+    return false;
+  }
+  if (sigBuf.length !== 64) return false;
+
+  const sep53Digest = createHash('sha256')
+    .update(Buffer.concat([Buffer.from(SEP53_PREFIX, 'utf8'), Buffer.from(message, 'utf8')]))
+    .digest();
+
+  try {
+    const kp = Keypair.fromPublicKey(userPublicKey);
+    return kp.verify(sep53Digest, sigBuf);
+  } catch {
+    return false;
+  }
+}
+
+function validateAndNormalizeIntent(
+  input: SignedIntentInput
+): { ok: true; payload: DeliveryIntentPayload; intentId: string } | { ok: false; error: string } {
+  const payload = parseDeliveryIntentMessage(input.message);
+  if (!payload) {
+    return { ok: false, error: 'Malformed Parallax Auto-Delivery Intent message.' };
+  }
+  if (!StrKey.isValidEd25519PublicKey(payload.user)) {
+    return { ok: false, error: 'Invalid Stellar account public key in intent.' };
+  }
+  if (input.signerAddress.trim() && input.signerAddress.trim() !== payload.user) {
+    return { ok: false, error: 'Signer address does not match Stellar Account in intent.' };
+  }
+  if (payload.destinationDomain !== 6 && payload.destinationDomain !== 5) {
+    return { ok: false, error: `Auto-delivery is only supported for domain 6 (BSC) and domain 5 (Solana).` };
+  }
+
+  let normalizedRecipient = payload.recipient.trim();
+  if (payload.destinationDomain === 6) {
+    try {
+      normalizedRecipient = getAddress(normalizedRecipient);
+    } catch {
+      return { ok: false, error: 'Invalid EVM 0x recipient address in signed intent.' };
+    }
+  } else {
+    try {
+      encodeSolanaRecipient32(normalizedRecipient);
+    } catch {
+      return { ok: false, error: 'Invalid Solana Base58 recipient address in signed intent.' };
+    }
+  }
+
+  const deadlineNum = Number(payload.deadlineSec);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(deadlineNum) || deadlineNum < nowSec - 300 || deadlineNum > nowSec + 21_600) {
+    return { ok: false, error: 'Intent deadline is expired or too far in the future.' };
+  }
+
+  if (!verifySep53Signature(payload.user, input.message, input.signatureBase64)) {
+    return { ok: false, error: 'Invalid SEP-53 Ed25519 signature for this Stellar account.' };
+  }
+
+  const normalized: DeliveryIntentPayload = { ...payload, recipient: normalizedRecipient };
+  const intentId = deliveryIntentTransferId(normalized);
+  return { ok: true, payload: normalized, intentId };
+}
+
+export async function registerSignedDeliveryIntent(
+  input: SignedIntentInput
+): Promise<{ status: number; body: { ok: boolean; intentId?: string; recipient?: string; error?: string } }> {
+  const check = validateAndNormalizeIntent(input);
+  if (!check.ok) {
+    return { status: 400, body: { ok: false, error: check.error } };
+  }
+  const { payload, intentId } = check;
+
+  localIntentCache.set(intentId, payload);
+  await writeConvexSettlement({
+    txHash: intentId,
+    userAddress: payload.user,
+    ticker: payload.ticker,
+    destinationNetwork: payload.destinationDomain === 5 ? 'SOLANA' : 'BSC',
+    destinationDomain: payload.destinationDomain,
+    stockTxHash: payload.recipient, // `routeMode` stores the verified user recipient wallet (returned by listRecent)
+    settlerAddress: payload.recipient,
+    amountUsdc: Number(payload.amountStroops) / 1e7,
+    stockAmount: payload.amountStroops, // `minSharesWad` stores exact stroops for strict on-chain match
+    status: 'INTENT_SIGNED',
+  });
+
+  return { status: 200, body: { ok: true, intentId, recipient: payload.recipient } };
+}
+
+async function lookupVerifiedIntent(params: {
+  user: string;
+  ticker: FlagshipStockTicker;
+  destinationDomain: number;
+  amountStroops: string;
+  deadlineSec: string;
+  fallbackSignedIntent?: SignedIntentInput;
+}): Promise<DeliveryIntentPayload | null> {
+  const intentId = deliveryIntentTransferId(params);
+
+  const cached = localIntentCache.get(intentId);
+  if (
+    cached &&
+    cached.user === params.user &&
+    cached.ticker === params.ticker &&
+    cached.destinationDomain === params.destinationDomain &&
+    cached.amountStroops === params.amountStroops
+  ) {
+    return cached;
+  }
+
+  const convexUrl = process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
+  if (convexUrl) {
+    try {
+      const client = new ConvexHttpClient(convexUrl);
+      const rows = await client.query(listRecentTransfersRef, { limit: 50 });
+      const match = rows.find(
+        (r) =>
+          r.transferId === intentId &&
+          r.status === 'INTENT_SIGNED' &&
+          r.userAddress === params.user &&
+          r.ticker === params.ticker &&
+          r.destinationDomain === params.destinationDomain &&
+          r.minSharesWad === params.amountStroops
+      );
+      if (match && match.routeMode) {
+        const recovered: DeliveryIntentPayload = {
+          user: match.userAddress,
+          ticker: match.ticker as FlagshipStockTicker,
+          destinationDomain: match.destinationDomain,
+          recipient: match.routeMode,
+          amountStroops: match.minSharesWad,
+          deadlineSec: params.deadlineSec,
+        };
+        localIntentCache.set(intentId, recovered);
+        return recovered;
+      }
+    } catch {
+      /* fallback below */
+    }
+  }
+
+  if (params.fallbackSignedIntent) {
+    const check = validateAndNormalizeIntent(params.fallbackSignedIntent);
+    if (
+      check.ok &&
+      check.intentId === intentId &&
+      check.payload.amountStroops === params.amountStroops
+    ) {
+      localIntentCache.set(intentId, check.payload);
+      return check.payload;
+    }
+  }
+
+  return null;
+}
 
 function base58Encode(bytes: Uint8Array): string {
   let num = 0n;
@@ -345,24 +539,20 @@ async function writeConvexSettlement(params: {
 }
 
 function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
-  memoHash32: Uint8Array | null;
+  user: string | null;
   ticker: FlagshipStockTicker | null;
   destinationDomain: number | null;
+  amountStroops: bigint | null;
+  deadlineSec: bigint | null;
 } {
   const parsed = TransactionBuilder.fromXDR(envelopeXdr, STELLAR_MAINNET_PASSPHRASE);
   const inner = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
 
-  let memoHash32: Uint8Array | null = null;
-  if (inner.memo.type === 'hash' && inner.memo.value) {
-    if (typeof inner.memo.value === 'string') {
-      memoHash32 = Buffer.from(inner.memo.value, 'hex');
-    } else if (inner.memo.value instanceof Uint8Array || Buffer.isBuffer(inner.memo.value)) {
-      memoHash32 = new Uint8Array(inner.memo.value);
-    }
-  }
-
+  let user: string | null = null;
   let ticker: FlagshipStockTicker | null = null;
   let destinationDomain: number | null = null;
+  let amountStroops: bigint | null = null;
+  let deadlineSec: bigint | null = null;
 
   for (const op of inner.operations) {
     if (
@@ -379,6 +569,9 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
         : ic.functionName.toString();
       if (fnName === 'buy_stock_cross_chain' && ic.args.length > 0) {
         const nativeArg = scValToNative(ic.args[0]!) as Record<string, unknown>;
+        if (typeof nativeArg.user === 'string') {
+          user = nativeArg.user;
+        }
         const rawTicker = String(nativeArg.ticker ?? '').toUpperCase();
         if ((FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
           ticker = rawTicker as FlagshipStockTicker;
@@ -386,14 +579,23 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
         if (typeof nativeArg.destination_domain === 'number') {
           destinationDomain = nativeArg.destination_domain;
         }
+        if (typeof nativeArg.amount === 'bigint' || typeof nativeArg.amount === 'number') {
+          amountStroops = BigInt(nativeArg.amount);
+        }
+        if (typeof nativeArg.deadline === 'bigint' || typeof nativeArg.deadline === 'number') {
+          deadlineSec = BigInt(nativeArg.deadline);
+        }
       }
     }
   }
 
-  return { memoHash32, ticker, destinationDomain };
+  return { user, ticker, destinationDomain, amountStroops, deadlineSec };
 }
 
-export async function settleCrossChainStockTx(txHash: string): Promise<{ status: number; body: SettleResult }> {
+export async function settleCrossChainStockTx(
+  txHash: string,
+  signedIntent?: SignedIntentInput
+): Promise<{ status: number; body: SettleResult }> {
   const cleanHash = txHash.trim();
   if (!/^[0-9a-fA-F]{64}$/.test(cleanHash)) {
     return {
@@ -413,7 +615,7 @@ export async function settleCrossChainStockTx(txHash: string): Promise<{ status:
     return { status: 200, body: remote };
   }
 
-  // 1. Inspect on-chain Stellar Mainnet transaction & signed Memo.hash recipient
+  // 1. Inspect on-chain Stellar Mainnet transaction
   const rpcUrl = process.env.NEXT_PUBLIC_STELLAR_RPC_URL || STELLAR_MAINNET_RPC;
   const server = new rpc.Server(rpcUrl);
   const stellarTx = await server.getTransaction(cleanHash);
@@ -443,26 +645,43 @@ export async function settleCrossChainStockTx(txHash: string): Promise<{ status:
       : Buffer.from(stellarTx.envelopeXdr.toXDR()).toString('base64');
 
   const intent = extractBuyIntentFromStellarEnvelope(envelopeB64);
-  if (!intent.memoHash32 || intent.memoHash32.length !== 32) {
-    return {
-      status: 400,
-      body: {
-        ok: false,
-        state: 'DIRECT_USDC_DELIVERED',
-        txHash: cleanHash,
-        error: 'No user-signed recipient memo found; direct USDC delivery tx does not require auto-settlement.',
-      },
-    };
-  }
-
-  if (!intent.ticker || intent.destinationDomain === null) {
+  if (
+    !intent.user ||
+    !intent.ticker ||
+    intent.destinationDomain === null ||
+    intent.amountStroops === null ||
+    intent.deadlineSec === null
+  ) {
     return {
       status: 400,
       body: {
         ok: false,
         state: 'ERROR',
         txHash: cleanHash,
-        error: 'Could not extract buy_stock_cross_chain ticker/domain from Stellar transaction.',
+        error: 'Could not extract buy_stock_cross_chain fields from Stellar transaction.',
+      },
+    };
+  }
+
+  // 2. Verify user-signed SEP-53 delivery intent matching this exact on-chain burn
+  const verifiedIntent = await lookupVerifiedIntent({
+    user: intent.user,
+    ticker: intent.ticker,
+    destinationDomain: intent.destinationDomain,
+    amountStroops: intent.amountStroops.toString(),
+    deadlineSec: intent.deadlineSec.toString(),
+    fallbackSignedIntent: signedIntent,
+  });
+
+  if (!verifiedIntent) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        state: 'DIRECT_USDC_DELIVERED',
+        txHash: cleanHash,
+        error:
+          'No verified SEP-53 delivery intent found for this burn (direct USDC delivery tx, or intent not registered).',
       },
     };
   }
@@ -561,7 +780,7 @@ export async function settleCrossChainStockTx(txHash: string): Promise<{ status:
       };
     }
 
-    const userEvmRecipient = getAddress(`0x${Buffer.from(intent.memoHash32.subarray(12)).toString('hex')}`);
+    const userEvmRecipient = getAddress(verifiedIntent.recipient);
     const bstock = wrappersFor(intent.ticker).find((w) => w.issuer === 'BSTOCKS');
     if (!bstock) {
       return {
@@ -770,7 +989,7 @@ export async function settleCrossChainStockTx(txHash: string): Promise<{ status:
       };
     }
 
-    const userSolRecipient = base58Encode(intent.memoHash32);
+    const userSolRecipient = verifiedIntent.recipient;
     const spec = SOLANA_VERIFIED_XSTOCKS[intent.ticker];
     const solBalRes = await solanaRpc<{ value?: number }>('getBalance', [solKeys.address]);
     if (Number(solBalRes.value ?? 0) < 5_000_000) {

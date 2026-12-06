@@ -202,6 +202,71 @@ export async function signStellarTransactionXdr(
   return signed.signedTxXdr;
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+/**
+ * Signs an off-chain SEP-53 message using Freighter (`signMessage`) or the Instant Testnet Wallet.
+ * Normalizes both Freighter v3 (Buffer/Uint8Array) and v4 (base64 string) responses.
+ */
+export async function signStellarMessageSep53(
+  message: string,
+  wallet: ActiveStellarWallet
+): Promise<{ signatureBase64: string; signerAddress: string }> {
+  if (wallet.mode === 'instant-testnet') {
+    if (isMainnetMode()) {
+      throw new Error('Instant browser wallet cannot sign on Mainnet.');
+    }
+    const secret = window.localStorage.getItem(STORAGE_KEY);
+    if (!secret) throw new Error('Instant Testnet Wallet key not found in browser storage.');
+    const kp = Keypair.fromSecret(secret);
+    const encoded = new TextEncoder().encode(`Stellar Signed Message:\n${message}`);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoded));
+    const sig = kp.sign(Buffer.from(digest));
+    return { signatureBase64: bytesToBase64(sig), signerAddress: kp.publicKey() };
+  }
+
+  const freighter = await import('@stellar/freighter-api');
+  if (typeof freighter.signMessage !== 'function') {
+    throw new Error('Your Freighter version does not support SEP-53 signMessage. Please update Freighter.');
+  }
+
+  const res = await freighter.signMessage(message, {
+    networkPassphrase: getNetworkPassphrase(),
+    address: wallet.publicKey,
+  });
+  if (res?.error || !res?.signedMessage) {
+    throw new Error(extractFreighterError(res?.error, 'Freighter declined delivery wallet signature.'));
+  }
+
+  const raw = res.signedMessage as unknown;
+  let signatureBase64: string;
+  if (typeof raw === 'string') {
+    signatureBase64 = raw.trim();
+  } else if (raw instanceof Uint8Array) {
+    signatureBase64 = bytesToBase64(raw);
+  } else if (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'data' in raw &&
+    Array.isArray((raw as { data: unknown }).data)
+  ) {
+    signatureBase64 = bytesToBase64(new Uint8Array((raw as { data: number[] }).data));
+  } else {
+    throw new Error('Unexpected Freighter signMessage response format.');
+  }
+
+  return {
+    signatureBase64,
+    signerAddress: res.signerAddress || wallet.publicKey,
+  };
+}
+
 export interface StellarAssetHolding {
   code: string;
   issuer: string | null;

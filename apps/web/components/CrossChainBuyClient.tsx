@@ -28,8 +28,10 @@ import {
   getNetworkPassphrase,
   getRpcUrl,
   isMainnetMode,
+  signStellarMessageSep53,
   signStellarTransactionXdr,
 } from '@/lib/stellarWallet';
+import { buildDeliveryIntentMessage } from '@/lib/deliveryIntent';
 import { useStellarWallet } from './StellarWalletProvider';
 import { explainSorobanError } from '@/lib/errors';
 import {
@@ -96,6 +98,7 @@ interface LegStatus {
   destinationMintTxHash?: string | null;
   destinationExplorerUrl?: string | null;
   autoSettle?: boolean;
+  signedIntent?: { message: string; signatureBase64: string; signerAddress: string } | null;
   settleState?: string | null;
   settleNote?: string | null;
   stockSymbol?: string | null;
@@ -260,11 +263,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const activeQuote = liveQuotes ? liveQuotes[networkId] : null;
   const activeSpec = DESTINATION_NETWORKS[networkId];
 
-  // Auto-delivery is paused: Soroban transactions cannot carry a Memo, so the recipient
-  // must be bound via a signed off-chain intent (not yet built). Direct USDC delivery is used.
-  const AUTO_SETTLE_ENABLED = false;
   const useAutoStockSettle =
-    AUTO_SETTLE_ENABLED &&
     isMainnetMode() &&
     ((networkId === 'bsc' || networkId === 'base')
       ? Boolean(settlerInfo?.baseAutoSettleReady && settlerInfo?.baseSettlerAddress)
@@ -285,7 +284,10 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         const res = await fetch('/api/cctp/settle', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ txHash: legStatus.txHash }),
+          body: JSON.stringify({
+            txHash: legStatus.txHash,
+            ...(legStatus.signedIntent ? { signedIntent: legStatus.signedIntent } : {}),
+          }),
         });
         const d = (await res.json()) as {
           state?: string;
@@ -452,7 +454,6 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         usdcStroopsToSpend = BigInt(Math.round(payNum * 1e7));
       }
 
-      const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
       const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
       const minSharesWad = BigInt(Math.round(minSharesNum * 1e6)) * 1_000_000_000_000n;
 
@@ -460,6 +461,40 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         activeSpec.addressKind === 'solana'
           ? encodeSolanaRecipient32(recipient)
           : encodeEvmRecipient32(recipient);
+
+      let signedIntentProof: { message: string; signatureBase64: string; signerAddress: string } | null = null;
+      if (useAutoStockSettle) {
+        setTxStep('1/2 · Sign delivery wallet in Freighter…');
+        const intentMessage = buildDeliveryIntentMessage({
+          user: wallet.publicKey,
+          ticker,
+          destinationDomain: activeSpec.cctpDomain,
+          recipient: recipient.trim(),
+          amountStroops: usdcStroopsToSpend.toString(),
+          deadlineSec: deadlineSec.toString(),
+        });
+        const sig = await signStellarMessageSep53(intentMessage, wallet);
+        const intentRes = await fetch('/api/cctp/intent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: intentMessage,
+            signatureBase64: sig.signatureBase64,
+            signerAddress: sig.signerAddress,
+          }),
+        });
+        const intentJson = (await intentRes.json()) as { ok?: boolean; error?: string };
+        if (!intentRes.ok || !intentJson.ok) {
+          throw new Error(intentJson.error || 'Could not verify delivery wallet signature.');
+        }
+        signedIntentProof = {
+          message: intentMessage,
+          signatureBase64: sig.signatureBase64,
+          signerAddress: sig.signerAddress,
+        };
+      }
+
+      const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
 
       const recipientBytes = useAutoStockSettle
         ? networkId === 'solana'
@@ -476,7 +511,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       setTxStep(
         useAutoStockSettle
-          ? `Burning USDC on Stellar → Auto-delivering ${ticker} to your wallet…`
+          ? `2/2 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
           : `Burning USDC on Stellar → ${NETWORK_NAMES[networkId]}…`
       );
       const preparedBurn = await cctpClient.prepareBuyStockCrossChainTx({
@@ -490,9 +525,8 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         maxFeeStroops: forwardFeeStroops,
         maxWrapperFeeStroops,
         minFinalityThreshold: 1000,
-        approvalExpirationLedger: latestLedger + 30,
+        approvalExpirationLedger: latestLedger + 60,
         deadlineSec,
-        ...(useAutoStockSettle ? { memoHash32: userRecipientBytes } : {}),
       });
 
       const burnRes = await submitPreparedTx(preparedBurn.toXDR());
@@ -517,6 +551,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         destinationMintTxHash: statusJson.iris?.destinationMintTxHash ?? null,
         destinationExplorerUrl: statusJson.iris?.destinationExplorerUrl ?? null,
         autoSettle: useAutoStockSettle,
+        signedIntent: signedIntentProof,
         settleState: useAutoStockSettle ? 'WAITING_FOR_CIRCLE' : null,
         settleNote: useAutoStockSettle
           ? `Polling Circle CCTP V2 → auto-swapping into ${ticker} stock to your wallet…`

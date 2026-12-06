@@ -18,9 +18,12 @@ export async function GET() {
  */
 export async function POST(req: Request) {
   try {
-    const body = (await req.json()) as { txHash?: string };
+    const body = (await req.json()) as {
+      txHash?: string;
+      signedIntent?: { message: string; signatureBase64: string; signerAddress: string };
+    };
     const txHash = (body.txHash ?? '').trim();
-    const res = await settleCrossChainStockTx(txHash);
+    const res = await settleCrossChainStockTx(txHash, body.signedIntent);
     return NextResponse.json(res.body, { status: res.status });
   } catch (err) {
     return NextResponse.json(
