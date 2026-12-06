@@ -31,6 +31,7 @@ import {
   isMainnetMode,
   signStellarMessageSep53,
   signStellarTransactionXdr,
+  swapXlmToMainnetUsdcViaSdex,
 } from '@/lib/stellarWallet';
 import { buildDeliveryIntentMessage } from '@/lib/deliveryIntent';
 import { useStellarWallet } from './StellarWalletProvider';
@@ -429,28 +430,29 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       if (payAsset === 'XLM') {
         if (isMainnetMode()) {
-          setTxError('Direct Circle USDC is active on Stellar Mainnet. XLM auto-routing via Soroswap is coming soon.');
-          setTxBusy(false);
-          return;
-        }
-        const xlmStroops = BigInt(Math.round(payNum * 1e7));
-        const liveRate = quoteData?.xlmPriceUsd ?? 0.1;
-        const minOutStroops = BigInt(Math.max(10_000, Math.floor(payNum * liveRate * 0.85 * 1e7)));
+          setTxStep('1/3 · Swapping XLM → Circle USDC on Stellar SDEX…');
+          const sdexRes = await swapXlmToMainnetUsdcViaSdex(wallet, payNum);
+          usdcStroopsToSpend = sdexRes.receivedUsdcStroops;
+        } else {
+          const xlmStroops = BigInt(Math.round(payNum * 1e7));
+          const liveRate = quoteData?.xlmPriceUsd ?? 0.1;
+          const minOutStroops = BigInt(Math.max(10_000, Math.floor(payNum * liveRate * 0.85 * 1e7)));
 
-        setTxStep('Swapping XLM → USDC on Stellar via @parallaxtoken/stellar-sdk…');
-        const preparedSwap = await routerClient.prepareSwapAssetToUsdcTx({
-          user: wallet.publicKey,
-          assetInContractId: xlmSac,
-          amountInStroops: xlmStroops,
-          minUsdcOutStroops: minOutStroops,
-        });
-        const swapRes = await submitPreparedTx(preparedSwap.toXDR());
-        // Use exact on-chain USDC output returned by ParallaxRouter.swap_asset_to_usdc
-        const actualOut =
-          swapRes.returnValue !== null && swapRes.returnValue !== undefined
-            ? BigInt(String(swapRes.returnValue))
-            : minOutStroops;
-        usdcStroopsToSpend = actualOut;
+          setTxStep('Swapping XLM → USDC on Stellar via @parallaxtoken/stellar-sdk…');
+          const preparedSwap = await routerClient.prepareSwapAssetToUsdcTx({
+            user: wallet.publicKey,
+            assetInContractId: xlmSac,
+            amountInStroops: xlmStroops,
+            minUsdcOutStroops: minOutStroops,
+          });
+          const swapRes = await submitPreparedTx(preparedSwap.toXDR());
+          // Use exact on-chain USDC output returned by ParallaxRouter.swap_asset_to_usdc
+          const actualOut =
+            swapRes.returnValue !== null && swapRes.returnValue !== undefined
+              ? BigInt(String(swapRes.returnValue))
+              : minOutStroops;
+          usdcStroopsToSpend = actualOut;
+        }
       } else {
         usdcStroopsToSpend = BigInt(Math.round(payNum * 1e7));
       }
@@ -465,7 +467,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       let signedIntentProof: { message: string; signatureBase64: string; signerAddress: string } | null = null;
       if (useAutoStockSettle) {
-        setTxStep('1/2 · Sign delivery wallet in Freighter…');
+        setTxStep(
+          payAsset === 'XLM' && isMainnetMode()
+            ? '2/3 · Sign delivery wallet in Freighter…'
+            : '1/2 · Sign delivery wallet in Freighter…'
+        );
         const intentMessage = buildDeliveryIntentMessage({
           user: wallet.publicKey,
           ticker,
@@ -512,7 +518,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       setTxStep(
         useAutoStockSettle
-          ? `2/2 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
+          ? payAsset === 'XLM' && isMainnetMode()
+            ? `3/3 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
+            : `2/2 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
           : `Burning USDC on Stellar → ${NETWORK_NAMES[networkId]}…`
       );
       const preparedBurn = await cctpClient.prepareBuyStockCrossChainTx({
@@ -806,36 +814,24 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             Pay on Stellar
           </label>
           <div className="grid grid-cols-2 gap-1">
-            {(['USDC', 'XLM'] as const).map((asset) => {
-              const disabledOnMainnet = asset === 'XLM' && isMainnetMode();
-              return (
-                <button
-                  key={asset}
-                  type="button"
-                  disabled={disabledOnMainnet}
-                  title={
-                    disabledOnMainnet
-                      ? 'Direct Circle USDC active on Mainnet; XLM auto-routing via Soroswap coming soon'
-                      : undefined
-                  }
-                  onClick={() => {
-                    if (disabledOnMainnet) return;
-                    setPayAsset(asset);
-                    setMinSharesEdited(false);
-                    setAmountStr(asset === 'XLM' ? '400' : '100');
-                  }}
-                  className={`rounded-xl border py-2 text-xs font-semibold transition ${
-                    disabledOnMainnet
-                      ? 'cursor-not-allowed border-rule/60 bg-paper-2 text-graphite/70'
-                      : payAsset === asset
-                        ? 'border-net bg-net/15 text-net'
-                        : 'border-rule bg-paper text-ink hover:border-net/50'
-                  }`}
-                >
-                  {disabledOnMainnet ? 'XLM · Soon' : asset}
-                </button>
-              );
-            })}
+            {(['USDC', 'XLM'] as const).map((asset) => (
+              <button
+                key={asset}
+                type="button"
+                onClick={() => {
+                  setPayAsset(asset);
+                  setMinSharesEdited(false);
+                  setAmountStr(asset === 'XLM' ? (isMainnetMode() ? '25' : '400') : '100');
+                }}
+                className={`rounded-xl border py-2 text-xs font-semibold transition ${
+                  payAsset === asset
+                    ? 'border-net bg-net/15 text-net'
+                    : 'border-rule bg-paper text-ink hover:border-net/50'
+                }`}
+              >
+                {asset}
+              </button>
+            ))}
           </div>
         </div>
         <div>
@@ -858,7 +854,14 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       {payAsset === 'XLM' && quoteData && (
         <p className="text-[11px] text-graphite">
-          1 XLM ≈ <span className="num font-mono text-ink">${quoteData.xlmPriceUsd.toFixed(4)}</span> · Swaps on-chain to USDC via <code className="font-mono">ParallaxRouter</code> before CCTP burn.
+          1 XLM ≈ <span className="num font-mono text-ink">${quoteData.xlmPriceUsd.toFixed(4)}</span> ·{' '}
+          {isMainnetMode()
+            ? 'Swaps XLM → Circle USDC via Stellar’s native SDEX (auto-adds USDC trustline if needed) before bridging.'
+            : (
+              <>
+                Swaps on-chain to USDC via <code className="font-mono">ParallaxRouter</code> before CCTP burn.
+              </>
+            )}
         </p>
       )}
 

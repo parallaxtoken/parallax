@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Account,
   Asset,
   Keypair,
   Operation,
@@ -18,6 +19,7 @@ export interface ActiveStellarWallet {
 
 const STORAGE_KEY = 'parallax_instant_testnet_secret_v1';
 const TESTNET_ISSUER = 'GAUE4N72VRMLJQ6Q2UVM3WO3NG7RUUIJQP66BHGTERQG2M6W2OZAYANK';
+const MAINNET_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
 export function isMainnetMode(): boolean {
   return process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet';
@@ -264,6 +266,148 @@ export async function signStellarMessageSep53(
   return {
     signatureBase64,
     signerAddress: res.signerAddress || wallet.publicKey,
+  };
+}
+
+/**
+ * Swaps native XLM -> Circle Mainnet USDC directly inside the user's own Stellar account
+ * using Stellar's protocol-native SDEX/AMM (`pathPaymentStrictSend`, 0 custody, 0 pool seeding).
+ * Automatically adds a Circle Mainnet USDC trustline in the same transaction if missing.
+ */
+export async function swapXlmToMainnetUsdcViaSdex(
+  wallet: ActiveStellarWallet,
+  xlmAmount: number
+): Promise<{ hash: string; receivedUsdcStroops: bigint; receivedUsdc: number }> {
+  const horizon = getHorizonUrl();
+  const xlmStr = xlmAmount.toFixed(7);
+  const mainnetUsdc = new Asset('USDC', MAINNET_USDC_ISSUER);
+
+  // 1. Fetch live account sequence + trustline status
+  const acctRes = await fetch(`${horizon}/accounts/${wallet.publicKey}`, { cache: 'no-store' });
+  if (!acctRes.ok) {
+    throw new Error('Could not load your Stellar Mainnet account from Horizon.');
+  }
+  const acctJson = (await acctRes.json()) as {
+    sequence: string;
+    balances?: Array<{ asset_code?: string; asset_issuer?: string }>;
+  };
+  const hasUsdcTrustline = (acctJson.balances ?? []).some(
+    (b) => b.asset_code === 'USDC' && b.asset_issuer === MAINNET_USDC_ISSUER
+  );
+
+  // 2. Query live Stellar Mainnet SDEX/AMM path for XLM -> Circle USDC
+  const pathUrl =
+    `${horizon}/paths/strict-send?source_asset_type=native` +
+    `&source_amount=${encodeURIComponent(xlmStr)}` +
+    `&destination_assets=${encodeURIComponent(`USDC:${MAINNET_USDC_ISSUER}`)}`;
+  const pathRes = await fetch(pathUrl, { cache: 'no-store' });
+  if (!pathRes.ok) {
+    throw new Error('Could not fetch live Stellar SDEX XLM → USDC route.');
+  }
+  const pathJson = (await pathRes.json()) as {
+    _embedded?: {
+      records?: Array<{
+        destination_amount: string;
+        path: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string }>;
+      }>;
+    };
+  };
+  const best = pathJson._embedded?.records?.[0];
+  if (!best) {
+    throw new Error('No Stellar SDEX liquidity route found for this XLM amount.');
+  }
+
+  const expectedUsdc = Number(best.destination_amount);
+  const minUsdc = expectedUsdc * 0.98; // 2% SDEX slippage guard
+  if (!Number.isFinite(minUsdc) || minUsdc < 1.05) {
+    throw new Error(
+      `${xlmAmount} XLM swaps to ≈ $${expectedUsdc.toFixed(2)} USDC. Enter enough XLM to receive at least $1.10 USDC.`
+    );
+  }
+
+  const hopAssets = (best.path ?? []).map((hop) =>
+    hop.asset_type === 'native'
+      ? Asset.native()
+      : new Asset(hop.asset_code!, hop.asset_issuer!)
+  );
+
+  // 3. Build atomic Stellar transaction (optional ChangeTrust + PathPaymentStrictSend)
+  const account = new Account(wallet.publicKey, acctJson.sequence);
+  const builder = new TransactionBuilder(account, {
+    fee: '200000',
+    networkPassphrase: getNetworkPassphrase(),
+  });
+  if (!hasUsdcTrustline) {
+    builder.addOperation(Operation.changeTrust({ asset: mainnetUsdc }));
+  }
+  builder.addOperation(
+    Operation.pathPaymentStrictSend({
+      sendAsset: Asset.native(),
+      sendAmount: xlmStr,
+      destination: wallet.publicKey,
+      destAsset: mainnetUsdc,
+      destMin: minUsdc.toFixed(7),
+      path: hopAssets,
+    })
+  );
+  const txXdr = builder.setTimeout(90).build().toXDR();
+
+  // 4. Sign in Freighter and submit directly to Horizon Mainnet
+  const signedXdr = await signStellarTransactionXdr(txXdr, wallet);
+  const submitRes = await fetch(`${horizon}/transactions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ tx: signedXdr }),
+  });
+  const submitJson = (await submitRes.json()) as {
+    hash?: string;
+    successful?: boolean;
+    extras?: { result_codes?: unknown };
+    detail?: string;
+  };
+  if (!submitRes.ok || !submitJson.hash || submitJson.successful === false) {
+    throw new Error(
+      submitJson.detail ||
+        `Stellar SDEX XLM → USDC swap failed (${JSON.stringify(submitJson.extras?.result_codes ?? submitRes.status)}).`
+    );
+  }
+
+  // 5. Read exact USDC credited from Horizon transaction effects
+  let receivedUsdc = expectedUsdc;
+  try {
+    const effRes = await fetch(`${horizon}/transactions/${submitJson.hash}/effects`, { cache: 'no-store' });
+    if (effRes.ok) {
+      const effJson = (await effRes.json()) as {
+        _embedded?: {
+          records?: Array<{
+            type?: string;
+            asset_code?: string;
+            asset_issuer?: string;
+            amount?: string;
+          }>;
+        };
+      };
+      const credit = (effJson._embedded?.records ?? []).find(
+        (e) =>
+          e.type === 'account_credited' &&
+          e.asset_code === 'USDC' &&
+          e.asset_issuer === MAINNET_USDC_ISSUER
+      );
+      if (credit?.amount && Number(credit.amount) > 0) {
+        receivedUsdc = Number(credit.amount);
+      }
+    }
+  } catch {
+    /* fallback to quoted expectedUsdc */
+  }
+
+  // Canonical 10-stroop floor so exact Circle 6-decimal USDC burn never exceeds received balance
+  const rawStroops = BigInt(Math.floor(receivedUsdc * 1e7));
+  const canonicalStroops = (rawStroops / 10n) * 10n;
+  return {
+    hash: submitJson.hash,
+    receivedUsdcStroops: canonicalStroops,
+    receivedUsdc: Number(canonicalStroops) / 1e7,
   };
 }
 
