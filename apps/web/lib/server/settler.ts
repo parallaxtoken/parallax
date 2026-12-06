@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import {
+  BASE_VERIFIED_STOCKS,
   FLAGSHIP_STOCK_TICKERS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
@@ -485,7 +486,9 @@ async function readConvexSettlement(txHash: string): Promise<SettleResult | null
         stockExplorerUrl:
           match.destinationDomain === 5
             ? `https://solscan.io/tx/${match.routeMode}`
-            : `https://scan.li.fi/tx/${match.routeMode}`,
+            : match.destinationNetwork === 'Base'
+              ? `https://basescan.org/tx/${match.routeMode}`
+              : `https://scan.li.fi/tx/${match.routeMode}`,
       };
     }
     if (match.status === 'SETTLING' && Date.now() - match.updatedAtMs < 60_000) {
@@ -542,6 +545,7 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
   user: string | null;
   ticker: FlagshipStockTicker | null;
   destinationDomain: number | null;
+  routeMode: number;
   amountStroops: bigint | null;
   deadlineSec: bigint | null;
 } {
@@ -551,6 +555,7 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
   let user: string | null = null;
   let ticker: FlagshipStockTicker | null = null;
   let destinationDomain: number | null = null;
+  let routeMode = 0;
   let amountStroops: bigint | null = null;
   let deadlineSec: bigint | null = null;
 
@@ -579,6 +584,9 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
         if (typeof nativeArg.destination_domain === 'number') {
           destinationDomain = nativeArg.destination_domain;
         }
+        if (typeof nativeArg.route_mode === 'number') {
+          routeMode = nativeArg.route_mode;
+        }
         if (typeof nativeArg.amount === 'bigint' || typeof nativeArg.amount === 'number') {
           amountStroops = BigInt(nativeArg.amount);
         }
@@ -589,7 +597,7 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
     }
   }
 
-  return { user, ticker, destinationDomain, amountStroops, deadlineSec };
+  return { user, ticker, destinationDomain, routeMode, amountStroops, deadlineSec };
 }
 
 export async function settleCrossChainStockTx(
@@ -756,7 +764,7 @@ export async function settleCrossChainStockTx(
   const netUsdcNum = Number(netUsdcMicro) / 1_000_000;
   const netUsdcStr = netUsdcNum.toFixed(6);
 
-  // 3A. Domain 6 (Base -> BSC bStocks via LI.FI)
+  // 3A. Domain 6: Pure Base Mainnet (routeMode === 0) OR Base -> BSC bStocks (routeMode === 2)
   if (destDomain === 6) {
     const baseAcc = getBaseSettlerAccount();
     if (!baseAcc) {
@@ -781,13 +789,27 @@ export async function settleCrossChainStockTx(
     }
 
     const userEvmRecipient = getAddress(verifiedIntent.recipient);
-    const bstock = wrappersFor(intent.ticker).find((w) => w.issuer === 'BSTOCKS');
-    if (!bstock) {
+    const isDirectBase = intent.routeMode !== 2;
+
+    const baseStock = isDirectBase ? BASE_VERIFIED_STOCKS[intent.ticker] : null;
+    const bstock = !isDirectBase ? wrappersFor(intent.ticker).find((w) => w.issuer === 'BSTOCKS') : null;
+    if (isDirectBase && !baseStock) {
+      return {
+        status: 400,
+        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No Base Mainnet stock token mapped for ${intent.ticker}.` },
+      };
+    }
+    if (!isDirectBase && !bstock) {
       return {
         status: 400,
         body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No BSC bStock wrapper found for ${intent.ticker}.` },
       };
     }
+
+    const targetChainLabel = isDirectBase ? 'Base' : 'BSC';
+    const targetSymbol = isDirectBase ? baseStock!.symbol : bstock!.symbol;
+    const targetTokenAddress = isDirectBase ? baseStock!.address : bstock!.token;
+    const targetDecimals = isDirectBase ? baseStock!.decimals : bstock!.decimals;
 
     // Lock before quoting/sending
     const lockRecord: SettleResult = { ok: true, state: 'SETTLING', txHash: cleanHash };
@@ -796,7 +818,7 @@ export async function settleCrossChainStockTx(
       txHash: cleanHash,
       userAddress: userEvmRecipient,
       ticker: intent.ticker,
-      destinationNetwork: 'BSC',
+      destinationNetwork: targetChainLabel,
       destinationDomain: 6,
       stockTxHash: '',
       settlerAddress: baseAcc.address,
@@ -832,54 +854,116 @@ export async function settleCrossChainStockTx(
         };
       }
 
-      const lifiHeaders: Record<string, string> = process.env.LIFI_API_KEY
-        ? { 'x-lifi-api-key': process.env.LIFI_API_KEY }
-        : {};
-      const quoteUrl =
-        `https://li.quest/v1/quote?fromChain=8453&toChain=56` +
-        `&fromToken=${BASE_USDC_ADDRESS}&toToken=${bstock.token}` +
-        `&fromAmount=${netUsdcMicro.toString()}&fromAddress=${baseAcc.address}` +
-        `&toAddress=${userEvmRecipient}&slippage=0.03`;
+      let approvalAddr: Address | undefined;
+      let txTo: Address | undefined;
+      let txData: Hex | undefined;
+      let txValue = 0n;
+      let expectedOutRaw = '0';
 
-      const quoteRes = await fetch(quoteUrl, {
-        headers: lifiHeaders,
-        signal: AbortSignal.timeout(12_000),
-        cache: 'no-store',
-      });
-      if (!quoteRes.ok) {
-        const errTxt = await quoteRes.text().catch(() => '');
-        localSettlementCache.delete(cleanHash);
-        return {
-          status: 422,
-          body: {
-            ok: false,
-            state: 'SWAP_ROUTE_UNAVAILABLE',
-            txHash: cleanHash,
-            recipient: userEvmRecipient,
-            netUsdcAmount: netUsdcStr,
-            error: `LI.FI Base->BSC quote failed (${quoteRes.status}). ${errTxt.slice(0, 160)}`,
-          },
-        };
+      if (isDirectBase) {
+        // Primary on Base Mainnet: KyberSwap Aggregator (works cleanly from $0.50+ with 0 API key)
+        try {
+          const routeRes = await fetch(
+            `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=${BASE_USDC_ADDRESS}&tokenOut=${targetTokenAddress}&amountIn=${netUsdcMicro.toString()}`,
+            { signal: AbortSignal.timeout(10_000), cache: 'no-store' }
+          );
+          if (routeRes.ok) {
+            const routeJson = (await routeRes.json()) as {
+              code?: number;
+              data?: {
+                routerAddress?: string;
+                routeSummary?: { amountOut?: string };
+              };
+            };
+            if (routeJson.code === 0 && routeJson.data?.routeSummary) {
+              const buildRes = await fetch('https://aggregator-api.kyberswap.com/base/api/v1/route/build', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  routeSummary: routeJson.data.routeSummary,
+                  sender: baseAcc.address,
+                  recipient: userEvmRecipient,
+                  slippageTolerance: 300,
+                }),
+                signal: AbortSignal.timeout(10_000),
+                cache: 'no-store',
+              });
+              if (buildRes.ok) {
+                const built = (await buildRes.json()) as {
+                  code?: number;
+                  data?: { routerAddress?: string; data?: string; amountOut?: string };
+                };
+                if (built.code === 0 && built.data?.routerAddress && built.data?.data) {
+                  approvalAddr = getAddress(built.data.routerAddress);
+                  txTo = getAddress(built.data.routerAddress);
+                  txData = built.data.data as Hex;
+                  expectedOutRaw = built.data.amountOut || routeJson.data.routeSummary.amountOut || '0';
+                }
+              }
+            }
+          }
+        } catch {
+          /* fall through to LI.FI Base->Base */
+        }
       }
 
-      const quote = (await quoteRes.json()) as {
-        estimate?: { approvalAddress?: string; toAmount?: string };
-        transactionRequest?: { to?: string; data?: string; value?: string; gasLimit?: string };
-      };
-      if (!quote.transactionRequest?.to || !quote.transactionRequest?.data) {
-        localSettlementCache.delete(cleanHash);
-        return {
-          status: 422,
-          body: {
-            ok: false,
-            state: 'SWAP_ROUTE_UNAVAILABLE',
-            txHash: cleanHash,
-            error: 'LI.FI returned no executable transactionRequest.',
-          },
+      if (!txTo || !txData) {
+        const lifiHeaders: Record<string, string> = process.env.LIFI_API_KEY
+          ? { 'x-lifi-api-key': process.env.LIFI_API_KEY }
+          : {};
+        const toChainId = isDirectBase ? '8453' : '56';
+        const quoteUrl =
+          `https://li.quest/v1/quote?fromChain=8453&toChain=${toChainId}` +
+          `&fromToken=${BASE_USDC_ADDRESS}&toToken=${targetTokenAddress}` +
+          `&fromAmount=${netUsdcMicro.toString()}&fromAddress=${baseAcc.address}` +
+          `&toAddress=${userEvmRecipient}&slippage=0.03`;
+
+        const quoteRes = await fetch(quoteUrl, {
+          headers: lifiHeaders,
+          signal: AbortSignal.timeout(12_000),
+          cache: 'no-store',
+        });
+        if (!quoteRes.ok) {
+          const errTxt = await quoteRes.text().catch(() => '');
+          localSettlementCache.delete(cleanHash);
+          return {
+            status: 422,
+            body: {
+              ok: false,
+              state: 'SWAP_ROUTE_UNAVAILABLE',
+              txHash: cleanHash,
+              recipient: userEvmRecipient,
+              netUsdcAmount: netUsdcStr,
+              error: `${targetChainLabel} swap quote failed (${quoteRes.status}). ${errTxt.slice(0, 160)}`,
+            },
+          };
+        }
+
+        const quote = (await quoteRes.json()) as {
+          estimate?: { approvalAddress?: string; toAmount?: string };
+          transactionRequest?: { to?: string; data?: string; value?: string };
         };
+        if (!quote.transactionRequest?.to || !quote.transactionRequest?.data) {
+          localSettlementCache.delete(cleanHash);
+          return {
+            status: 422,
+            body: {
+              ok: false,
+              state: 'SWAP_ROUTE_UNAVAILABLE',
+              txHash: cleanHash,
+              error: 'Aggregator returned no executable transactionRequest.',
+            },
+          };
+        }
+        approvalAddr = quote.estimate?.approvalAddress
+          ? getAddress(quote.estimate.approvalAddress)
+          : undefined;
+        txTo = getAddress(quote.transactionRequest.to);
+        txData = quote.transactionRequest.data as Hex;
+        txValue = quote.transactionRequest.value ? BigInt(quote.transactionRequest.value) : 0n;
+        expectedOutRaw = quote.estimate?.toAmount ?? '0';
       }
 
-      const approvalAddr = quote.estimate?.approvalAddress as Address | undefined;
       if (approvalAddr) {
         const allowance = await publicClient.readContract({
           address: BASE_USDC_ADDRESS,
@@ -899,9 +983,9 @@ export async function settleCrossChainStockTx(
       }
 
       const swapHash = await walletClient.sendTransaction({
-        to: getAddress(quote.transactionRequest.to),
-        data: quote.transactionRequest.data as Hex,
-        value: quote.transactionRequest.value ? BigInt(quote.transactionRequest.value) : 0n,
+        to: txTo,
+        data: txData,
+        value: txValue,
       });
       const receipt = await publicClient.waitForTransactionReceipt({ hash: swapHash });
       if (receipt.status !== 'success') {
@@ -913,35 +997,41 @@ export async function settleCrossChainStockTx(
             state: 'ERROR',
             txHash: cleanHash,
             settlementTxHash: swapHash,
-            error: 'Base->BSC swap transaction reverted on Base.',
+            error: `${targetChainLabel} swap transaction reverted on Base.`,
           },
         };
       }
 
-      const stockAmt = (Number(quote.estimate?.toAmount ?? 0) / 10 ** bstock.decimals).toFixed(6);
+      const stockAmt = (Number(expectedOutRaw) / 10 ** targetDecimals).toFixed(6);
+      const stockExplorerUrl = isDirectBase
+        ? `https://basescan.org/tx/${swapHash}`
+        : `https://scan.li.fi/tx/${swapHash}`;
+      const walletTokenUrl = isDirectBase
+        ? `https://basescan.org/token/${targetTokenAddress}?a=${userEvmRecipient}`
+        : `https://bscscan.com/token/${targetTokenAddress}?a=${userEvmRecipient}`;
       const settled: SettleResult = {
         ok: true,
         state: 'SETTLED',
         txHash: cleanHash,
         ticker: intent.ticker,
         destinationDomain: 6,
-        destinationChain: 'BSC',
+        destinationChain: targetChainLabel,
         recipient: userEvmRecipient,
         netUsdcAmount: netUsdcStr,
-        stockSymbol: bstock.symbol,
-        stockTokenAddress: bstock.token,
+        stockSymbol: targetSymbol,
+        stockTokenAddress: targetTokenAddress,
         stockAmount: stockAmt,
         settlementTxHash: swapHash,
-        stockExplorerUrl: `https://scan.li.fi/tx/${swapHash}`,
-        walletTokenUrl: `https://bscscan.com/token/${bstock.token}?a=${userEvmRecipient}`,
-        note: `Delivered ≈ ${stockAmt} ${bstock.symbol} directly to ${userEvmRecipient} on BNB Chain.`,
+        stockExplorerUrl,
+        walletTokenUrl,
+        note: `Delivered ≈ ${stockAmt} ${targetSymbol} directly to ${userEvmRecipient} on ${isDirectBase ? 'Base Mainnet' : 'BNB Chain'}.`,
       };
       localSettlementCache.set(cleanHash, settled);
       await writeConvexSettlement({
         txHash: cleanHash,
         userAddress: userEvmRecipient,
         ticker: intent.ticker,
-        destinationNetwork: 'BSC',
+        destinationNetwork: targetChainLabel,
         destinationDomain: 6,
         stockTxHash: swapHash,
         settlerAddress: baseAcc.address,
@@ -958,7 +1048,7 @@ export async function settleCrossChainStockTx(
           ok: false,
           state: 'ERROR',
           txHash: cleanHash,
-          error: err instanceof Error ? err.message : 'Base->BSC auto-settlement failed.',
+          error: err instanceof Error ? err.message : `${targetChainLabel} auto-settlement failed.`,
         },
       };
     }

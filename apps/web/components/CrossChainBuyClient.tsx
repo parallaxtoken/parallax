@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  BASE_VERIFIED_STOCKS,
   DESTINATION_NETWORKS,
   FLAGSHIP_STOCK_TICKERS,
   STELLAR_TESTNET,
@@ -41,7 +42,7 @@ import {
   type SolanaSwapResult,
 } from '@/lib/solanaSwap';
 
-const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar'>> = ['solana', 'bsc', 'base', 'xlayer'];
+const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar'>> = ['base', 'solana', 'bsc', 'xlayer'];
 
 const NETWORK_NAMES: Record<Exclude<DestinationNetworkId, 'stellar'>, string> = {
   solana: 'Solana',
@@ -138,7 +139,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   } = useStellarWallet();
 
   const [ticker, setTicker] = useState<FlagshipStockTicker>(matchedFlagship ?? 'NVDA');
-  const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar'>>('solana');
+  const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar'>>('base');
   const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>('USDC');
   const [amountStr, setAmountStr] = useState('100');
   const [minSharesStr, setMinSharesStr] = useState('');
@@ -786,8 +787,13 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         {useAutoStockSettle && (
           <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-net/30 bg-net/10 px-2.5 py-0.5 text-[11px] font-medium text-net">
             <span>
-              Auto-Delivery: Real {ticker}
-              {networkId === 'solana' ? 'x (Solana)' : 'B (BNB Chain)'} stock lands in your wallet
+              Auto-Delivery: Real{' '}
+              {networkId === 'base'
+                ? `${BASE_VERIFIED_STOCKS[ticker].symbol} (Base Mainnet)`
+                : networkId === 'solana'
+                  ? `${ticker}x (Solana)`
+                  : `${ticker}B (BNB Chain)`}{' '}
+              lands directly in your wallet
             </span>
           </div>
         )}

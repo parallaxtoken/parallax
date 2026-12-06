@@ -69,6 +69,30 @@ export const SOLANA_VERIFIED_XSTOCKS: Record<FlagshipStockTicker, VerifiedSolana
 
 export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 
+export interface VerifiedBaseStock {
+  ticker: FlagshipStockTicker;
+  symbol: string;
+  name: string;
+  address: `0x${string}`;
+  decimals: number;
+}
+
+/**
+ * Verified live liquid tokenized stocks on Base Mainnet (Chain ID 8453).
+ * Confirmed executable on Base Mainnet via both KyberSwap and LI.FI.
+ */
+export const BASE_VERIFIED_STOCKS: Record<FlagshipStockTicker, VerifiedBaseStock> = {
+  NVDA: { ticker: 'NVDA', symbol: 'NVDAc', name: 'NVIDIA Corporation (Base)', address: '0xb20000000000000000000078ee7ce2fE4908108C', decimals: 8 },
+  TSLA: { ticker: 'TSLA', symbol: 'TSLAc', name: 'Tesla Inc. (Base)', address: '0xb2000000000000000000001e800a7f5189430cD0', decimals: 8 },
+  GOOGL: { ticker: 'GOOGL', symbol: 'GOOGLc', name: 'Alphabet Inc. (Base)', address: '0xb2000000000000000000002D0BA3164cc74f58B7', decimals: 8 },
+  AAPL: { ticker: 'AAPL', symbol: 'AAPLc', name: 'Apple Inc. (Base)', address: '0xb200000000000000000000C2e324d24d7eEcd1fb', decimals: 8 },
+  MSFT: { ticker: 'MSFT', symbol: 'MSFTc', name: 'Microsoft Corporation (Base)', address: '0xB200000000000000000000Ab99cFa739E253872B', decimals: 8 },
+  AMZN: { ticker: 'AMZN', symbol: 'AMZNc', name: 'Amazon.com Inc. (Base)', address: '0xb200000000000000000000d9192b6B456483C2E8', decimals: 8 },
+  META: { ticker: 'META', symbol: 'METAc', name: 'Meta Platforms Inc. (Base)', address: '0xb2000000000000000000008bC8786B856E61707C', decimals: 8 },
+  SPY: { ticker: 'SPY', symbol: 'wtSPYM', name: 'Wrapped SPDR S&P 500 ETF (Base)', address: '0x31C2C14134e6E3B7ef9478297F199331133Fc2d8', decimals: 18 },
+  QQQ: { ticker: 'QQQ', symbol: 'wtQQQM', name: 'Wrapped Invesco NASDAQ 100 ETF (Base)', address: '0x823FF7Bbde2869aAe73A6CD53e7f614442836757', decimals: 18 },
+};
+
 export interface DestinationNetworkSpec {
   id: DestinationNetworkId;
   label: string;
@@ -108,12 +132,12 @@ export const DESTINATION_NETWORKS: Record<DestinationNetworkId, DestinationNetwo
     hops: '1-hop Circle CCTP V2',
     addressKind: 'evm',
     addressPlaceholder: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
-    stockWrappers: ['Backed bStocks', 'Ondo GM', 'Dinari dShares'],
+    stockWrappers: ['NVDAc, TSLAc, AAPLc, MSFTc, GOOGLc, AMZNc, METAc, wtSPYM, wtQQQM on Base Mainnet'],
     estimatedSeconds: 90,
     estimatedForwardFeeUsd: 0.05,
     explorerTxBase: 'https://basescan.org/tx/',
-    settlementContract: 'ParallaxCctpReceiver -> ParallaxBook (Base)',
-    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC minted on Base -> share-floor fill.',
+    settlementContract: 'ParallaxCctpReceiver + Base Mainnet Auto-Delivery (Chain 8453)',
+    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> Base Mainnet USDC -> auto-swapped to real stock in your Base wallet.',
   },
   solana: {
     id: 'solana',
