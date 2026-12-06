@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { motion } from 'framer-motion';
 import { Menu, Moon, Sun, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { WalletButton } from './WalletButton';
@@ -56,12 +55,7 @@ export function Nav() {
 
   return (
     <>
-      <motion.header
-        initial={{ y: -16, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.4, ease: [0.2, 0.8, 0.2, 1] }}
-        className="sticky top-3 z-50 mx-auto w-[min(1180px,calc(100%-24px))]"
-      >
+      <header className="sticky top-3 z-50 mx-auto w-[min(1180px,calc(100%-24px))]">
         <nav
           aria-label="Primary"
           className="flex items-center justify-between gap-2 rounded-[var(--radius-capsule)] bg-[#16130E]/95 px-3 py-2 text-[#F4EFE5] ring-1 ring-white/10 backdrop-blur-xl shadow-[0_18px_40px_-20px_rgba(0,0,0,.55)]"
@@ -170,7 +164,7 @@ export function Nav() {
             })}
           </div>
         )}
-      </motion.header>
+      </header>
       <EditionBanner />
     </>
   );
