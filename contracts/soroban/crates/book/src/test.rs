@@ -457,3 +457,67 @@ proptest! {
         prop_assert!(shares_b >= shares_a);
     }
 }
+
+#[test]
+fn test_ledger_snapshot_fork_fill_against_testnet_usdc_sac() {
+    // Deterministic offline fork test booting from committed Stellar Testnet ledger snapshot.
+    let snapshot_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test_snapshots/testnet_usdc_sac.json"
+    );
+    let env = Env::from_ledger_snapshot_file(snapshot_path);
+    env.mock_all_auths();
+
+    // Verify Testnet network parameters loaded from snapshot
+    assert_eq!(env.ledger().sequence(), 1_850_000);
+    assert_eq!(env.ledger().timestamp(), 1_765_000_000);
+
+    let admin = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let filler = Address::generate(&env);
+
+    // Register Testnet-like USDC SAC & equity wrapper SAC inside the forked ledger state
+    let usdc_sac_addr = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let nvda_sac_addr = env.register_stellar_asset_contract_v2(admin.clone()).address();
+
+    let oracle_id = env.register(ParallaxOracle, (&admin, 7u32));
+    let oracle = ParallaxOracleClient::new(&env, &oracle_id);
+
+    let reg_id = env.register(WrapperRegistry, (&admin, Some(oracle_id.clone()), 3600u64));
+    let reg = WrapperRegistryClient::new(&env, &reg_id);
+
+    let router_id = env.register(ParallaxRouter, (&admin, &usdc_sac_addr));
+    let router = ParallaxRouterClient::new(&env, &router_id);
+
+    let book_id = env.register(ParallaxBook, (&admin, &usdc_sac_addr, &reg_id));
+    let book = ParallaxBookClient::new(&env, &book_id);
+
+    let ticker = Symbol::new(&env, "NVDA");
+    reg.add_wrapper(&ticker, &nvda_sac_addr, &Issuer::Ondo, &false);
+    reg.set_router(&router_id, &true);
+
+    let nvda_asset = OracleAsset::Stellar(nvda_sac_addr.clone());
+    oracle.set_price(&nvda_asset, &(10_000_000i128), &env.ledger().timestamp());
+    reg.set_oracle_asset(&nvda_sac_addr, &nvda_asset);
+
+    router.set_rate(&nvda_sac_addr, &(145 * STROOP));
+    StellarAssetClient::new(&env, &nvda_sac_addr).mint(&router_id, &(100 * STROOP));
+    StellarAssetClient::new(&env, &usdc_sac_addr).mint(&buyer, &(1_000 * STROOP));
+
+    let pay = 290 * STROOP;
+    let deadline = env.ledger().timestamp() + 3600;
+    let usdc_tok = token::Client::new(&env, &usdc_sac_addr);
+    let nvda_tok = token::Client::new(&env, &nvda_sac_addr);
+
+    usdc_tok.approve(&buyer, &book_id, &pay, &(env.ledger().sequence() + 1000));
+    let ondo_mask = 1u32 << (Issuer::Ondo as u32);
+    let order_id = book.place_buy(&buyer, &ticker, &pay, &(2 * WAD), &deadline, &ondo_mask);
+
+    book.fill(&filler, &order_id, &0u32, &router_id, &Bytes::new(&env));
+
+    assert_eq!(book.get_order(&order_id).status, OrderStatus::Filled);
+    assert_eq!(nvda_tok.balance(&buyer), 2 * STROOP);
+    assert_eq!(usdc_tok.balance(&buyer), 710 * STROOP);
+    assert_eq!(usdc_tok.balance(&book_id), 0);
+    assert_eq!(nvda_tok.balance(&book_id), 0);
+}
