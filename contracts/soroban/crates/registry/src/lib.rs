@@ -414,3 +414,124 @@ impl WrapperRegistry {
         Ok(WAD)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soroban_sdk::{
+        symbol_short,
+        testutils::{storage::Persistent as _, Address as _},
+        Address, Env,
+    };
+
+    fn setup_registry(env: &Env) -> (Address, WrapperRegistryClient<'_>, Address) {
+        env.mock_all_auths();
+        let admin = Address::generate(env);
+        let contract_id = env.register(WrapperRegistry, (&admin, None::<Address>, 3600u64));
+        let client = WrapperRegistryClient::new(env, &contract_id);
+        (contract_id, client, admin)
+    }
+
+    fn persistent_ttl(env: &Env, contract_id: &Address, key: &RegistryDataKey) -> u32 {
+        env.as_contract(contract_id, || env.storage().persistent().get_ttl(key))
+    }
+
+    #[test]
+    fn test_add_wrapper_extends_persistent_ttls() {
+        let env = Env::default();
+        let (contract_id, client, _) = setup_registry(&env);
+        let ticker = symbol_short!("NVDA");
+        let token = Address::generate(&env);
+
+        client.add_wrapper(&ticker, &token, &Issuer::Ondo, &false);
+
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::Wrapper(ticker))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::Known(token.clone()))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::IssuerOf(token))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+    }
+
+    #[test]
+    fn test_set_wrapper_active_extends_persistent_ttl() {
+        let env = Env::default();
+        let (contract_id, client, _) = setup_registry(&env);
+        let ticker = symbol_short!("AAPL");
+        let token = Address::generate(&env);
+
+        client.add_wrapper(&ticker, &token, &Issuer::BStocks, &false);
+        client.set_wrapper_active(&ticker, &0, &false);
+
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::Wrapper(ticker))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+    }
+
+    #[test]
+    fn test_set_router_extends_persistent_ttl() {
+        let env = Env::default();
+        let (contract_id, client, _) = setup_registry(&env);
+        let router = Address::generate(&env);
+
+        client.set_router(&router, &true);
+
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::IsRouter(router))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+    }
+
+    #[test]
+    fn test_set_token_paused_extends_persistent_ttl() {
+        let env = Env::default();
+        let (contract_id, client, _) = setup_registry(&env);
+        let token = Address::generate(&env);
+
+        client.set_token_paused(&token, &true);
+
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::IsPaused(token))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+    }
+
+    #[test]
+    fn test_set_custom_unit_extends_persistent_ttl() {
+        let env = Env::default();
+        let (contract_id, client, _) = setup_registry(&env);
+        let ticker = symbol_short!("TSLA");
+        let token = Address::generate(&env);
+
+        client.add_wrapper(&ticker, &token, &Issuer::Ondo, &false);
+        client.set_custom_unit(&token, &(2 * WAD));
+
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::CustomUnit(token))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+    }
+
+    #[test]
+    fn test_set_oracle_asset_extends_persistent_ttl() {
+        let env = Env::default();
+        let (contract_id, client, _) = setup_registry(&env);
+        let ticker = symbol_short!("MSFT");
+        let token = Address::generate(&env);
+
+        client.add_wrapper(&ticker, &token, &Issuer::BStocks, &false);
+        client.set_oracle_asset(&token, &OracleAsset::Other(symbol_short!("MSFT")));
+
+        assert!(
+            persistent_ttl(&env, &contract_id, &RegistryDataKey::OracleAsset(token))
+                >= PERSISTENT_TTL_THRESHOLD
+        );
+    }
+}
