@@ -8,6 +8,7 @@ members = [
     "crates/book",
     "crates/cctp-entry",
     "crates/mock-cctp",
+    "crates/soroswap-adapter",
 ]
 
 [workspace.package]
