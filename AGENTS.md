@@ -1,0 +1,96 @@
+# AGENTS.md — Parallax Protocol (Stellar Protocol 30 "Bell")
+
+This file gives autonomous coding agents, evaluators, and hackathon judges the exact repo map, build commands, environment variable contract, and live on-chain addresses needed to build, test, and verify Parallax Protocol in one pass.
+
+---
+
+## Quick Verification (One Command)
+
+```bash
+# Install workspace packages
+pnpm install
+
+# Build SDK + run full automated verification (Manifests, Live Mainnet Burn, Auto-Settler, Live Quotes, WASM <= 128 KB)
+pnpm verify:judge
+```
+
+### Full Local Test & Build Suite
+
+```bash
+# 1. Soroban Protocol 30 Rust contracts (soroban-sdk 30.0.0, stellar-cli 30.0.1)
+cd contracts/soroban
+cargo test --workspace
+stellar contract build
+cd ../..
+
+# 2. TypeScript SDK (92 tests) + CLI + Web typecheck + Hygiene (620 tests) + Claims ledger
+pnpm --filter @parallaxtoken/stellar-sdk build
+pnpm --filter @parallaxtoken/stellar-sdk test
+pnpm --filter web typecheck
+pnpm test:hygiene
+pnpm exec tsx scripts/check_claims.ts
+
+# 3. Terminal CLI Checkout & Guard Inspector
+pnpm parallax:cli quote --ticker NVDA --amount 5 --pay USDC
+pnpm parallax:cli guard --ticker NVDA
+pnpm parallax:cli verify
+
+# 4. Run Web App Locally (http://localhost:3000)
+pnpm dev
+```
+
+---
+
+## Live On-Chain Addresses & Verified Evidence
+
+### Stellar Mainnet (Production)
+- **Live App:** `https://web-mu-rosy-80.vercel.app`
+- **Protocol 30 Lab UI:** `https://web-mu-rosy-80.vercel.app/app/orbit`
+- **`ParallaxCctpEntry`:** `CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`
+- **`ParallaxRouter`:** `CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`
+- **Base Mainnet `ParallaxCctpReceiver` (`8453`):** `0x341C73CbD8703F57394c62882F490265392d55eF`
+- **Verified End-to-End Real Stock (`NVDAc`) Mainnet Proof:**
+  - Stellar Burn + SEP-53 Intent: `b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51` (Ledger `65855878`)
+  - Circle CCTP V2 Base Mint: `0xc329c244b3c8f7c1008c477eb7b4f6d143f79ec16f3e931b09cd9d3706cd96be`
+  - Base Mainnet Real Stock Auto-Swap (`0.00659544 NVDAc`): `0x5325df23e4a8867470c9f26b1c7c3bbf84b05142a88c1401b6d05c6d009dc5e5`
+
+### Stellar Testnet — Protocol 30 ("Bell" / `soroban-sdk 30.0.0`, `wasm32v1-none`)
+- **`ParallaxOracle` v2 (3-Source Multi-Oracle Median Price Guard):**
+  - Contract ID: `CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46`
+  - WASM Hash: `f38212cdf057dfa4c1f310710bb36a26e0a7164f41dfd943c03be72ead791ebf` (`13.0 KB`)
+  - Live Invocation (`set_price`): `1b02aea122a86a937b3d1c3e4bf9c65fa94d305ebbb966a93c487d533556af83`
+- **`ParallaxDepositRouter` (Muxed-Contract Auto-Buy Router):**
+  - Contract ID: `CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U`
+  - WASM Hash: `768acb9e6c61fab5b022cd4a6e728de9fbe14d03a6787598a2db6d0496a32625` (`11.2 KB`)
+  - Live Invocation (`register_route` #4242): `c7d97e8f135fc94b172fb432d09cf905a0f13b43b60169858cb7434c9db45445`
+- **`ParallaxAgentPolicy` (Delegated Stock-Buying Agent Policy Vault):**
+  - Contract ID: `CBQ66SLUL3Z64C4QKE2MHTFB7X3C5J66QUGXZ7LDTYZKOUZDHRMINAGM`
+  - WASM Hash: `994c348ca3b16ec617f6769c067d91d6ede5dc4941da943931d103cdb8bb91c6` (`12.2 KB`)
+  - Live Invocation (`grant_policy`): `3a30436470f584004b3cde687f2643f2136383068bb5bd9412765fb0eab70153`
+
+---
+
+## Environment Variables (No Secrets Committed)
+
+All read-only endpoints, quotes, oracle guard, and `/app/orbit` work with **zero environment variables** locally. Optional server env vars for full settlement & Testnet fee sponsorship:
+
+| Variable | Scope | Purpose |
+| :--- | :--- | :--- |
+| `DEPLOYER_PRIVATE_KEY` | Server (Mainnet) | Base Mainnet auto-settler EOA key for `/api/cctp/settle` |
+| `SOLANA_SETTLER_PRIVATE_KEY` | Server (Mainnet) | Optional Solana xStocks auto-settler keypair |
+| `STELLAR_TESTNET_FAUCET_SECRET` | Server (Testnet only) | Optional Stellar Testnet keypair sponsoring FeeBump gasless Passkey transactions in `/api/testnet/sponsor` |
+| `NEXT_PUBLIC_CONVEX_URL` | Client/Server | Optional Convex deployment URL for Circle Iris budget & telemetry |
+| `JUPITER_API_KEY` | Server | Optional Jupiter v2 API key for Solana xStocks quotes |
+| `NEXT_PUBLIC_STELLAR_P30_ORACLE_ID` | Client | Override default Testnet Protocol 30 `ParallaxOracle` ID |
+| `NEXT_PUBLIC_STELLAR_DEPOSIT_ROUTER_ID` | Client | Override default Testnet Protocol 30 `ParallaxDepositRouter` ID |
+| `NEXT_PUBLIC_STELLAR_AGENT_POLICY_ID` | Client | Override default Testnet Protocol 30 `ParallaxAgentPolicy` ID |
+
+---
+
+## Architecture & Safety Rules
+
+- **Soroban Auth Invariants:** Every state-mutating Soroban entrypoint enforces explicit `require_auth()` and deterministic unit tests asserting `env.auths()`.
+- **No Memos on Soroban:** Cross-chain intent binding uses off-chain **SEP-53** wallet signatures verified by `/api/cctp/intent` and `/api/cctp/settle` (never Classic memos on Soroban `InvokeHostFunction` transactions).
+- **10-Stroop Canonicalization:** Stellar USDC uses 7 decimals; EVM/Solana CCTP USDC uses 6 decimals. All CCTP burn and muxed-deposit amounts floor to multiples of `10` stroops so zero dust is lost.
+- **Testnet Scope for Passkey Sponsorship:** WebAuthn `secp256r1` (CAP-51) seedless onboarding and gasless `FeeBumpTransaction` sponsorship (`/api/testnet/sponsor`) are intentionally scoped to **Stellar Testnet** only; Mainnet stock execution requires explicit user signing via Varial / Freighter.
+- **No Unverified Claims:** Run `pnpm exec tsx scripts/check_claims.ts` after modifying `README.md`.

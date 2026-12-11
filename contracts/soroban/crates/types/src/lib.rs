@@ -42,6 +42,13 @@ pub enum ParallaxError {
     OraclePriceNonPositive = 21,
     UnsupportedDecimals = 22,
     ZeroTransferReceived = 23,
+    OracleDivergenceTooHigh = 24,
+    InsufficientOracleSources = 25,
+    AgentNotAuthorized = 26,
+    DailyCapExceeded = 27,
+    TxCapExceeded = 28,
+    TickerNotAllowed = 29,
+    DepositRouteNotFound = 30,
 }
 
 #[contracttype]

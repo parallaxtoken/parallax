@@ -8,17 +8,19 @@ members = [
     "crates/book",
     "crates/cctp-entry",
     "crates/mock-cctp",
+    "crates/deposit-router",
+    "crates/agent-policy",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 homepage = "https://web-mu-rosy-80.vercel.app"
 repository = "https://github.com/parallaxtoken/parallax"
 
 [workspace.dependencies]
-soroban-sdk = "27"
+soroban-sdk = "30.0.0"
 parallax-types = { path = "crates/types" }
 parallax-oracle = { path = "crates/oracle" }
 parallax-router = { path = "crates/router" }

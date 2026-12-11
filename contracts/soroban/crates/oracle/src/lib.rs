@@ -1,10 +1,15 @@
 #![no_std]
 
 use parallax_types::{
-    OracleAsset, OraclePriceData, ParallaxError, INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD,
-    PERSISTENT_TTL_EXTEND_TO, PERSISTENT_TTL_THRESHOLD,
+    pow10_i128, OracleAsset, OraclePriceData, ParallaxError, Sep40OracleClient,
+    INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO,
+    PERSISTENT_TTL_THRESHOLD,
 };
-use soroban_sdk::{contract, contractevent, contractimpl, contracttype, Address, BytesN, Env};
+use soroban_sdk::{
+    contract, contractevent, contractimpl, contracttype, Address, BytesN, Env, Vec,
+};
+
+const MAX_GUARD_FEEDS: u32 = 5;
 
 #[contracttype]
 #[derive(Clone)]
@@ -12,6 +17,26 @@ pub enum OracleDataKey {
     Admin,
     Decimals,
     Price(OracleAsset),
+    GuardConfig(OracleAsset),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MultiOracleGuardConfig {
+    pub feeds: Vec<Address>,
+    pub max_age_secs: u64,
+    pub max_deviation_bps: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuardedPriceData {
+    pub median_price: i128,
+    pub min_price: i128,
+    pub max_price: i128,
+    pub spread_bps: u32,
+    pub sources_used: u32,
+    pub timestamp: u64,
 }
 
 #[contractevent]
@@ -20,6 +45,24 @@ pub struct OraclePriceUpdated {
     pub asset: OracleAsset,
     pub price: i128,
     pub timestamp: u64,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OracleGuardConfigured {
+    pub asset: OracleAsset,
+    pub feed_count: u32,
+    pub max_age_secs: u64,
+    pub max_deviation_bps: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OracleGuardVerified {
+    pub asset: OracleAsset,
+    pub median_price: i128,
+    pub spread_bps: u32,
+    pub sources_used: u32,
 }
 
 #[contractevent]
@@ -55,13 +98,30 @@ impl ParallaxOracle {
         Self::extend_instance(env);
         admin
     }
+
+    fn normalize_price(price: i128, from_dec: u32, to_dec: u32) -> Result<i128, ParallaxError> {
+        if from_dec == to_dec {
+            return Ok(price);
+        }
+        if from_dec < to_dec {
+            let factor = pow10_i128(to_dec - from_dec)?;
+            price.checked_mul(factor).ok_or(ParallaxError::MathOverflow)
+        } else {
+            let factor = pow10_i128(from_dec - to_dec)?;
+            Ok(price / factor)
+        }
+    }
 }
 
 #[contractimpl]
 impl ParallaxOracle {
     /// Atomic CAP-0058 constructor. Standard SEP-40 decimals default to 7 (1.0x = 10_000_000).
     pub fn __constructor(env: Env, admin: Address, decimals: u32) {
-        let dec = if decimals == 0 || decimals > 18 { 7 } else { decimals };
+        let dec = if decimals == 0 || decimals > 18 {
+            7
+        } else {
+            decimals
+        };
         env.storage().instance().set(&OracleDataKey::Admin, &admin);
         env.storage().instance().set(&OracleDataKey::Decimals, &dec);
         Self::extend_instance(&env);
@@ -129,11 +189,201 @@ impl ParallaxOracle {
         Ok(())
     }
 
+    /// Configures a 2-to-5 feed SEP-40 multi-oracle median guard (e.g. Reflector + RedStone + Pyth)
+    /// enforcing freshness (`max_age_secs`) and max spread (`max_deviation_bps`, e.g. 250 = 2.5%).
+    pub fn configure_guard(
+        env: Env,
+        asset: OracleAsset,
+        feeds: Vec<Address>,
+        max_age_secs: u64,
+        max_deviation_bps: u32,
+    ) -> Result<MultiOracleGuardConfig, ParallaxError> {
+        Self::require_admin(&env);
+        let len = feeds.len();
+        if !(2..=MAX_GUARD_FEEDS).contains(&len) || max_age_secs == 0 || max_deviation_bps == 0 || max_deviation_bps > 5_000 {
+            return Err(ParallaxError::InvalidParams);
+        }
+        let cfg = MultiOracleGuardConfig {
+            feeds,
+            max_age_secs,
+            max_deviation_bps,
+        };
+        let key = OracleDataKey::GuardConfig(asset.clone());
+        env.storage().persistent().set(&key, &cfg);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO);
+
+        OracleGuardConfigured {
+            asset,
+            feed_count: len,
+            max_age_secs,
+            max_deviation_bps,
+        }
+        .publish(&env);
+        Ok(cfg)
+    }
+
+    pub fn guard_config(env: Env, asset: OracleAsset) -> Option<MultiOracleGuardConfig> {
+        env.storage()
+            .persistent()
+            .get(&OracleDataKey::GuardConfig(asset))
+    }
+
+    /// Reads 2-5 SEP-40 feeds on-chain, discards stale/non-positive reads, computes the exact
+    /// median price, and fails closed (`OracleDivergenceTooHigh`) if max-vs-min spread exceeds
+    /// `max_deviation_bps`.
+    pub fn guarded_median_price(
+        env: Env,
+        asset: OracleAsset,
+    ) -> Result<GuardedPriceData, ParallaxError> {
+        Self::extend_instance(&env);
+        let cfg: MultiOracleGuardConfig = env
+            .storage()
+            .persistent()
+            .get(&OracleDataKey::GuardConfig(asset.clone()))
+            .ok_or(ParallaxError::OraclePriceMissing)?;
+
+        let target_dec = Self::decimals(env.clone());
+        let now = env.ledger().timestamp();
+        let mut prices: [i128; 5] = [0; 5];
+        let mut count: usize = 0;
+
+        for feed_addr in cfg.feeds.iter() {
+            let client = Sep40OracleClient::new(&env, &feed_addr);
+            if let Some(data) = client.lastprice(&asset) {
+                if data.price <= 0 {
+                    continue;
+                }
+                if now > data.timestamp && now - data.timestamp > cfg.max_age_secs {
+                    continue;
+                }
+                let feed_dec = client.decimals();
+                let norm = Self::normalize_price(data.price, feed_dec, target_dec)?;
+                if norm > 0 && count < 5 {
+                    prices[count] = norm;
+                    count += 1;
+                }
+            }
+        }
+
+        if count < 2 {
+            return Err(ParallaxError::InsufficientOracleSources);
+        }
+
+        // Insertion sort (bounded <= 5 elements, no_std friendly)
+        for i in 1..count {
+            let key = prices[i];
+            let mut j = i;
+            while j > 0 && prices[j - 1] > key {
+                prices[j] = prices[j - 1];
+                j -= 1;
+            }
+            prices[j] = key;
+        }
+
+        let min_price = prices[0];
+        let max_price = prices[count - 1];
+        let median_price = if count % 2 == 1 {
+            prices[count / 2]
+        } else {
+            (prices[count / 2 - 1] + prices[count / 2]) / 2
+        };
+
+        let spread_num = (max_price - min_price)
+            .checked_mul(10_000)
+            .ok_or(ParallaxError::MathOverflow)?;
+        let spread_bps = (spread_num / median_price) as u32;
+        if spread_bps > cfg.max_deviation_bps {
+            return Err(ParallaxError::OracleDivergenceTooHigh);
+        }
+
+        OracleGuardVerified {
+            asset,
+            median_price,
+            spread_bps,
+            sources_used: count as u32,
+        }
+        .publish(&env);
+
+        Ok(GuardedPriceData {
+            median_price,
+            min_price,
+            max_price,
+            spread_bps,
+            sources_used: count as u32,
+            timestamp: now,
+        })
+    }
+
     /// SEP-49 gated upgrade.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         Self::require_admin(&env);
         env.deployer()
-            .update_current_contract_wasm(new_wasm_hash.clone());
+            .update_current_contract(soroban_sdk::ContractExecutable::Wasm(new_wasm_hash.clone()));
         OracleUpgraded { new_wasm_hash }.publish(&env);
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use soroban_sdk::{
+        symbol_short,
+        testutils::{Address as _, Ledger},
+        vec, Env,
+    };
+
+    #[test]
+    fn multi_oracle_median_guard_computes_median_filters_stale_and_halts_divergence() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_797_000_000);
+
+        let admin = Address::generate(&env);
+        // Deploy 3 independent SEP-40 feeds (different decimals: 7, 8, 7) + 1 aggregator guard
+        let f1_id = env.register(ParallaxOracle, (&admin, &7u32));
+        let f2_id = env.register(ParallaxOracle, (&admin, &8u32));
+        let f3_id = env.register(ParallaxOracle, (&admin, &7u32));
+        let guard_id = env.register(ParallaxOracle, (&admin, &7u32));
+
+        let f1 = ParallaxOracleClient::new(&env, &f1_id);
+        let f2 = ParallaxOracleClient::new(&env, &f2_id);
+        let f3 = ParallaxOracleClient::new(&env, &f3_id);
+        let guard = ParallaxOracleClient::new(&env, &guard_id);
+
+        let nvda = OracleAsset::Other(symbol_short!("NVDA"));
+        // Prices: $135.00, $135.80 (8 dec), $136.20 -> median $135.80, spread ~88 bps (< 250 bps)
+        f1.set_price(&nvda, &1_350_000_000, &1_797_000_000);
+        f2.set_price(&nvda, &13_580_000_000, &1_797_000_000);
+        f3.set_price(&nvda, &1_362_000_000, &1_797_000_000);
+
+        let feeds = vec![&env, f1_id.clone(), f2_id.clone(), f3_id.clone()];
+        guard.configure_guard(&nvda, &feeds, &300u64, &250u32);
+
+        let res = guard.guarded_median_price(&nvda);
+        assert_eq!(res.sources_used, 3);
+        assert_eq!(res.median_price, 1_358_000_000);
+        assert!(res.spread_bps <= 90);
+
+        // Stale feed (older than 300s) is discarded, leaving 2 fresh feeds -> still passes
+        f3.set_price(&nvda, &1_362_000_000, &(1_797_000_000 - 400));
+        let res2 = guard.guarded_median_price(&nvda);
+        assert_eq!(res2.sources_used, 2);
+        assert_eq!(res2.median_price, 1_354_000_000);
+
+        // Second stale feed leaves only 1 source -> fails closed InsufficientOracleSources
+        f2.set_price(&nvda, &13_580_000_000, &(1_797_000_000 - 400));
+        assert_eq!(
+            guard.try_guarded_median_price(&nvda),
+            Err(Ok(ParallaxError::InsufficientOracleSources))
+        );
+
+        // Extreme divergence ($135.00 vs $145.00 = ~714 bps > 250 bps) -> fails closed OracleDivergenceTooHigh
+        f2.set_price(&nvda, &14_500_000_000, &1_797_000_000);
+        assert_eq!(
+            guard.try_guarded_median_price(&nvda),
+            Err(Ok(ParallaxError::OracleDivergenceTooHigh))
+        );
     }
 }

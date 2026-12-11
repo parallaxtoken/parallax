@@ -21,6 +21,30 @@
       "contractId": "CBTJKZKIOEJUV2ELX7L3NB6D3W2KT7OPLBRGT2ZIC3TORNJFPMF54L42",
       "wasmHash": "eeae19b8f905fb3aecc1ec91586076d0301995d360d2159c56c5d8d709f1c433"
     },
+    "parallaxP30Oracle": {
+      "contractId": "CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46",
+      "wasmHash": "f38212cdf057dfa4c1f310710bb36a26e0a7164f41dfd943c03be72ead791ebf",
+      "protocol": "30-bell",
+      "sorobanSdk": "30.0.0",
+      "deployTx": "91f82c23127607640e83f8be33b85213c8b77044e2a69d0e58ba864867698032",
+      "verifyTx": "1b02aea122a86a937b3d1c3e4bf9c65fa94d305ebbb966a93c487d533556af83"
+    },
+    "parallaxDepositRouter": {
+      "contractId": "CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U",
+      "wasmHash": "768acb9e6c61fab5b022cd4a6e728de9fbe14d03a6787598a2db6d0496a32625",
+      "protocol": "30-bell",
+      "sorobanSdk": "30.0.0",
+      "deployTx": "a06024a15b34ac4c12a45f518026d839a2460115f599bf7c6d08bc172aae3b2b",
+      "verifyTx": "c7d97e8f135fc94b172fb432d09cf905a0f13b43b60169858cb7434c9db45445"
+    },
+    "parallaxAgentPolicy": {
+      "contractId": "CBQ66SLUL3Z64C4QKE2MHTFB7X3C5J66QUGXZ7LDTYZKOUZDHRMINAGM",
+      "wasmHash": "994c348ca3b16ec617f6769c067d91d6ede5dc4941da943931d103cdb8bb91c6",
+      "protocol": "30-bell",
+      "sorobanSdk": "30.0.0",
+      "deployTx": "a2c9f8518a681e2dbc9ef5c7ef3f3dd02657343d2053d860e3867e582b143eca",
+      "verifyTx": "3a30436470f584004b3cde687f2643f2136383068bb5bd9412765fb0eab70153"
+    },
     "usdcSac": "CBA7KQWJZP4RDSWH72X7W7DOYF7Q22KIZFCCMICCFX4K3BIDVOAG24Q5",
     "circleTestnetUsdcSac": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
     "parallaxCctpEntry": {

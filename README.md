@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://web-mu-rosy-80.vercel.app"><img alt="Live App" src="https://img.shields.io/badge/Live%20App-Vercel%20Mainnet-00B07A?style=for-the-badge"></a>
-  <a href="STELLAR.md"><img alt="Stellar Smart Contracts" src="https://img.shields.io/badge/Stellar-Soroban%20v27-7D00FF?style=for-the-badge&logo=stellar"></a>
+  <a href="STELLAR.md"><img alt="Stellar Smart Contracts" src="https://img.shields.io/badge/Stellar-Protocol%2030%20Bell-7D00FF?style=for-the-badge&logo=stellar"></a>
   <a href="https://www.npmjs.com/package/@parallaxtoken/stellar-sdk"><img alt="npm SDK" src="https://img.shields.io/badge/npm-@parallaxtoken%2Fstellar--sdk-CB3837?style=for-the-badge&logo=npm"></a>
   <a href="https://github.com/parallaxtoken/parallax/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/parallaxtoken/parallax/ci.yml?style=for-the-badge&label=CI"></a>
   <img alt="custody" src="https://img.shields.io/badge/custody-non--custodial-00B07A?style=for-the-badge">
@@ -23,7 +23,7 @@
 
 ## Contents
 
-[Verified Mainnet Evidence](#verified-mainnet-evidence) · [What Parallax Does](#what-parallax-does) · [How It Works](#how-it-works) · [Direct Stock Ownership on Stellar (Coming Soon)](#direct-stock-ownership-on-stellar-coming-soon) · [How Parallax Differs](#how-parallax-differs-from-existing-stellar-protocols) · [SDK Integration](#sdk-integration) · [Run Locally](#run-locally) · [Repository Map](#repository-map)
+[Verified Mainnet Evidence](#verified-mainnet-evidence) · [Stellar Hacks: Full Orbit (Protocol 30) Additions](#stellar-hacks-full-orbit-protocol-30-additions) · [What Parallax Does](#what-parallax-does) · [How It Works](#how-it-works) · [Direct Stock Ownership on Stellar (Coming Soon)](#direct-stock-ownership-on-stellar-coming-soon) · [How Parallax Differs](#how-parallax-differs-from-existing-stellar-protocols) · [SDK Integration](#sdk-integration) · [Run Locally](#run-locally) · [Repository Map](#repository-map)
 
 ---
 
@@ -40,6 +40,21 @@ Every contract and settlement hop below is live and publicly verifiable on-chain
 | **Live Circle CCTP V2 Forward** | Base Mainnet (`8453`) | [`0xc329c2…cd96be`](https://basescan.org/tx/0xc329c244b3c8f7c1008c477eb7b4f6d143f79ec16f3e931b09cd9d3706cd96be) (`0.893456 USDC` bridged) |
 | **Live Real Stock Delivery (`NVDAc`)** | Base Mainnet (`8453`) | [`0x5325df…9dc5e5`](https://basescan.org/tx/0x5325df23e4a8867470c9f26b1c7c3bbf84b05142a88c1401b6d05c6d009dc5e5) (**`0.00659544 NVDAc`** delivered to [`0x7BA4…F4B1`](https://basescan.org/token/0xb20000000000000000000078ee7ce2fE4908108C?a=0x7BA41Dd2041AC7eb115bBaF48184C8d35a06F4B1)) |
 | **Official TypeScript SDK** | npm | [`@parallaxtoken/stellar-sdk@0.1.0`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk) (`92/92` tests) |
+
+---
+
+## Stellar Hacks: Full Orbit (Protocol 30) Additions
+
+To keep scope attribution transparent for judges, the Mainnet CCTP V2 cross-chain stock execution pipeline above was built prior to **Stellar Hacks: Full Orbit**. The following **Protocol 30 ("Bell")** contracts, live APIs, CLI tools, and Testnet deployments were built specifically for the Full Orbit upgrade (`soroban-sdk 30.0.0`, `stellar-cli 30.0.1`, `wasm32v1-none`, all WASMs `4 KB`–`17 KB`, `15/15` Rust unit tests passing with zero warnings):
+
+| Full Orbit Deliverable | Live Proof / Endpoint |
+| :--- | :--- |
+| **1. Protocol 30 Workspace Upgrade (`soroban-sdk 30.0.0`)** | All `8` Soroban contracts upgraded to Protocol 30 (`ContractExecutable::Wasm`, Spec Shaking v2, `<= 128 KB` verified by `pnpm verify:judge`). |
+| **2. Muxed-Contract Auto-Buy Deposit Router (`ParallaxDepositRouter`)** | Stellar Testnet [`CDIZM3…CJ4U`](https://stellar.expert/explorer/testnet/contract/CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U) · Live Route #`4242` Tx [`c7d97e…45445`](https://stellar.expert/explorer/testnet/tx/c7d97e8f135fc94b172fb432d09cf905a0f13b43b60169858cb7434c9db45445) |
+| **3. 3-Source Multi-Oracle Median Price Guard (`ParallaxOracle` v2)** | Stellar Testnet [`CDJLRU…LQ46`](https://stellar.expert/explorer/testnet/contract/CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46) · Live Price Tx [`1b02ae…af83`](https://stellar.expert/explorer/testnet/tx/1b02aea122a86a937b3d1c3e4bf9c65fa94d305ebbb966a93c487d533556af83) · Live API [`/api/oracle/guard?ticker=NVDA`](https://web-mu-rosy-80.vercel.app/api/oracle/guard?ticker=NVDA) (`250 bps` circuit breaker) |
+| **4. Delegated Stock-Buying Agent Policy Vault (`ParallaxAgentPolicy`) & CLI** | Stellar Testnet [`CBQ66S…NAGM`](https://stellar.expert/explorer/testnet/contract/CBQ66SLUL3Z64C4QKE2MHTFB7X3C5J66QUGXZ7LDTYZKOUZDHRMINAGM) · Live Policy Tx [`3a3043…70153`](https://stellar.expert/explorer/testnet/tx/3a30436470f584004b3cde687f2643f2136383068bb5bd9412765fb0eab70153) · CLI `pnpm parallax:cli` (`quote`, `guard`, `status`, `verify`) |
+| **5. Varial (Freighter) + Seedless Passkey (`secp256r1`) Gasless Testnet Lab** | Interactive Lab [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit) · Gasless `FeeBumpTransaction` sponsor [`/api/testnet/sponsor`](https://web-mu-rosy-80.vercel.app/api/testnet/sponsor) (scoped to Testnet only) |
+| **6. Judge Verifier & Agent Guide** | Root [`AGENTS.md`](AGENTS.md) + one-command verifier `pnpm verify:judge` ([`scripts/verify_judge.ts`](scripts/verify_judge.ts)) |
 
 ---
 
@@ -111,18 +126,22 @@ npm install @parallaxtoken/stellar-sdk
 # 1. Install dependencies
 pnpm install
 
-# 2. Build @parallaxtoken/stellar-sdk & run test suites
+# 2. One-command judge & evaluator verification
+pnpm verify:judge
+
+# 3. Build @parallaxtoken/stellar-sdk & run test suites
 pnpm --filter @parallaxtoken/stellar-sdk build
 pnpm --filter @parallaxtoken/stellar-sdk test
 pnpm test:hygiene
+pnpm parallax:cli quote --ticker NVDA --amount 5 --pay USDC
 
-# 3. Start the web app (http://localhost:3000)
+# 4. Start the web app (http://localhost:3000 & http://localhost:3000/app/orbit)
 pnpm dev
 
-# 4. Build & test Stellar Soroban v27 contracts
+# 5. Build & test Stellar Protocol 30 ("Bell") Soroban contracts (stellar-cli 30.0.1)
 cd contracts/soroban
-cargo test
-cargo build --target wasm32v1-none --release
+cargo test --workspace
+stellar contract build
 ```
 
 ---

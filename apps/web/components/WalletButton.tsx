@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Loader2, Power, RefreshCw, Sparkles, Wallet } from 'lucide-react';
+import Link from 'next/link';
+import { ExternalLink, Fingerprint, Loader2, Power, RefreshCw, Sparkles, Wallet } from 'lucide-react';
 import { useStellarWallet } from './StellarWalletProvider';
 import { isMainnetMode } from '@/lib/stellarWallet';
 
@@ -116,8 +117,21 @@ export function WalletButton() {
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink transition hover:border-net disabled:opacity-50"
             >
               <Wallet className="size-3.5" />
-              <span>Connect Freighter Extension</span>
+              <span>Connect Varial / Freighter</span>
             </button>
+
+            <Link
+              href="/app/orbit"
+              onClick={() => setMenuOpen(false)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-net/30 bg-net/10 px-3 py-2 text-xs font-semibold text-net transition hover:bg-net/15"
+            >
+              <Fingerprint className="size-3.5" />
+              <span>Passkey / Protocol 30 Lab (Testnet)</span>
+            </Link>
+
+            <p className="text-[11px] leading-snug text-graphite">
+              Supports Varial (formerly Freighter) on Stellar Mainnet, plus seedless Passkey sponsored Testnet preview.
+            </p>
           </div>
 
           {error && (

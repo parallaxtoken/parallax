@@ -18,6 +18,7 @@ export function Footer() {
         <nav aria-label="Footer" className="flex flex-wrap items-center gap-5 text-xs">
           <Link className="hover:text-ink" href="/">Home</Link>
           <Link className="hover:text-ink" href="/app">Shelf</Link>
+          <Link className="hover:text-ink" href="/app/orbit">Protocol 30 Lab</Link>
           <Link className="hover:text-ink" href="/docs">Docs</Link>
           <Link className="hover:text-ink" href="/app/claim">Claim Recovery</Link>
         </nav>

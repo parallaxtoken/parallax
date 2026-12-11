@@ -673,7 +673,7 @@ impl ParallaxCctpEntry {
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         Self::require_admin(&env);
         env.deployer()
-            .update_current_contract_wasm(new_wasm_hash.clone());
+            .update_current_contract(soroban_sdk::ContractExecutable::Wasm(new_wasm_hash.clone()));
         CctpEntryUpgraded { new_wasm_hash }.publish(&env);
     }
 }

@@ -8,10 +8,10 @@
   "homepage": "https://web-mu-rosy-80.vercel.app",
   "repository": {
     "type": "git",
-    "url": "https://github.com/parallax-protocol/parallax.git"
+    "url": "https://github.com/parallaxtoken/parallax.git"
   },
   "bugs": {
-    "url": "https://github.com/parallax-protocol/parallax/issues"
+    "url": "https://github.com/parallaxtoken/parallax/issues"
   },
   "scripts": {
     "dev": "pnpm --filter @parallax/web dev",
@@ -19,6 +19,8 @@
     "discover": "node scripts/discovery/run_all.mjs",
     "discover:render": "node scripts/discovery/summary.mjs && node scripts/discovery/render_discovery.mjs",
     "parallax": "tsx scripts/verify_cli.ts",
+    "parallax:cli": "node packages/stellar-sdk/dist/cli.js",
+    "verify:judge": "tsx scripts/verify_judge.ts",
     "test:e2e": "tsx tests/e2e/runner.ts",
     "test:hygiene": "tsx tests/hygiene/runner.ts",
     "testnet:deploy": "tsx scripts/testnet/deploy.ts",
