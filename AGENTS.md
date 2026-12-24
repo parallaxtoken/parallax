@@ -51,6 +51,7 @@ pnpm dev
 - **`ParallaxCctpEntry`:** `CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`
 - **`ParallaxRouter`:** `CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`
 - **Base Mainnet `ParallaxCctpReceiver` (`8453`):** `0x341C73CbD8703F57394c62882F490265392d55eF`
+- **Base Mainnet `ParallaxBaseReverseRouter` (`8453`, 1-Click Atomic Stock → Stellar CCTP V2 Router, Immutable / Zero-Admin):** `0xac0261121957ccbF1D66F4469F3fA324b3ec1DCd`
 - **Verified End-to-End Real Stock (`NVDAc`) Mainnet Proof:**
   - Stellar Burn + SEP-53 Intent: `b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51` (Ledger `65855878`)
   - Circle CCTP V2 Base Mint: `0xc329c244b3c8f7c1008c477eb7b4f6d143f79ec16f3e931b09cd9d3706cd96be`

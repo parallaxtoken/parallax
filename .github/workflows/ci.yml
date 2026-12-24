@@ -70,11 +70,11 @@ jobs:
           mkdir -p lib
           git clone --depth 1 https://github.com/foundry-rs/forge-std.git lib/forge-std
           git clone --depth 1 --branch v5.1.0 https://github.com/OpenZeppelin/openzeppelin-contracts.git lib/openzeppelin-contracts
-      - name: Contracts build & CCTP Receiver unit tests
+      - name: Contracts build & CCTP Receiver + Reverse Router unit tests
         run: |
           cd contracts
           forge build
-          forge test --match-contract ParallaxCctpReceiverTest -vv
+          forge test --match-contract "ParallaxCctpReceiverTest|ParallaxBaseReverseRouterTest" -vv
       - name: Fork break suite
         if: env.HAS_RPC == 'true'
         env:

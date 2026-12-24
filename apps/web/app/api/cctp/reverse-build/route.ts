@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import {
   BASE_VERIFIED_STOCKS,
-  CCTP_DOMAIN,
   FLAGSHIP_STOCK_TICKERS,
   type FlagshipStockTicker,
 } from '@parallax/registry';
@@ -23,14 +22,13 @@ export const dynamic = 'force-dynamic';
 
 const BASE_MAINNET_RPC = process.env.BASE_MAINNET_RPC_URL || 'https://mainnet.base.org';
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
-const BASE_CCTP_V2_TOKEN_MESSENGER = '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d' as Address;
-// Circle's official Stellar Mainnet CctpForwarder contract (required for G... account delivery!)
-// Raw 32-byte mintRecipient on Stellar is treated by Circle as a C... contract ID; G... accounts
-// MUST route through CctpForwarder with the G... StrKey encoded in hookData.
+// Live immutable zero-admin ParallaxBaseReverseRouter deployed on Base Mainnet (8453)
+const BASE_REVERSE_ROUTER = (process.env.NEXT_PUBLIC_BASE_REVERSE_ROUTER ||
+  '0xac0261121957ccbF1D66F4469F3fA324b3ec1DCd') as Address;
 const STELLAR_CCTP_FORWARDER = 'CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T';
 
-const TOKEN_MESSENGER_V2_ABI = parseAbi([
-  'function depositForBurnWithHook(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold, bytes hookData) external',
+const REVERSE_ROUTER_ABI = parseAbi([
+  'function sellStockToStellar(address stockToken, uint256 stockAmount, address swapRouter, bytes swapData, uint256 minUsdcOut, uint256 maxCctpFee, uint32 minFinalityThreshold, bytes stellarHookData) external returns (uint256 usdcBurned)',
 ]);
 
 function encodeStellarForwardHook(recipient: string): Hex {
@@ -43,26 +41,25 @@ function encodeStellarForwardHook(recipient: string): Hex {
 }
 
 /**
- * Non-custodial Base Mainnet (Chain 8453) Reverse Transaction Builder.
- * Supports two fluid phases so the client waits for Base receipts between swap and burn
- * and uses the exact received USDC balance (zero slippage reverts):
- *   - phase: 'swap' -> checks on-chain allowance, builds [approve if needed, KyberSwap Stock -> USDC]
- *   - phase: 'burn' -> checks on-chain USDC allowance, builds [approve if needed, Circle CCTP V2 depositForBurn -> Stellar Domain 27]
- *   - phase: 'all'  -> backwards-compatible full bundle
+ * 1-Click Atomic Base Mainnet (8453) Reverse Stock-to-Stellar Builder.
+ *
+ * Routes through immutable `ParallaxBaseReverseRouter` (0xac0261121957ccbF1D66F4469F3fA324b3ec1DCd):
+ *   - If stockToken is already approved -> returns 1 SINGLE transaction (`sellStockToStellar`)
+ *     that atomically pulls stock, swaps via KyberSwap to Base USDC, and burns on Circle CCTP V2
+ *     into Circle's official Stellar `CctpForwarder` (CBZL2…DF5T) carrying the user's G… StrKey!
+ *   - If first-time approval -> returns `[approve, sellStockToStellar]` so EIP-5792 `wallet_sendCalls`
+ *     executes BOTH in 1 single confirmation popup (or 1-time approve + 1 sell on legacy wallets).
  */
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
-      phase?: 'swap' | 'burn' | 'all';
       ticker?: string;
       shares?: number;
       stockAmountRaw?: string;
-      usdcAmountRaw?: string;
       senderEvmAddress?: string;
       stellarRecipient?: string;
     };
 
-    const phase = body.phase ?? 'all';
     const rawTicker = (body.ticker ?? 'NVDA').trim().toUpperCase();
     const senderEvm = (body.senderEvmAddress ?? '').trim() as Address;
     const stellarRecipient = (body.stellarRecipient ?? '').trim();
@@ -73,96 +70,25 @@ export async function POST(req: Request) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(senderEvm)) {
       return NextResponse.json({ ok: false, error: 'Valid Base 0x sender wallet is required.' }, { status: 400 });
     }
-    if (!StrKey.isValidEd25519PublicKey(stellarRecipient)) {
-      return NextResponse.json({ ok: false, error: 'Valid Stellar G... recipient address is required.' }, { status: 400 });
+    if (
+      !StrKey.isValidEd25519PublicKey(stellarRecipient) &&
+      !StrKey.isValidMed25519PublicKey(stellarRecipient)
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'Valid Stellar G… (or muxed M…) recipient address is required.' },
+        { status: 400 }
+      );
     }
 
     const ticker = rawTicker as FlagshipStockTicker;
     const spec = BASE_VERIFIED_STOCKS[ticker];
     const baseClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });
-    const stellarForwarderBytes32 =
-      `0x${Buffer.from(StrKey.decodeContract(STELLAR_CCTP_FORWARDER)).toString('hex')}` as Hex;
-    const stellarHookData = encodeStellarForwardHook(stellarRecipient);
 
-    // PHASE: BURN ONLY (called right after Step 1 swap confirms, using exact post-swap USDC balance)
-    if (phase === 'burn') {
-      const burnAmountUsdcRaw = BigInt(body.usdcAmountRaw ?? '0');
-      if (burnAmountUsdcRaw <= 10_000n) {
-        return NextResponse.json(
-          { ok: false, error: 'Received Base USDC amount is too small to bridge via CCTP V2.' },
-          { status: 400 }
-        );
-      }
-
-      const currentUsdcAllowance = await baseClient
-        .readContract({
-          address: BASE_USDC,
-          abi: erc20Abi,
-          functionName: 'allowance',
-          args: [senderEvm, BASE_CCTP_V2_TOKEN_MESSENGER],
-        })
-        .catch(() => 0n);
-
-      // Circle CCTP V2 Base->Stellar Fast Transfer fee is 1.3 bps; cap maxFee safely below burnAmount
-      const desiredMaxFee = (burnAmountUsdcRaw * 25n) / 10_000n > 1_000n
-        ? (burnAmountUsdcRaw * 25n) / 10_000n
-        : 1_000n;
-      const maxFeeRaw = desiredMaxFee < burnAmountUsdcRaw ? desiredMaxFee : burnAmountUsdcRaw - 1n;
-
-      const txs: Array<{ step: number; kind: 'approve_usdc' | 'cctp_burn'; label: string; to: Address; data: Hex }> = [];
-      if (currentUsdcAllowance < burnAmountUsdcRaw) {
-        txs.push({
-          step: txs.length + 1,
-          kind: 'approve_usdc',
-          label: 'Approve Base USDC for Circle CCTP V2',
-          to: BASE_USDC,
-          data: encodeFunctionData({
-            abi: erc20Abi,
-            functionName: 'approve',
-            args: [BASE_CCTP_V2_TOKEN_MESSENGER, maxUint256],
-          }),
-        });
-      }
-
-      txs.push({
-        step: txs.length + 1,
-        kind: 'cctp_burn',
-        label: `Bridge ${(Number(burnAmountUsdcRaw) / 1e6).toFixed(4)} USDC → Stellar (${stellarRecipient.slice(0, 6)}…)`,
-        to: BASE_CCTP_V2_TOKEN_MESSENGER,
-        data: encodeFunctionData({
-          abi: TOKEN_MESSENGER_V2_ABI,
-          functionName: 'depositForBurnWithHook',
-          args: [
-            burnAmountUsdcRaw,
-            CCTP_DOMAIN.stellar,
-            stellarForwarderBytes32,
-            BASE_USDC,
-            stellarForwarderBytes32,
-            maxFeeRaw,
-            1000,
-            stellarHookData,
-          ],
-        }),
-      });
-
-      return NextResponse.json({
-        ok: true,
-        phase: 'burn',
-        chainId: 8453,
-        burnUsdc: Number(burnAmountUsdcRaw) / 1e6,
-        stellarRecipient,
-        stellarForwarder: STELLAR_CCTP_FORWARDER,
-        stellarMintRecipient: stellarForwarderBytes32,
-        transactions: txs,
-      });
-    }
-
-    // PHASE: SWAP (or ALL)
-    const shares = Number(body.shares ?? 0);
     let stockAmountRaw: bigint;
     if (body.stockAmountRaw && /^\d+$/.test(body.stockAmountRaw)) {
       stockAmountRaw = BigInt(body.stockAmountRaw);
     } else {
+      const shares = Number(body.shares ?? 0);
       if (!Number.isFinite(shares) || shares <= 0) {
         return NextResponse.json({ ok: false, error: 'shares must be positive.' }, { status: 400 });
       }
@@ -172,15 +98,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'Sell amount must be greater than zero.' }, { status: 400 });
     }
 
-    // Verify user actually holds enough stock on Base before building swap calldata
-    const onChainBalance = await baseClient
-      .readContract({
-        address: spec.address,
-        abi: erc20Abi,
-        functionName: 'balanceOf',
-        args: [senderEvm],
-      })
-      .catch(() => null);
+    // Verify seller holds enough stock on Base before building swap calldata
+    const [onChainBalance, currentAllowance] = await Promise.all([
+      baseClient
+        .readContract({
+          address: spec.address,
+          abi: erc20Abi,
+          functionName: 'balanceOf',
+          args: [senderEvm],
+        })
+        .catch(() => null),
+      baseClient
+        .readContract({
+          address: spec.address,
+          abi: erc20Abi,
+          functionName: 'allowance',
+          args: [senderEvm, BASE_REVERSE_ROUTER],
+        })
+        .catch(() => 0n),
+    ]);
 
     if (onChainBalance !== null && onChainBalance < stockAmountRaw) {
       return NextResponse.json(
@@ -192,7 +128,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 1. Live KyberSwap route (Stock -> Base USDC)
+    // 1. Live KyberSwap Base route (Stock -> USDC)
     const routeRes = await fetch(
       `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=${spec.address}&tokenOut=${BASE_USDC}&amountIn=${stockAmountRaw.toString()}`,
       { signal: AbortSignal.timeout(8_000), cache: 'no-store' }
@@ -208,21 +144,21 @@ export async function POST(req: Request) {
     const routeSummary = routeJson.data?.routeSummary;
     const expectedUsdcRaw = BigInt(routeSummary?.amountOut ?? '0');
 
-    if (routeJson.code !== 0 || !routerAddress || !routeSummary || expectedUsdcRaw <= 0n) {
+    if (routeJson.code !== 0 || !routerAddress || !routeSummary || expectedUsdcRaw <= 10_000n) {
       return NextResponse.json(
         { ok: false, error: `No executable Base swap route found for ${spec.symbol} → USDC.` },
         { status: 422 }
       );
     }
 
-    // 2. Build live KyberSwap swap calldata
+    // 2. Build KyberSwap calldata with ParallaxBaseReverseRouter as sender AND recipient!
     const buildRes = await fetch('https://aggregator-api.kyberswap.com/base/api/v1/route/build', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         routeSummary,
-        sender: senderEvm,
-        recipient: senderEvm,
+        sender: BASE_REVERSE_ROUTER,
+        recipient: BASE_REVERSE_ROUTER,
         slippageTolerance: 150, // 1.5%
       }),
       signal: AbortSignal.timeout(8_000),
@@ -240,96 +176,69 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'Could not encode KyberSwap swap calldata.' }, { status: 502 });
     }
 
-    // Check existing allowance to skip redundant approve tx when already approved
-    const currentStockAllowance = await baseClient
-      .readContract({
-        address: spec.address,
-        abi: erc20Abi,
-        functionName: 'allowance',
-        args: [senderEvm, swapTarget],
-      })
-      .catch(() => 0n);
+    const minUsdcOutRaw = (expectedUsdcRaw * 98n) / 100n; // 2% slippage floor
+    const desiredMaxFee =
+      (expectedUsdcRaw * 25n) / 10_000n > 1_000n ? (expectedUsdcRaw * 25n) / 10_000n : 1_000n;
+    const maxFeeRaw = desiredMaxFee < minUsdcOutRaw ? desiredMaxFee : minUsdcOutRaw - 1n;
+    const stellarHookData = encodeStellarForwardHook(stellarRecipient);
 
-    const transactions: Array<{ step: number; kind: string; label: string; to: Address; data: Hex }> = [];
-    if (currentStockAllowance < stockAmountRaw) {
+    const sellCallData = encodeFunctionData({
+      abi: REVERSE_ROUTER_ABI,
+      functionName: 'sellStockToStellar',
+      args: [
+        spec.address,
+        stockAmountRaw,
+        swapTarget,
+        swapData,
+        minUsdcOutRaw,
+        maxFeeRaw,
+        1000, // Circle Fast Transfer (1.3 bps)
+        stellarHookData,
+      ],
+    });
+
+    const transactions: Array<{ step: number; kind: 'approve_stock' | 'atomic_sell'; label: string; to: Address; data: Hex }> = [];
+
+    if (currentAllowance < stockAmountRaw) {
       transactions.push({
-        step: transactions.length + 1,
+        step: 1,
         kind: 'approve_stock',
-        label: `Approve ${spec.symbol} for KyberSwap`,
+        label: `Approve ${spec.symbol} once for Parallax Reverse Router`,
         to: spec.address,
         data: encodeFunctionData({
           abi: erc20Abi,
           functionName: 'approve',
-          args: [swapTarget, maxUint256],
+          args: [BASE_REVERSE_ROUTER, maxUint256],
         }),
       });
     }
 
     transactions.push({
       step: transactions.length + 1,
-      kind: 'swap_stock',
-      label: `Swap ${(Number(stockAmountRaw) / 10 ** spec.decimals).toFixed(6)} ${spec.symbol} → Base USDC`,
-      to: swapTarget,
-      data: swapData,
+      kind: 'atomic_sell',
+      label: `1-Click Sell ${(Number(stockAmountRaw) / 10 ** spec.decimals).toFixed(6)} ${spec.symbol} → Stellar (${stellarRecipient.slice(0, 6)}…)`,
+      to: BASE_REVERSE_ROUTER,
+      data: sellCallData,
     });
-
-    if (phase === 'all') {
-      const burnAmountUsdcRaw = (expectedUsdcRaw * 99n) / 100n;
-      const desiredMaxFee = (burnAmountUsdcRaw * 25n) / 10_000n > 1_000n
-        ? (burnAmountUsdcRaw * 25n) / 10_000n
-        : 1_000n;
-      const maxFeeRaw = desiredMaxFee < burnAmountUsdcRaw ? desiredMaxFee : burnAmountUsdcRaw - 1n;
-
-      transactions.push({
-        step: transactions.length + 1,
-        kind: 'approve_usdc',
-        label: 'Approve Base USDC for Circle CCTP V2',
-        to: BASE_USDC,
-        data: encodeFunctionData({
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [BASE_CCTP_V2_TOKEN_MESSENGER, maxUint256],
-        }),
-      });
-      transactions.push({
-        step: transactions.length + 1,
-        kind: 'cctp_burn',
-        label: `Bridge USDC on Circle CCTP V2 → Stellar (${stellarRecipient.slice(0, 6)}…)`,
-        to: BASE_CCTP_V2_TOKEN_MESSENGER,
-        data: encodeFunctionData({
-          abi: TOKEN_MESSENGER_V2_ABI,
-          functionName: 'depositForBurnWithHook',
-          args: [
-            burnAmountUsdcRaw,
-            CCTP_DOMAIN.stellar,
-            stellarForwarderBytes32,
-            BASE_USDC,
-            stellarForwarderBytes32,
-            maxFeeRaw,
-            1000,
-            stellarHookData,
-          ],
-        }),
-      });
-    }
 
     return NextResponse.json({
       ok: true,
-      phase,
+      mode: 'one_click_atomic',
       chainId: 8453,
+      reverseRouter: BASE_REVERSE_ROUTER,
+      stellarForwarder: STELLAR_CCTP_FORWARDER,
       ticker,
       stockSymbol: spec.symbol,
       stockAmountRaw: stockAmountRaw.toString(),
       expectedUsdcRaw: expectedUsdcRaw.toString(),
       expectedUsdc: Number(expectedUsdcRaw) / 1e6,
+      needsApproval: currentAllowance < stockAmountRaw,
       stellarRecipient,
-      stellarForwarder: STELLAR_CCTP_FORWARDER,
-      stellarMintRecipient: stellarForwarderBytes32,
       transactions,
     });
   } catch (err) {
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : 'Failed to build reverse Base transactions.' },
+      { ok: false, error: err instanceof Error ? err.message : 'Failed to build 1-click reverse Base sell.' },
       { status: 500 }
     );
   }

@@ -37,6 +37,11 @@ async function main() {
     } else {
       fail('Base Mainnet receiver missing');
     }
+    if (mainnet.destinationReceivers?.baseMainnetReverseRouter?.address?.startsWith('0x')) {
+      pass(`Base Mainnet ReverseRouter: ${mainnet.destinationReceivers.baseMainnetReverseRouter.address}`);
+    } else {
+      fail('Base Mainnet reverse router missing');
+    }
     const tnCount = Object.keys(testnet.contracts || {}).length;
     pass(`Testnet manifest loaded (${tnCount} contract entries)`);
     for (const key of ['parallaxP30Oracle', 'parallaxDepositRouter', 'parallaxAgentPolicy', 'parallaxP30Router', 'parallaxBatchRouter']) {

@@ -10,6 +10,7 @@ import {
   useReadContracts,
   useSendTransaction,
   useSwitchChain,
+  useWalletClient,
 } from 'wagmi';
 import { base } from 'wagmi/chains';
 import { erc20Abi, formatUnits, type Address, type Hex } from 'viem';
@@ -111,6 +112,7 @@ export function ReverseStockSellClient({
   const { disconnect: disconnectEvm } = useDisconnect();
   const { switchChainAsync } = useSwitchChain();
   const { sendTransactionAsync } = useSendTransaction();
+  const { data: walletClient } = useWalletClient({ chainId: base.id });
   const basePublicClient = usePublicClient({ chainId: base.id });
 
   const [sourceChain, setSourceChain] = useState<'base' | 'solana'>('base');
@@ -132,19 +134,20 @@ export function ReverseStockSellClient({
 
   const [executing, setExecuting] = useState(false);
   const [execStatus, setExecStatus] = useState<string | null>(null);
-  const [swapTxHash, setSwapTxHash] = useState<string | null>(null);
   const [burnTxHash, setBurnTxHash] = useState<string | null>(null);
-  const [claimingStellar, setClaimingStellar] = useState(false);
+  const [relayedUsdcAmt, setRelayedUsdcAmt] = useState<number | null>(null);
   const [stellarMintTxHash, setStellarMintTxHash] = useState<string | null>(null);
+  const [needsManualClaim, setNeedsManualClaim] = useState(false);
+  const [claimingStellar, setClaimingStellar] = useState(false);
+  const [convertingXlm, setConvertingXlm] = useState(false);
+  const [xlmSwapTxHash, setXlmSwapTxHash] = useState<string | null>(null);
 
-  // Auto-read Base ETH balance
   const { data: baseEthBalance, refetch: refetchEth } = useBalance({
     address: evmAddress,
     chainId: base.id,
     query: { enabled: Boolean(evmConnected && evmAddress) },
   });
 
-  // Auto-read all 9 flagship Base stock balances + Base USDC in a single multicall
   const baseReadContracts = useMemo(() => {
     if (!evmAddress) return [];
     return [
@@ -174,7 +177,6 @@ export function ReverseStockSellClient({
     query: { enabled: Boolean(evmConnected && evmAddress && baseReadContracts.length > 0) },
   });
 
-  // Parse detected Base stock balances
   const baseStockBalances = useMemo(() => {
     const out: Record<
       FlagshipStockTicker,
@@ -198,22 +200,15 @@ export function ReverseStockSellClient({
   }, [baseBalancesData]);
 
   const activeBaseStock = baseStockBalances[ticker];
-  const baseUsdcRaw = useMemo(() => {
-    const res = baseBalancesData?.[FLAGSHIP_STOCK_TICKERS.length];
-    return res?.status === 'success' && typeof res.result === 'bigint' ? res.result : 0n;
-  }, [baseBalancesData]);
-
   const heldBaseStocks = useMemo(
     () => FLAGSHIP_STOCK_TICKERS.filter((t) => baseStockBalances[t]?.raw > 0n),
     [baseStockBalances]
   );
 
-  // Auto-populate amount from detected Base wallet balance when user connects!
   useEffect(() => {
     if (sourceChain === 'base' && evmConnected && !userEditedAmount) {
       if (activeBaseStock && activeBaseStock.raw > 0n) {
-        const clean = Number(activeBaseStock.display).toString();
-        setShares(clean);
+        setShares(Number(activeBaseStock.display).toString());
         setExactMaxRaw(activeBaseStock.raw.toString());
       } else if (!shares) {
         setShares('0.05');
@@ -232,9 +227,74 @@ export function ReverseStockSellClient({
     }
   }, [headerStellarWallet?.publicKey, stellarRecipient]);
 
+  // Automatically poll server Stellar relayer after Base 1-click sell confirms (ZERO Stellar popups!)
+  useEffect(() => {
+    if (!burnTxHash || stellarMintTxHash || needsManualClaim) return;
+    let cancelled = false;
+    let attempts = 0;
+
+    const pollAutoRelay = async () => {
+      attempts += 1;
+      try {
+        const res = await fetch('/api/cctp/stellar-claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ txHash: burnTxHash, sourceDomain: 6, autoRelay: true }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          relayed?: boolean;
+          txHash?: string;
+          amountUsdc?: number;
+          alreadyMinted?: boolean;
+          fallbackToWallet?: boolean;
+          note?: string;
+          error?: string;
+        };
+        if (cancelled) return;
+
+        if (data.ok && data.relayed && data.txHash) {
+          setStellarMintTxHash(data.txHash);
+          if (typeof data.amountUsdc === 'number') setRelayedUsdcAmt(data.amountUsdc);
+          setExecStatus(
+            receiveAsset === 'XLM'
+              ? `USDC landed automatically in your Stellar wallet! Click below to convert ${data.amountUsdc?.toFixed(4) ?? ''} USDC → native XLM.`
+              : data.note || 'Delivered native USDC directly into your Stellar wallet!'
+          );
+          return;
+        }
+        if (data.alreadyMinted) {
+          setExecStatus('Native USDC has already been delivered to your Stellar wallet!');
+          return;
+        }
+        if (res.status === 202 && attempts < 24) {
+          setExecStatus(`Waiting for Circle Iris attestation (~20–45s)… auto-delivering to your Stellar wallet (${attempts}/24)`);
+          setTimeout(() => void pollAutoRelay(), 5_000);
+          return;
+        }
+        if (data.fallbackToWallet) {
+          setNeedsManualClaim(true);
+          setExecStatus(data.error || 'Click below to finish minting on Stellar.');
+        }
+      } catch {
+        if (!cancelled && attempts < 24) {
+          setTimeout(() => void pollAutoRelay(), 5_000);
+        }
+      }
+    };
+
+    const startTimer = setTimeout(() => void pollAutoRelay(), 6_000);
+    return () => {
+      cancelled = true;
+      clearTimeout(startTimer);
+    };
+  }, [burnTxHash, stellarMintTxHash, needsManualClaim, receiveAsset]);
+
   const trimmedRecipient = stellarRecipient.trim();
   const recipientValid =
-    trimmedRecipient.length === 0 ? null : StrKey.isValidEd25519PublicKey(trimmedRecipient);
+    trimmedRecipient.length === 0
+      ? null
+      : StrKey.isValidEd25519PublicKey(trimmedRecipient) || StrKey.isValidMed25519PublicKey(trimmedRecipient);
 
   const validShares = Number(shares);
   const stockLabel = sourceChain === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker}x`;
@@ -278,11 +338,8 @@ export function ReverseStockSellClient({
       if (trimmedRecipient) qs.set('stellarRecipient', trimmedRecipient);
       const res = await fetch(`/api/cctp/reverse-quote?${qs.toString()}`, { cache: 'no-store' });
       const data = (await res.json()) as ReverseQuoteResponse;
-      if (!data.ok) {
-        setError(data.error || 'Quote unavailable.');
-      } else {
-        setQuote(data);
-      }
+      if (!data.ok) setError(data.error || 'Quote unavailable.');
+      else setQuote(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to fetch quote.');
     } finally {
@@ -321,9 +378,7 @@ export function ReverseStockSellClient({
         openConnectModal();
         return;
       }
-      setWalletConnectError(
-        'Wallet modal unavailable. Make sure MetaMask, Coinbase Wallet, or Rabby is installed.'
-      );
+      setWalletConnectError('Wallet modal unavailable. Make sure MetaMask, Coinbase Wallet, or Rabby is installed.');
       return;
     }
 
@@ -333,9 +388,7 @@ export function ReverseStockSellClient({
       setSolanaAddress(pub);
     } catch (e) {
       setWalletConnectError(
-        e instanceof Error
-          ? e.message
-          : 'No Solana wallet detected. Install Phantom or Solflare to connect.'
+        e instanceof Error ? e.message : 'No Solana wallet detected. Install Phantom or Solflare.'
       );
     } finally {
       setConnectingSolana(false);
@@ -350,11 +403,22 @@ export function ReverseStockSellClient({
     else setSolanaAddress(null);
   }
 
-  async function executeBaseSell() {
+  /**
+   * 1-Click Atomic Sell on Base Mainnet:
+   *   - Uses ParallaxBaseReverseRouter (`0xac02…1DCd`): swaps NVDAc -> USDC + burns on Circle CCTP V2
+   *     into Circle's official Stellar CctpForwarder in ONE SINGLE transaction!
+   *   - If first-time token approval is needed, attempts EIP-5792 `wallet_sendCalls` to batch
+   *     [approve, sellStockToStellar] into 1 single popup (gracefully falls back to 2-step if unsupported).
+   *   - Once confirmed, automatically relays `CctpForwarder::mint_and_forward` on Stellar (0 Freighter popups!).
+   */
+  async function executeOneClickBaseSell() {
     setError(null);
     setExecStatus(null);
-    setSwapTxHash(null);
     setBurnTxHash(null);
+    setStellarMintTxHash(null);
+    setXlmSwapTxHash(null);
+    setNeedsManualClaim(false);
+    setRelayedUsdcAmt(null);
 
     if (!recipientValid) {
       setError('Enter a valid Stellar recipient wallet address (starts with G…).');
@@ -379,25 +443,11 @@ export function ReverseStockSellClient({
         await switchChainAsync({ chainId: base.id });
       }
 
-      // Snapshot Base USDC balance BEFORE swap so we bridge the exact delta received
-      const usdcBefore = basePublicClient
-        ? await basePublicClient
-            .readContract({
-              address: BASE_USDC,
-              abi: erc20Abi,
-              functionName: 'balanceOf',
-              args: [evmAddress],
-            })
-            .catch(() => baseUsdcRaw)
-        : baseUsdcRaw;
-
-      // PHASE 1: Approve (if needed) + Swap Stock -> Base USDC
-      setExecStatus(`Building Base ${stockLabel} → USDC swap…`);
-      const swapBuildRes = await fetch('/api/cctp/reverse-build', {
+      setExecStatus(`Preparing 1-click atomic ${stockLabel} → Stellar sell…`);
+      const buildRes = await fetch('/api/cctp/reverse-build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          phase: 'swap',
           ticker,
           shares: validShares,
           stockAmountRaw: exactMaxRaw ?? undefined,
@@ -405,100 +455,90 @@ export function ReverseStockSellClient({
           stellarRecipient: trimmedRecipient,
         }),
       });
-      const swapBuilt = (await swapBuildRes.json()) as {
+      const built = (await buildRes.json()) as {
         ok: boolean;
         error?: string;
-        expectedUsdcRaw?: string;
+        expectedUsdc?: number;
         transactions?: Array<{ step: number; kind: string; label: string; to: Address; data: Hex }>;
       };
-      if (!swapBuilt.ok || !swapBuilt.transactions?.length) {
-        throw new Error(swapBuilt.error || 'Could not build Base swap transaction.');
+      if (!built.ok || !built.transactions?.length) {
+        throw new Error(built.error || 'Could not build 1-click sell transaction.');
       }
 
-      for (const tx of swapBuilt.transactions) {
-        setExecStatus(`Sign & confirm: ${tx.label}…`);
-        const hash = await sendTransactionAsync({
-          chainId: base.id,
-          to: tx.to,
-          data: tx.data,
-        });
-        if (tx.kind === 'swap_stock') setSwapTxHash(hash);
-        setExecStatus(`Waiting for Base confirmation (${tx.label})…`);
-        if (basePublicClient) {
-          const receipt = await basePublicClient.waitForTransactionReceipt({ hash });
-          if (receipt.status !== 'success') {
-            throw new Error(`Base transaction reverted on-chain (${hash.slice(0, 10)}…).`);
+      let atomicTxHash = '';
+
+      // If 2 calls (first-time approve + atomic_sell), try EIP-5792 wallet_sendCalls for 1-popup batching!
+      let batchedVia5792 = false;
+      if (built.transactions.length > 1 && walletClient) {
+        try {
+          setExecStatus('Confirm 1-click atomic batch in your Base wallet…');
+          const batchResult = (await (walletClient as unknown as {
+            request: (args: { method: string; params: unknown[] }) => Promise<unknown>;
+          }).request({
+            method: 'wallet_sendCalls',
+            params: [
+              {
+                version: '1.0',
+                chainId: '0x2105',
+                from: evmAddress,
+                calls: built.transactions.map((t) => ({ to: t.to, data: t.data, value: '0x0' })),
+              },
+            ],
+          })) as string | { id?: string };
+
+          const batchId = typeof batchResult === 'string' ? batchResult : batchResult?.id;
+          if (batchId) {
+            batchedVia5792 = true;
+            setExecStatus('Waiting for Base Mainnet batch confirmation…');
+            for (let i = 0; i < 30; i += 1) {
+              await new Promise((r) => setTimeout(r, 2_000));
+              const st = (await (walletClient as unknown as {
+                request: (args: { method: string; params: unknown[] }) => Promise<{
+                  status?: string;
+                  receipts?: Array<{ transactionHash?: string }>;
+                }>;
+              }).request({
+                method: 'wallet_getCallsStatus',
+                params: [batchId],
+              })) as { status?: string; receipts?: Array<{ transactionHash?: string }> };
+              if (st?.status === 'CONFIRMED' && st.receipts?.length) {
+                atomicTxHash = st.receipts[st.receipts.length - 1]?.transactionHash ?? '';
+                break;
+              }
+            }
+          }
+        } catch {
+          // Wallet doesn't support EIP-5792 — seamlessly fall back to standard EOA tx(s)
+          batchedVia5792 = false;
+        }
+      }
+
+      if (!batchedVia5792) {
+        for (const tx of built.transactions) {
+          setExecStatus(`Confirm in wallet: ${tx.label}`);
+          const hash = await sendTransactionAsync({
+            chainId: base.id,
+            to: tx.to,
+            data: tx.data,
+          });
+          if (tx.kind === 'atomic_sell') atomicTxHash = hash;
+          setExecStatus(`Confirming on Base Mainnet…`);
+          if (basePublicClient) {
+            const receipt = await basePublicClient.waitForTransactionReceipt({ hash });
+            if (receipt.status !== 'success') {
+              throw new Error(`Base transaction reverted on-chain (${hash.slice(0, 10)}…).`);
+            }
           }
         }
       }
 
-      // Read exact received USDC after swap mined on Base
-      const usdcAfter = basePublicClient
-        ? await basePublicClient
-            .readContract({
-              address: BASE_USDC,
-              abi: erc20Abi,
-              functionName: 'balanceOf',
-              args: [evmAddress],
-            })
-            .catch(() => usdcBefore)
-        : usdcBefore;
-      const receivedUsdcRaw =
-        usdcAfter > usdcBefore
-          ? usdcAfter - usdcBefore
-          : BigInt(swapBuilt.expectedUsdcRaw ?? '0');
-
-      if (receivedUsdcRaw <= 10_000n) {
-        throw new Error('Swap confirmed, but received Base USDC balance was too small to bridge.');
+      if (!atomicTxHash) {
+        throw new Error('Base atomic sell completed, but transaction hash was unavailable.');
       }
 
-      // PHASE 2: Approve USDC (if needed) + Circle CCTP V2 Burn Base -> Stellar
+      setBurnTxHash(atomicTxHash);
       setExecStatus(
-        `Received ${(Number(receivedUsdcRaw) / 1e6).toFixed(4)} USDC — preparing Circle CCTP V2 bridge to Stellar…`
-      );
-      const burnBuildRes = await fetch('/api/cctp/reverse-build', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          phase: 'burn',
-          ticker,
-          usdcAmountRaw: receivedUsdcRaw.toString(),
-          senderEvmAddress: evmAddress,
-          stellarRecipient: trimmedRecipient,
-        }),
-      });
-      const burnBuilt = (await burnBuildRes.json()) as {
-        ok: boolean;
-        error?: string;
-        transactions?: Array<{ step: number; kind: string; label: string; to: Address; data: Hex }>;
-      };
-      if (!burnBuilt.ok || !burnBuilt.transactions?.length) {
-        throw new Error(burnBuilt.error || 'Could not build Circle CCTP V2 bridge transaction.');
-      }
-
-      let finalBurnHash = '';
-      for (const tx of burnBuilt.transactions) {
-        setExecStatus(`Sign & confirm: ${tx.label}…`);
-        const hash = await sendTransactionAsync({
-          chainId: base.id,
-          to: tx.to,
-          data: tx.data,
-        });
-        if (tx.kind === 'cctp_burn') finalBurnHash = hash;
-        setExecStatus(`Waiting for Base confirmation (${tx.label})…`);
-        if (basePublicClient) {
-          const receipt = await basePublicClient.waitForTransactionReceipt({ hash });
-          if (receipt.status !== 'success') {
-            throw new Error(`Circle CCTP V2 bridge transaction reverted (${hash.slice(0, 10)}…).`);
-          }
-        }
-      }
-
-      setBurnTxHash(finalBurnHash);
-      setExecStatus(
-        receiveAsset === 'XLM'
-          ? `Confirmed! ${(Number(receivedUsdcRaw) / 1e6).toFixed(4)} USDC bridged via Circle CCTP V2 → Stellar ${trimmedRecipient.slice(0, 6)}… (SDEX → XLM).`
-          : `Confirmed! ${(Number(receivedUsdcRaw) / 1e6).toFixed(4)} USDC bridged via Circle CCTP V2 → Stellar ${trimmedRecipient.slice(0, 6)}….`
+        `Sold ${stockLabel} & burned on Base! Waiting ~20–45s for Circle Iris attestation to auto-deliver USDC to your Stellar wallet…`
       );
 
       await Promise.all([refetchBaseBalances(), refetchEth()]);
@@ -510,7 +550,7 @@ export function ReverseStockSellClient({
     }
   }
 
-  async function finishMintOnStellar() {
+  async function finishManualStellarClaim() {
     if (!burnTxHash) return;
     setError(null);
     if (!headerStellarWallet) {
@@ -519,7 +559,7 @@ export function ReverseStockSellClient({
     }
     setClaimingStellar(true);
     try {
-      const claimStep = async (includeTrustline: boolean) => {
+      const postClaim = async (includeTrustline: boolean) => {
         const res = await fetch('/api/cctp/stellar-claim', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -539,9 +579,9 @@ export function ReverseStockSellClient({
       const server = new rpc.Server('https://mainnet.sorobanrpc.com');
       const passphrase = 'Public Global Stellar Network ; September 2015';
 
-      let resp = await claimStep(true);
+      let resp = await postClaim(true);
       if (resp.status === 202) {
-        setExecStatus(resp.data.error || 'Waiting ~30s for Circle Iris attestation… click Finish again shortly.');
+        setExecStatus('Circle attestation still pending — click Finish again in ~15 seconds.');
         return;
       }
       if (!resp.data.ok || !resp.data.xdr) {
@@ -549,44 +589,54 @@ export function ReverseStockSellClient({
       }
 
       if (resp.data.step === 'TRUSTLINE_FIRST') {
-        setExecStatus('Sign in Freighter to add Circle USDC trustline on Stellar…');
+        setExecStatus('Sign in Freighter to add Circle USDC trustline…');
         const signedTrust = await signStellarTransactionXdr(resp.data.xdr, headerStellarWallet);
         const sentTrust = await server.sendTransaction(TransactionBuilder.fromXDR(signedTrust, passphrase));
-        if (sentTrust.status === 'ERROR') throw new Error('Circle USDC trustline transaction failed.');
+        if (sentTrust.status === 'ERROR') throw new Error('Circle USDC trustline failed.');
         await server.pollTransaction(sentTrust.hash, { attempts: 18 });
-        resp = await claimStep(false);
-        if (!resp.data.ok || !resp.data.xdr) {
-          throw new Error(resp.data.error || 'Could not prepare Stellar receive_message transaction.');
-        }
+        resp = await postClaim(false);
+        if (!resp.data.ok || !resp.data.xdr) throw new Error(resp.data.error || 'Could not build mint_and_forward.');
       }
 
-      setExecStatus('Sign in Freighter to run Circle CctpForwarder::mint_and_forward & receive USDC on Stellar…');
+      setExecStatus('Sign in Freighter to finish Circle CctpForwarder::mint_and_forward…');
       const signedMint = await signStellarTransactionXdr(resp.data.xdr, headerStellarWallet);
       const sentMint = await server.sendTransaction(TransactionBuilder.fromXDR(signedMint, passphrase));
-      if (sentMint.status === 'ERROR') {
-        throw new Error(`Stellar mint_and_forward failed: ${JSON.stringify(sentMint.errorResult ?? sentMint)}`);
-      }
+      if (sentMint.status === 'ERROR') throw new Error('Stellar mint_and_forward failed.');
       const polled = await server.pollTransaction(sentMint.hash, { attempts: 20 });
-      if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-        throw new Error(`Stellar mint status: ${polled.status}`);
-      }
-      setStellarMintTxHash(sentMint.hash);
+      if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw new Error(`Status: ${polled.status}`);
 
-      if (receiveAsset === 'XLM' && resp.data.amountUsdc && resp.data.amountUsdc > 0.05) {
-        setExecStatus('USDC landed in your Stellar wallet! Sign in Freighter to convert USDC → native XLM via Stellar SDEX…');
-        const swapped = await swapMainnetUsdcToXlmViaSdex(
-          headerStellarWallet,
-          Number((resp.data.amountUsdc * 0.998).toFixed(6))
-        );
-        setStellarMintTxHash(swapped.hash);
-        setExecStatus(`Done! Received ~${swapped.receivedXlm.toFixed(2)} native XLM in your Stellar wallet!`);
-      } else {
-        setExecStatus('Done! Minted native Circle USDC directly into your Stellar wallet!');
-      }
+      setStellarMintTxHash(sentMint.hash);
+      setNeedsManualClaim(false);
+      if (typeof resp.data.amountUsdc === 'number') setRelayedUsdcAmt(resp.data.amountUsdc);
+      setExecStatus('Delivered native USDC directly into your Stellar wallet!');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Stellar mint failed.');
+      setError(e instanceof Error ? e.message : 'Manual Stellar claim failed.');
     } finally {
       setClaimingStellar(false);
+    }
+  }
+
+  async function convertDeliveredUsdcToXlm() {
+    setError(null);
+    if (!headerStellarWallet) {
+      await connectFreighter();
+      return;
+    }
+    const amt = relayedUsdcAmt ?? quote?.netUsdcOnStellar ?? 0;
+    if (amt <= 0.05) {
+      setError('Delivered USDC amount is too small to swap.');
+      return;
+    }
+    setConvertingXlm(true);
+    try {
+      setExecStatus('Sign once in Freighter to convert USDC → native XLM on Stellar SDEX…');
+      const res = await swapMainnetUsdcToXlmViaSdex(headerStellarWallet, Number((amt * 0.998).toFixed(6)));
+      setXlmSwapTxHash(res.hash);
+      setExecStatus(`Done! Converted to ~${res.receivedXlm.toFixed(2)} native XLM in your Stellar wallet!`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Stellar SDEX conversion failed.');
+    } finally {
+      setConvertingXlm(false);
     }
   }
 
@@ -697,7 +747,7 @@ export function ReverseStockSellClient({
                 id: 'base' as const,
                 name: 'Base',
                 sym: BASE_VERIFIED_STOCKS[ticker].symbol,
-                eta: '~90s',
+                eta: '~45s · 1-Click',
                 bal: evmConnected && activeBaseStock ? activeBaseStock.formatted : null,
               },
               {
@@ -771,7 +821,7 @@ export function ReverseStockSellClient({
         {recipientValid !== null && (
           <p className={`mt-1 text-[11px] ${recipientValid ? 'text-net' : 'text-gross'}`}>
             {recipientValid
-              ? `✓ Valid Stellar address (${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-4)})`
+              ? `✓ Valid Stellar address — auto-delivered via Circle CctpForwarder`
               : '✗ Invalid Stellar address — expected a G… public key (56 chars)'}
           </p>
         )}
@@ -854,13 +904,6 @@ export function ReverseStockSellClient({
         </p>
       )}
 
-      {receiveAsset === 'XLM' && quote && (
-        <p className="text-[11px] text-graphite">
-          1 XLM ≈ <span className="num font-mono text-ink">${quote.xlmPriceUsd.toFixed(4)}</span> · Bridges
-          USDC via Circle CCTP V2 and converts to native XLM on Stellar SDEX.
-        </p>
-      )}
-
       {/* Min Receive Slippage Floor */}
       <div>
         <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
@@ -889,6 +932,10 @@ export function ReverseStockSellClient({
           </span>
         </div>
         <div className="flex items-center justify-between">
+          <span className="text-graphite">Execution</span>
+          <span className="font-mono text-net">1-Click Atomic Router + Auto Stellar Mint</span>
+        </div>
+        <div className="flex items-center justify-between">
           <span className="text-graphite">Fees (Circle CCTP V2)</span>
           <span className="num font-mono text-ink">
             {quote ? `$${quote.cctpBridgeFeeUsd.toFixed(2)}` : '–'}
@@ -915,9 +962,9 @@ export function ReverseStockSellClient({
       )}
 
       {execStatus && (
-        <div className="rounded-xl border border-net/40 bg-net/10 p-3 text-xs text-ink space-y-1.5">
+        <div className="rounded-xl border border-net/40 bg-net/10 p-3 text-xs text-ink space-y-2">
           <div className="flex items-center gap-1.5 font-medium">
-            {executing ? (
+            {executing || (burnTxHash && !stellarMintTxHash && !needsManualClaim) ? (
               <Loader2 className="size-3.5 shrink-0 animate-spin text-net" />
             ) : (
               <CheckCircle2 className="size-3.5 shrink-0 text-net" />
@@ -925,16 +972,6 @@ export function ReverseStockSellClient({
             <span>{execStatus}</span>
           </div>
           <div className="flex flex-wrap gap-3">
-            {swapTxHash && (
-              <a
-                href={`https://basescan.org/tx/${swapTxHash}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[11px] text-net underline"
-              >
-                Base Swap Tx <ExternalLink className="size-3" />
-              </a>
-            )}
             {burnTxHash && (
               <a
                 href={`https://basescan.org/tx/${burnTxHash}`}
@@ -942,7 +979,7 @@ export function ReverseStockSellClient({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 font-mono text-[11px] text-net underline"
               >
-                Circle CCTP V2 Burn Tx <ExternalLink className="size-3" />
+                Base Atomic Sell Tx <ExternalLink className="size-3" />
               </a>
             )}
             {stellarMintTxHash && (
@@ -952,24 +989,49 @@ export function ReverseStockSellClient({
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 font-mono text-[11px] text-net underline"
               >
-                Stellar Mint Tx <ExternalLink className="size-3" />
+                Stellar Auto-Delivery Tx <ExternalLink className="size-3" />
+              </a>
+            )}
+            {xlmSwapTxHash && (
+              <a
+                href={`https://stellar.expert/explorer/public/tx/${xlmSwapTxHash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-net underline"
+              >
+                Stellar XLM Swap Tx <ExternalLink className="size-3" />
               </a>
             )}
           </div>
-          {burnTxHash && !stellarMintTxHash && !executing && (
+
+          {needsManualClaim && !stellarMintTxHash && (
             <button
               type="button"
               disabled={claimingStellar}
-              onClick={() => void finishMintOnStellar()}
-              className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-paper transition hover:opacity-90 disabled:opacity-50"
+              onClick={() => void finishManualStellarClaim()}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-paper hover:opacity-90 disabled:opacity-50"
             >
               {claimingStellar ? <Loader2 className="size-3.5 animate-spin" /> : null}
               <span>
                 {claimingStellar
                   ? 'Finalizing on Stellar…'
                   : headerStellarWallet
-                    ? 'Finish & Mint USDC on Stellar (Circle CCTP V2)'
-                    : 'Connect Freighter to Mint on Stellar'}
+                    ? 'Finish & Mint USDC on Stellar'
+                    : 'Connect Freighter to Finish'}
+              </span>
+            </button>
+          )}
+
+          {stellarMintTxHash && receiveAsset === 'XLM' && !xlmSwapTxHash && (
+            <button
+              type="button"
+              disabled={convertingXlm}
+              onClick={() => void convertDeliveredUsdcToXlm()}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-net px-3 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+            >
+              {convertingXlm ? <Loader2 className="size-3.5 animate-spin" /> : <XlmLogo />}
+              <span>
+                {convertingXlm ? 'Converting on Stellar SDEX…' : 'Convert Delivered USDC → Native XLM'}
               </span>
             </button>
           )}
@@ -986,13 +1048,13 @@ export function ReverseStockSellClient({
             validShares <= 0 ||
             insufficientBaseStock
           }
-          onClick={() => void executeBaseSell()}
+          onClick={() => void executeOneClickBaseSell()}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
         >
           {executing ? (
             <>
               <Loader2 className="size-4 animate-spin" />
-              <span>Executing on Base…</span>
+              <span>Executing 1-Click Sell…</span>
             </>
           ) : (
             <>

@@ -52,6 +52,19 @@
       "deployedAt": "2026-12-05T11:32:34Z",
       "status": "deployed_and_verified_on_base_mainnet"
     },
+    "baseMainnetReverseRouter": {
+      "chainId": 8453,
+      "address": "0xac0261121957ccbF1D66F4469F3fA324b3ec1DCd",
+      "deployTx": "0x3b1919cccc17eaa8421d64ac282f9c7ac6526563ea431ccc91704da5f802a0e1",
+      "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "tokenMessengerV2": "0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d",
+      "stellarCctpForwarder": "CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T",
+      "deployer": "0xA4327C2dE0e95a02F2171606d0EF554B63Af3bF3",
+      "source": "contracts/src/ParallaxBaseReverseRouter.sol",
+      "immutableZeroAdmin": true,
+      "deployedAt": "2026-12-24T22:22:00Z",
+      "status": "deployed_live_on_base_mainnet"
+    },
     "solanaMainnetForwarder": {
       "mode": "option_b_direct_cctp_plus_jupiter_swap",
       "programId": "",

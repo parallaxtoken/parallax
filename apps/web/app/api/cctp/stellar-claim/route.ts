@@ -4,6 +4,7 @@ import {
   Address,
   Asset,
   Contract,
+  Keypair,
   Operation,
   StrKey,
   TransactionBuilder,
@@ -14,6 +15,7 @@ import { acquireIrisBudget } from '@/lib/server/iris';
 
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const STELLAR_MAINNET_RPC = 'https://mainnet.sorobanrpc.com';
 const STELLAR_MAINNET_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
@@ -25,7 +27,6 @@ interface IrisMessageRecord {
   status?: string;
   attestation?: string;
   message?: string;
-  eventNonce?: string;
   decodedMessage?: {
     sourceDomain?: string;
     destinationDomain?: string;
@@ -36,24 +37,81 @@ interface IrisMessageRecord {
   };
 }
 
+function getStellarRelayerKeypair(): Keypair | null {
+  const candidates = [
+    process.env.STELLAR_MAINNET_RELAYER_SECRET,
+    process.env.STELLAR_SIGNING_SECRET,
+  ];
+  for (const raw of candidates) {
+    const s = (raw ?? '').trim();
+    if (s && StrKey.isValidEd25519SecretSeed(s)) {
+      try {
+        return Keypair.fromSecret(s);
+      } catch {
+        /* continue */
+      }
+    }
+  }
+  return null;
+}
+
 /**
- * Permissionless Stellar CCTP V2 Claim / Mint Builder (Xebra-style Base -> Stellar finish).
- *
- * Circle's Forwarding Service does not auto-deliver INTO Stellar yet. After a user burns USDC
- * on Base (Domain 6) addressed to Stellar (Domain 27), anyone — including the recipient — can
- * submit Circle's `MessageTransmitter.receive_message(caller, message, attestation)` on Stellar.
- *
- * GET  /api/cctp/stellar-claim?txHash=0x...&sourceDomain=6  -> checks Circle Iris attestation readiness
- * POST /api/cctp/stellar-claim { txHash, callerStellarAddress, sourceDomain?, convertToXlm? }
- *      -> prepares the exact unsigned Soroban `receive_message` transaction XDR (checks USDC trustline)
+ * Extracts the UTF-8 Stellar StrKey recipient encoded inside Circle CctpForwarder hookData
+ * (CCTP V2 message offset 376 + 32-byte header = offset 408).
  */
+function extractHookRecipient(msgBytes: Buffer): string | null {
+  const HOOK_START = 376;
+  const HEADER_LEN = 32;
+  if (msgBytes.length < HOOK_START + HEADER_LEN + 56) return null;
+  const strLen = msgBytes.readUInt32BE(HOOK_START + 28);
+  const start = HOOK_START + HEADER_LEN;
+  if (strLen !== 56 && strLen !== 69) return null;
+  if (start + strLen > msgBytes.length) return null;
+  const candidate = msgBytes.subarray(start, start + strLen).toString('utf8');
+  if (
+    StrKey.isValidEd25519PublicKey(candidate) ||
+    StrKey.isValidContract(candidate) ||
+    StrKey.isValidMed25519PublicKey(candidate)
+  ) {
+    return candidate;
+  }
+  return null;
+}
+
+async function checkStellarUsdcTrustline(stellarAccount: string): Promise<{ exists: boolean; hasUsdc: boolean }> {
+  let gAccount = stellarAccount;
+  if (StrKey.isValidMed25519PublicKey(stellarAccount)) {
+    const raw = StrKey.decodeMed25519PublicKey(stellarAccount);
+    gAccount = StrKey.encodeEd25519PublicKey(Buffer.from(raw.subarray(0, 32)));
+  }
+  if (!StrKey.isValidEd25519PublicKey(gAccount)) {
+    return { exists: true, hasUsdc: true }; // contract address
+  }
+  try {
+    const res = await fetch(`https://horizon.stellar.org/accounts/${gAccount}`, {
+      signal: AbortSignal.timeout(6_000),
+      cache: 'no-store',
+    });
+    if (res.status === 404) return { exists: false, hasUsdc: false };
+    if (!res.ok) return { exists: true, hasUsdc: true };
+    const json = (await res.json()) as {
+      balances?: Array<{ asset_code?: string; asset_issuer?: string }>;
+    };
+    const hasUsdc = (json.balances ?? []).some(
+      (b) => b.asset_code === 'USDC' && b.asset_issuer === STELLAR_CIRCLE_USDC_ISSUER
+    );
+    return { exists: true, hasUsdc };
+  } catch {
+    return { exists: true, hasUsdc: true };
+  }
+}
+
 async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string): Promise<{
   ready: boolean;
   status: string;
   messageHex: string | null;
   attestationHex: string | null;
   destinationDomain: number | null;
-  mintRecipientHex: string | null;
   amountUsdc: number | null;
   rateLimited?: boolean;
 }> {
@@ -65,7 +123,6 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
       messageHex: null,
       attestationHex: null,
       destinationDomain: null,
-      mintRecipientHex: null,
       amountUsdc: null,
       rateLimited: true,
     };
@@ -82,7 +139,6 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
       messageHex: null,
       attestationHex: null,
       destinationDomain: null,
-      mintRecipientHex: null,
       amountUsdc: null,
     };
   }
@@ -95,7 +151,6 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
       messageHex: null,
       attestationHex: null,
       destinationDomain: null,
-      mintRecipientHex: null,
       amountUsdc: null,
     };
   }
@@ -114,7 +169,6 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
     messageHex: first.message ?? null,
     attestationHex: first.attestation ?? null,
     destinationDomain: destDom,
-    mintRecipientHex: first.decodedMessage?.decodedMessageBody?.mintRecipient ?? null,
     amountUsdc: rawAmt ? Number(rawAmt) / 1e6 : null,
   };
 }
@@ -123,24 +177,25 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const txHash = (searchParams.get('txHash') || '').trim();
   const sourceDomain = Number(searchParams.get('sourceDomain') || CCTP_DOMAIN.base);
+  const relayerKp = getStellarRelayerKeypair();
 
   if (!txHash || txHash.length < 32) {
-    return NextResponse.json({ ok: false, error: 'Valid source burn transaction hash is required.' }, { status: 400 });
+    return NextResponse.json({
+      ok: true,
+      autoRelayerReady: Boolean(relayerKp),
+      relayerPublicKey: relayerKp?.publicKey() ?? null,
+      stellarForwarder: STELLAR_CCTP_FORWARDER,
+    });
   }
 
   const iris = await fetchCircleIrisAttestation(sourceDomain, txHash);
   if (iris.rateLimited) {
-    return NextResponse.json({ ok: false, error: 'Circle Iris rate limit active; retry in a few seconds.' }, { status: 429 });
+    return NextResponse.json({ ok: false, error: 'Circle Iris rate limit active; retry shortly.' }, { status: 429 });
   }
 
   let recipientStellarAddress: string | null = null;
-  if (iris.mintRecipientHex && /^0x[0-9a-fA-F]{64}$/.test(iris.mintRecipientHex)) {
-    try {
-      const buf = Buffer.from(iris.mintRecipientHex.slice(2), 'hex');
-      recipientStellarAddress = StrKey.encodeEd25519PublicKey(buf);
-    } catch {
-      recipientStellarAddress = null;
-    }
+  if (iris.messageHex) {
+    recipientStellarAddress = extractHookRecipient(Buffer.from(iris.messageHex.replace(/^0x/i, ''), 'hex'));
   }
 
   return NextResponse.json({
@@ -152,28 +207,34 @@ export async function GET(req: Request) {
     irisStatus: iris.status,
     amountUsdc: iris.amountUsdc,
     recipientStellarAddress,
+    autoRelayerReady: Boolean(relayerKp),
+    stellarForwarder: STELLAR_CCTP_FORWARDER,
     stellarMessageTransmitter: STELLAR_MAINNET_CCTP.messageTransmitter,
   });
 }
 
+/**
+ * Supports two modes:
+ *   1. `autoRelay: true` (0 Freighter popups!): Server automatically submits permissionless
+ *      `CctpForwarder::mint_and_forward(message, attestation)` on Stellar Mainnet using
+ *      Parallax's funded Stellar relayer account so native USDC lands straight in user's G… wallet!
+ *   2. Manual fallback (`callerStellarAddress`): Returns unsigned Soroban XDR for Freighter signing.
+ */
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as {
       txHash?: string;
       sourceDomain?: number;
+      autoRelay?: boolean;
       callerStellarAddress?: string;
       includeTrustline?: boolean;
     };
 
     const txHash = (body.txHash ?? '').trim();
     const sourceDomain = Number(body.sourceDomain ?? CCTP_DOMAIN.base);
-    const caller = (body.callerStellarAddress ?? '').trim();
 
     if (!txHash || txHash.length < 32) {
       return NextResponse.json({ ok: false, error: 'Valid source chain burn txHash is required.' }, { status: 400 });
-    }
-    if (!StrKey.isValidEd25519PublicKey(caller)) {
-      return NextResponse.json({ ok: false, error: 'Valid Stellar G... caller address is required.' }, { status: 400 });
     }
 
     const iris = await fetchCircleIrisAttestation(sourceDomain, txHash);
@@ -184,48 +245,136 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           ok: false,
+          state: 'WAITING_FOR_CIRCLE',
           status: iris.status,
-          error: 'Circle Iris attestation is still pending (~20–60s after Base confirmation). Retry shortly.',
+          error: 'Waiting for Circle Iris attestation (~20–45s after Base burn confirms)…',
         },
         { status: 202 }
       );
     }
     if (iris.destinationDomain !== CCTP_DOMAIN.stellar) {
       return NextResponse.json(
-        {
-          ok: false,
-          error: `CCTP message destination domain is ${iris.destinationDomain}, not Stellar (27).`,
-        },
+        { ok: false, error: `CCTP destination domain is ${iris.destinationDomain}, not Stellar (27).` },
         { status: 400 }
       );
     }
 
-    // Check if the caller/recipient has a Circle USDC trustline on Stellar Mainnet
-    let needsTrustline = false;
-    try {
-      const accRes = await fetch(`https://horizon.stellar.org/accounts/${caller}`, {
-        signal: AbortSignal.timeout(6_000),
-        cache: 'no-store',
-      });
-      if (accRes.ok) {
-        const accJson = (await accRes.json()) as {
-          balances?: Array<{ asset_code?: string; asset_issuer?: string }>;
-        };
-        const hasUsdc = (accJson.balances ?? []).some(
-          (b) => b.asset_code === 'USDC' && b.asset_issuer === STELLAR_CIRCLE_USDC_ISSUER
-        );
-        needsTrustline = !hasUsdc;
-      }
-    } catch {
-      /* continue */
-    }
+    const msgBytes = Buffer.from(iris.messageHex.replace(/^0x/i, ''), 'hex');
+    const attBytes = Buffer.from(iris.attestationHex.replace(/^0x/i, ''), 'hex');
+    const destCallerHex = msgBytes.length >= 140 ? msgBytes.subarray(108, 140).toString('hex') : '';
+    const usesForwarder = destCallerHex.toLowerCase() === STELLAR_CCTP_FORWARDER_HEX.toLowerCase();
+    const hookRecipient = usesForwarder ? extractHookRecipient(msgBytes) : null;
 
     const server = new rpc.Server(STELLAR_MAINNET_RPC);
+
+    // MODE 1: ZERO-POPUP AUTOMATIC SERVER RELAYER (permissionless CctpForwarder::mint_and_forward)
+    if (body.autoRelay) {
+      if (!usesForwarder || !hookRecipient) {
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: true,
+            error: 'This burn does not target Circle CctpForwarder; claim manually with Freighter.',
+          },
+          { status: 400 }
+        );
+      }
+
+      const trust = await checkStellarUsdcTrustline(hookRecipient);
+      if (!trust.exists) {
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: true,
+            needsTrustline: true,
+            error: `Recipient Stellar account ${hookRecipient.slice(0, 6)}… is not funded on Stellar yet.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (!trust.hasUsdc) {
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: true,
+            needsTrustline: true,
+            error: `Recipient ${hookRecipient.slice(0, 6)}… needs a Circle USDC trustline on Stellar before minting. Click below to add it in 1 click.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const relayerKp = getStellarRelayerKeypair();
+      if (!relayerKp) {
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: true,
+            error: 'Server Stellar relayer is not configured; click below to finish with Freighter.',
+          },
+          { status: 503 }
+        );
+      }
+
+      const relayerAccount = await server.getAccount(relayerKp.publicKey());
+      const rawTx = new TransactionBuilder(relayerAccount, {
+        fee: '200000',
+        networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
+      })
+        .addOperation(
+          new Contract(STELLAR_CCTP_FORWARDER).call(
+            'mint_and_forward',
+            nativeToScVal(msgBytes, { type: 'bytes' }),
+            nativeToScVal(attBytes, { type: 'bytes' })
+          )
+        )
+        .setTimeout(180)
+        .build();
+
+      const prepared = await server.prepareTransaction(rawTx);
+      prepared.sign(relayerKp);
+      const sent = await server.sendTransaction(prepared);
+      if (sent.status === 'ERROR') {
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: true,
+            error: `Auto-relay rejected: ${JSON.stringify(sent.errorResult ?? sent)}`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const polled = await server.pollTransaction(sent.hash, { attempts: 20 });
+      if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+        return NextResponse.json(
+          { ok: false, fallbackToWallet: true, error: `Stellar relay final status: ${polled.status}` },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        relayed: true,
+        method: 'mint_and_forward',
+        txHash: sent.hash,
+        explorerUrl: `https://stellar.expert/explorer/public/tx/${sent.hash}`,
+        recipient: hookRecipient,
+        amountUsdc: iris.amountUsdc,
+        note: `Auto-delivered ${iris.amountUsdc?.toFixed(4) ?? ''} native USDC directly to ${hookRecipient.slice(0, 6)}… on Stellar Mainnet (0 Stellar popups)!`,
+      });
+    }
+
+    // MODE 2: MANUAL USER-SIGNED CLAIM FALLBACK
+    const caller = (body.callerStellarAddress ?? '').trim();
+    if (!StrKey.isValidEd25519PublicKey(caller)) {
+      return NextResponse.json({ ok: false, error: 'Valid Stellar G… caller address is required.' }, { status: 400 });
+    }
+
+    const trust = await checkStellarUsdcTrustline(hookRecipient ?? caller);
     const sourceAccount = await server.getAccount(caller);
 
-    // If caller needs a Circle USDC trustline first, return a standalone changeTrust XDR first
-    // (Soroban InvokeHostFunction cannot be mixed with Classic ops in one transaction)
-    if (needsTrustline && body.includeTrustline !== false) {
+    if (!trust.hasUsdc && body.includeTrustline !== false) {
       const trustTx = new TransactionBuilder(sourceAccount, {
         fee: '10000',
         networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
@@ -243,17 +392,9 @@ export async function POST(req: Request) {
         step: 'TRUSTLINE_FIRST',
         amountUsdc: iris.amountUsdc,
         xdr: trustTx.toXDR(),
-        note: 'Sign once to add Circle USDC trustline on Stellar, then immediately sign receive_message to mint.',
+        note: 'Sign once to add Circle USDC trustline on Stellar, then immediately mint.',
       });
     }
-
-    const msgBytes = Buffer.from(iris.messageHex.replace(/^0x/i, ''), 'hex');
-    const attBytes = Buffer.from(iris.attestationHex.replace(/^0x/i, ''), 'hex');
-
-    // Inspect destinationCaller (bytes 108..140 of CCTP V2 message) to route through Circle's
-    // CctpForwarder::mint_and_forward (for G... account delivery) vs direct MessageTransmitter::receive_message.
-    const destCallerHex = msgBytes.length >= 140 ? msgBytes.subarray(108, 140).toString('hex') : '';
-    const usesForwarder = destCallerHex.toLowerCase() === STELLAR_CCTP_FORWARDER_HEX.toLowerCase();
 
     const op = usesForwarder
       ? new Contract(STELLAR_CCTP_FORWARDER).call(
@@ -286,19 +427,17 @@ export async function POST(req: Request) {
       xdr: prepared.toXDR(),
       stellarContract: usesForwarder ? STELLAR_CCTP_FORWARDER : STELLAR_MAINNET_CCTP.messageTransmitter,
       note: usesForwarder
-        ? 'Sign in Varial / Freighter to execute Circle CctpForwarder::mint_and_forward and deliver native USDC directly to your Stellar G… account.'
-        : 'Sign in Varial / Freighter to execute Circle MessageTransmitter::receive_message on Stellar.',
+        ? 'Sign in Freighter to execute Circle CctpForwarder::mint_and_forward and deliver native USDC to your Stellar G… wallet.'
+        : 'Sign in Freighter to execute Circle MessageTransmitter::receive_message on Stellar.',
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to prepare Stellar claim transaction.';
+    const msg = err instanceof Error ? err.message : 'Failed to process Stellar claim.';
     const alreadyMinted = /nonce.*already|already.*used|Error\(Contract,\s*#(7|10|6908)\)/i.test(msg);
     return NextResponse.json(
       {
         ok: false,
         alreadyMinted,
-        error: alreadyMinted
-          ? 'This Circle CCTP transfer has already been minted on Stellar.'
-          : msg,
+        error: alreadyMinted ? 'This Circle CCTP transfer has already been minted on Stellar.' : msg,
       },
       { status: alreadyMinted ? 409 : 500 }
     );
