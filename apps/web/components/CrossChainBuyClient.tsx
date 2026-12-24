@@ -302,13 +302,18 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         };
         if (cancelled) return;
 
-        if (d.state === 'SETTLED') {
+        if (d.state === 'SETTLED' || d.state === 'REFUNDED') {
+          const isRefunded = d.state === 'REFUNDED';
           setLegStatus((prev) =>
             prev
               ? {
                   ...prev,
-                  settleState: 'SETTLED',
-                  settleNote: d.note ?? `Delivered ${d.stockAmount ?? ''} ${d.stockSymbol ?? ticker} to your wallet.`,
+                  settleState: d.state ?? 'SETTLED',
+                  settleNote:
+                    d.note ??
+                    (isRefunded
+                      ? 'Base stock swap was unavailable; refunded Base USDC directly to your wallet.'
+                      : `Delivered ${d.stockAmount ?? ''} ${d.stockSymbol ?? ticker} to your wallet.`),
                   stockSymbol: d.stockSymbol ?? null,
                   stockAmount: d.stockAmount ?? null,
                   stockExplorerUrl: d.stockExplorerUrl ?? null,
@@ -318,7 +323,13 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
                       ? { ...s, status: 'done' }
                       : s.id === 'circle_attest'
                         ? { ...s, status: 'done' }
-                        : { ...s, label: `Delivered ${d.stockAmount ?? ''} ${d.stockSymbol ?? ticker} to Wallet`, status: 'done' }
+                        : {
+                            ...s,
+                            label: isRefunded
+                              ? 'Refunded Base USDC to Wallet'
+                              : `Delivered ${d.stockAmount ?? ''} ${d.stockSymbol ?? ticker} to Wallet`,
+                            status: 'done',
+                          }
                   ),
                 }
               : prev

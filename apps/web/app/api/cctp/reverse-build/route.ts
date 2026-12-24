@@ -9,8 +9,8 @@ import {
   createPublicClient,
   encodeFunctionData,
   erc20Abi,
+  getAddress,
   http,
-  maxUint256,
   parseAbi,
   type Address,
   type Hex,
@@ -22,33 +22,34 @@ export const dynamic = 'force-dynamic';
 
 const BASE_MAINNET_RPC = process.env.BASE_MAINNET_RPC_URL || 'https://mainnet.base.org';
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
-// Live immutable zero-admin ParallaxBaseReverseRouter deployed on Base Mainnet (8453)
+// Hardened v2 immutable ParallaxBaseReverseRouter on Base Mainnet (8453) — pinned KyberSwap router, zero arbitrary targets
 const BASE_REVERSE_ROUTER = (process.env.NEXT_PUBLIC_BASE_REVERSE_ROUTER ||
-  '0xac0261121957ccbF1D66F4469F3fA324b3ec1DCd') as Address;
+  '0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3') as Address;
+const PINNED_KYBERSWAP_BASE_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5' as Address;
 const STELLAR_CCTP_FORWARDER = 'CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T';
 
-const REVERSE_ROUTER_ABI = parseAbi([
-  'function sellStockToStellar(address stockToken, uint256 stockAmount, address swapRouter, bytes swapData, uint256 minUsdcOut, uint256 maxCctpFee, uint32 minFinalityThreshold, bytes stellarHookData) external returns (uint256 usdcBurned)',
+const REVERSE_ROUTER_V2_ABI = parseAbi([
+  'function sellStockToStellar(address stockToken, uint256 stockAmount, bytes swapData, uint256 minUsdcOut, uint256 maxCctpFee, uint32 minFinalityThreshold, bytes stellarHookData) external returns (uint256 usdcBurned)',
 ]);
 
 function encodeStellarForwardHook(recipient: string): Hex {
   const body = Buffer.from(recipient, 'utf8');
   const hook = Buffer.alloc(32 + body.length);
   hook.writeUInt32BE(0, 24); // version = 0
-  hook.writeUInt32BE(body.length, 28); // StrKey byte length (56 for G...)
+  hook.writeUInt32BE(body.length, 28); // StrKey byte length (56 for G..., 69 for M...)
   body.copy(hook, 32);
   return `0x${hook.toString('hex')}` as Hex;
 }
 
 /**
- * 1-Click Atomic Base Mainnet (8453) Reverse Stock-to-Stellar Builder.
+ * Hardened 1-Click Atomic Base Mainnet (8453) Reverse Stock-to-Stellar Builder.
  *
- * Routes through immutable `ParallaxBaseReverseRouter` (0xac0261121957ccbF1D66F4469F3fA324b3ec1DCd):
- *   - If stockToken is already approved -> returns 1 SINGLE transaction (`sellStockToStellar`)
- *     that atomically pulls stock, swaps via KyberSwap to Base USDC, and burns on Circle CCTP V2
- *     into Circle's official Stellar `CctpForwarder` (CBZL2…DF5T) carrying the user's G… StrKey!
- *   - If first-time approval -> returns `[approve, sellStockToStellar]` so EIP-5792 `wallet_sendCalls`
- *     executes BOTH in 1 single confirmation popup (or 1-time approve + 1 sell on legacy wallets).
+ * Security invariants:
+ *   - Routes exclusively through immutable v2 `ParallaxBaseReverseRouter` (0xEf6A…5cf3),
+ *     which has KyberSwap's official Base router (0x6131…37b5) pinned as an immutable.
+ *   - Refuses any aggregator quote returning a non-allowlisted routerAddress.
+ *   - Approves ONLY the exact `stockAmountRaw` (never unlimited `maxUint256`).
+ *   - Pairs exact approve + atomic sell via EIP-5792 `wallet_sendCalls` for 1-popup execution.
  */
 export async function POST(req: Request) {
   try {
@@ -140,7 +141,7 @@ export async function POST(req: Request) {
       code?: number;
       data?: { routerAddress?: string; routeSummary?: { amountOut?: string } };
     };
-    const routerAddress = routeJson.data?.routerAddress as Address | undefined;
+    const routerAddress = routeJson.data?.routerAddress;
     const routeSummary = routeJson.data?.routeSummary;
     const expectedUsdcRaw = BigInt(routeSummary?.amountOut ?? '0');
 
@@ -151,7 +152,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 2. Build KyberSwap calldata with ParallaxBaseReverseRouter as sender AND recipient!
+    // 2. Build KyberSwap calldata with hardened v2 ParallaxBaseReverseRouter as sender & recipient
     const buildRes = await fetch('https://aggregator-api.kyberswap.com/base/api/v1/route/build', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -168,12 +169,26 @@ export async function POST(req: Request) {
     }
     const buildJson = (await buildRes.json()) as {
       code?: number;
-      data?: { data?: Hex; routerAddress?: Address };
+      data?: { data?: Hex; routerAddress?: string };
     };
     const swapData = buildJson.data?.data;
-    const swapTarget = (buildJson.data?.routerAddress ?? routerAddress) as Address;
+    const swapTarget = buildJson.data?.routerAddress ?? routerAddress;
     if (buildJson.code !== 0 || !swapData) {
       return NextResponse.json({ ok: false, error: 'Could not encode KyberSwap swap calldata.' }, { status: 502 });
+    }
+
+    // Refuse any non-allowlisted KyberSwap router address (matches on-chain pinned SWAP_ROUTER immutable)
+    let normalizedSwapTarget: Address;
+    try {
+      normalizedSwapTarget = getAddress(swapTarget);
+    } catch {
+      return NextResponse.json({ ok: false, error: 'Invalid router address returned by KyberSwap.' }, { status: 502 });
+    }
+    if (normalizedSwapTarget.toLowerCase() !== PINNED_KYBERSWAP_BASE_ROUTER.toLowerCase()) {
+      return NextResponse.json(
+        { ok: false, error: `Aggregator returned unapproved router ${normalizedSwapTarget}.` },
+        { status: 502 }
+      );
     }
 
     const minUsdcOutRaw = (expectedUsdcRaw * 98n) / 100n; // 2% slippage floor
@@ -183,12 +198,11 @@ export async function POST(req: Request) {
     const stellarHookData = encodeStellarForwardHook(stellarRecipient);
 
     const sellCallData = encodeFunctionData({
-      abi: REVERSE_ROUTER_ABI,
+      abi: REVERSE_ROUTER_V2_ABI,
       functionName: 'sellStockToStellar',
       args: [
         spec.address,
         stockAmountRaw,
-        swapTarget,
         swapData,
         minUsdcOutRaw,
         maxFeeRaw,
@@ -197,18 +211,25 @@ export async function POST(req: Request) {
       ],
     });
 
-    const transactions: Array<{ step: number; kind: 'approve_stock' | 'atomic_sell'; label: string; to: Address; data: Hex }> = [];
+    const transactions: Array<{
+      step: number;
+      kind: 'approve_stock' | 'atomic_sell';
+      label: string;
+      to: Address;
+      data: Hex;
+    }> = [];
 
+    // Exact-amount approval ONLY (never unlimited maxUint256)
     if (currentAllowance < stockAmountRaw) {
       transactions.push({
         step: 1,
         kind: 'approve_stock',
-        label: `Approve ${spec.symbol} once for Parallax Reverse Router`,
+        label: `Approve exact ${(Number(stockAmountRaw) / 10 ** spec.decimals).toFixed(6)} ${spec.symbol} for Parallax Reverse Router`,
         to: spec.address,
         data: encodeFunctionData({
           abi: erc20Abi,
           functionName: 'approve',
-          args: [BASE_REVERSE_ROUTER, maxUint256],
+          args: [BASE_REVERSE_ROUTER, stockAmountRaw],
         }),
       });
     }
@@ -223,9 +244,10 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
-      mode: 'one_click_atomic',
+      mode: 'one_click_atomic_v2',
       chainId: 8453,
       reverseRouter: BASE_REVERSE_ROUTER,
+      pinnedSwapRouter: PINNED_KYBERSWAP_BASE_ROUTER,
       stellarForwarder: STELLAR_CCTP_FORWARDER,
       ticker,
       stockSymbol: spec.symbol,
@@ -233,6 +255,7 @@ export async function POST(req: Request) {
       expectedUsdcRaw: expectedUsdcRaw.toString(),
       expectedUsdc: Number(expectedUsdcRaw) / 1e6,
       needsApproval: currentAllowance < stockAmountRaw,
+      exactApprovalOnly: true,
       stellarRecipient,
       transactions,
     });

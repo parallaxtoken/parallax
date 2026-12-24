@@ -372,8 +372,8 @@ export async function swapXlmToMainnetUsdcViaSdex(
     );
   }
 
-  // 5. Read exact USDC credited from Horizon transaction effects
-  let receivedUsdc = expectedUsdc;
+  // 5. Read exact USDC credited from Horizon transaction effects (fall back conservatively to minUsdc)
+  let receivedUsdc = minUsdc;
   try {
     const effRes = await fetch(`${horizon}/transactions/${submitJson.hash}/effects`, { cache: 'no-store' });
     if (effRes.ok) {

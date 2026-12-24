@@ -22,6 +22,13 @@ const STELLAR_MAINNET_PASSPHRASE = 'Public Global Stellar Network ; September 20
 const STELLAR_CIRCLE_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 const STELLAR_CCTP_FORWARDER = 'CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T';
 const STELLAR_CCTP_FORWARDER_HEX = Buffer.from(StrKey.decodeContract(STELLAR_CCTP_FORWARDER)).toString('hex');
+// Only burns originating from Parallax's verified Base Reverse Router v2 are eligible for server-sponsored gas relay
+const PARALLAX_BASE_REVERSE_ROUTER_HEX = (
+  process.env.NEXT_PUBLIC_BASE_REVERSE_ROUTER || '0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3'
+)
+  .replace(/^0x/i, '')
+  .toLowerCase();
+const MIN_RELAYER_XLM = 1.5;
 
 interface IrisMessageRecord {
   status?: string;
@@ -32,6 +39,7 @@ interface IrisMessageRecord {
     destinationDomain?: string;
     decodedMessageBody?: {
       mintRecipient?: string;
+      messageSender?: string;
       amount?: string;
     };
   };
@@ -53,6 +61,23 @@ function getStellarRelayerKeypair(): Keypair | null {
     }
   }
   return null;
+}
+
+async function getRelayerXlmBalance(publicKey: string): Promise<{ exists: boolean; xlmBalance: number }> {
+  try {
+    const res = await fetch(`https://horizon.stellar.org/accounts/${publicKey}`, {
+      signal: AbortSignal.timeout(5_000),
+      cache: 'no-store',
+    });
+    if (res.status === 404 || !res.ok) return { exists: false, xlmBalance: 0 };
+    const json = (await res.json()) as {
+      balances?: Array<{ asset_type?: string; balance?: string }>;
+    };
+    const native = (json.balances ?? []).find((b) => b.asset_type === 'native');
+    return { exists: true, xlmBalance: Number(native?.balance ?? 0) };
+  } catch {
+    return { exists: false, xlmBalance: 0 };
+  }
 }
 
 /**
@@ -78,13 +103,26 @@ function extractHookRecipient(msgBytes: Buffer): string | null {
   return null;
 }
 
-async function checkStellarUsdcTrustline(stellarAccount: string): Promise<{ exists: boolean; hasUsdc: boolean }> {
-  let gAccount = stellarAccount;
+/**
+ * Extracts the 20-byte EVM messageSender from Circle CCTP V2 BurnMessageV2 (bytes 248..280, last 20 bytes).
+ */
+function extractBurnMessageSender20Hex(msgBytes: Buffer): string | null {
+  if (msgBytes.length < 280) return null;
+  return msgBytes.subarray(260, 280).toString('hex').toLowerCase();
+}
+
+function normalizeGAccount(stellarAccount: string): string | null {
+  if (StrKey.isValidEd25519PublicKey(stellarAccount)) return stellarAccount;
   if (StrKey.isValidMed25519PublicKey(stellarAccount)) {
     const raw = StrKey.decodeMed25519PublicKey(stellarAccount);
-    gAccount = StrKey.encodeEd25519PublicKey(Buffer.from(raw.subarray(0, 32)));
+    return StrKey.encodeEd25519PublicKey(Buffer.from(raw.subarray(0, 32)));
   }
-  if (!StrKey.isValidEd25519PublicKey(gAccount)) {
+  return null;
+}
+
+async function checkStellarUsdcTrustline(stellarAccount: string): Promise<{ exists: boolean; hasUsdc: boolean }> {
+  const gAccount = normalizeGAccount(stellarAccount);
+  if (!gAccount) {
     return { exists: true, hasUsdc: true }; // contract address
   }
   try {
@@ -178,12 +216,18 @@ export async function GET(req: Request) {
   const txHash = (searchParams.get('txHash') || '').trim();
   const sourceDomain = Number(searchParams.get('sourceDomain') || CCTP_DOMAIN.base);
   const relayerKp = getStellarRelayerKeypair();
+  const relayerBal = relayerKp
+    ? await getRelayerXlmBalance(relayerKp.publicKey())
+    : { exists: false, xlmBalance: 0 };
+  const autoRelayerReady = Boolean(relayerKp && relayerBal.exists && relayerBal.xlmBalance >= MIN_RELAYER_XLM);
 
   if (!txHash || txHash.length < 32) {
     return NextResponse.json({
       ok: true,
-      autoRelayerReady: Boolean(relayerKp),
+      autoRelayerReady,
       relayerPublicKey: relayerKp?.publicKey() ?? null,
+      relayerXlmBalance: relayerBal.xlmBalance,
+      authorizedBaseReverseRouter: `0x${PARALLAX_BASE_REVERSE_ROUTER_HEX}`,
       stellarForwarder: STELLAR_CCTP_FORWARDER,
     });
   }
@@ -207,7 +251,8 @@ export async function GET(req: Request) {
     irisStatus: iris.status,
     amountUsdc: iris.amountUsdc,
     recipientStellarAddress,
-    autoRelayerReady: Boolean(relayerKp),
+    autoRelayerReady,
+    relayerXlmBalance: relayerBal.xlmBalance,
     stellarForwarder: STELLAR_CCTP_FORWARDER,
     stellarMessageTransmitter: STELLAR_MAINNET_CCTP.messageTransmitter,
   });
@@ -216,9 +261,10 @@ export async function GET(req: Request) {
 /**
  * Supports two modes:
  *   1. `autoRelay: true` (0 Freighter popups!): Server automatically submits permissionless
- *      `CctpForwarder::mint_and_forward(message, attestation)` on Stellar Mainnet using
- *      Parallax's funded Stellar relayer account so native USDC lands straight in user's G… wallet!
- *   2. Manual fallback (`callerStellarAddress`): Returns unsigned Soroban XDR for Freighter signing.
+ *      `CctpForwarder::mint_and_forward(message, attestation)` on Stellar Mainnet ONLY for
+ *      burns originated by Parallax's hardened `ParallaxBaseReverseRouter` v2 (anti-griefing).
+ *   2. Manual fallback (`callerStellarAddress`): Permissionless for any Circle CCTP V2 burn;
+ *      returns unsigned Soroban XDR for Freighter signing.
  */
 export async function POST(req: Request) {
   try {
@@ -264,10 +310,11 @@ export async function POST(req: Request) {
     const destCallerHex = msgBytes.length >= 140 ? msgBytes.subarray(108, 140).toString('hex') : '';
     const usesForwarder = destCallerHex.toLowerCase() === STELLAR_CCTP_FORWARDER_HEX.toLowerCase();
     const hookRecipient = usesForwarder ? extractHookRecipient(msgBytes) : null;
+    const burnSender20Hex = extractBurnMessageSender20Hex(msgBytes);
 
     const server = new rpc.Server(STELLAR_MAINNET_RPC);
 
-    // MODE 1: ZERO-POPUP AUTOMATIC SERVER RELAYER (permissionless CctpForwarder::mint_and_forward)
+    // MODE 1: ZERO-POPUP AUTOMATIC SERVER RELAYER (restricted to Parallax Reverse Router v2 burns)
     if (body.autoRelay) {
       if (!usesForwarder || !hookRecipient) {
         return NextResponse.json(
@@ -280,6 +327,17 @@ export async function POST(req: Request) {
         );
       }
 
+      if (sourceDomain !== CCTP_DOMAIN.base || burnSender20Hex !== PARALLAX_BASE_REVERSE_ROUTER_HEX) {
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: true,
+            error: 'Gas-sponsored auto-relay is limited to Parallax Reverse Router burns. Click below to finish with Freighter.',
+          },
+          { status: 403 }
+        );
+      }
+
       const trust = await checkStellarUsdcTrustline(hookRecipient);
       if (!trust.exists) {
         return NextResponse.json(
@@ -287,6 +345,7 @@ export async function POST(req: Request) {
             ok: false,
             fallbackToWallet: true,
             needsTrustline: true,
+            recipient: hookRecipient,
             error: `Recipient Stellar account ${hookRecipient.slice(0, 6)}… is not funded on Stellar yet.`,
           },
           { status: 400 }
@@ -298,7 +357,8 @@ export async function POST(req: Request) {
             ok: false,
             fallbackToWallet: true,
             needsTrustline: true,
-            error: `Recipient ${hookRecipient.slice(0, 6)}… needs a Circle USDC trustline on Stellar before minting. Click below to add it in 1 click.`,
+            recipient: hookRecipient,
+            error: `Recipient ${hookRecipient.slice(0, 6)}… needs a Circle USDC trustline on Stellar before minting. Connect that wallet in Freighter and click below to add it.`,
           },
           { status: 400 }
         );
@@ -311,6 +371,18 @@ export async function POST(req: Request) {
             ok: false,
             fallbackToWallet: true,
             error: 'Server Stellar relayer is not configured; click below to finish with Freighter.',
+          },
+          { status: 503 }
+        );
+      }
+
+      const relayerBal = await getRelayerXlmBalance(relayerKp.publicKey());
+      if (!relayerBal.exists || relayerBal.xlmBalance < MIN_RELAYER_XLM) {
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: true,
+            error: 'Server Stellar relayer is temporarily low on XLM gas; click below to finish with Freighter.',
           },
           { status: 503 }
         );
@@ -345,10 +417,10 @@ export async function POST(req: Request) {
         );
       }
 
-      const polled = await server.pollTransaction(sent.hash, { attempts: 20 });
+      const polled = await server.pollTransaction(sent.hash, { attempts: 18 });
       if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
         return NextResponse.json(
-          { ok: false, fallbackToWallet: true, error: `Stellar relay final status: ${polled.status}` },
+          { ok: false, fallbackToWallet: true, error: `Stellar relay status: ${polled.status}. Click below to verify or claim.` },
           { status: 500 }
         );
       }
@@ -371,10 +443,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: 'Valid Stellar G… caller address is required.' }, { status: 400 });
     }
 
-    const trust = await checkStellarUsdcTrustline(hookRecipient ?? caller);
-    const sourceAccount = await server.getAccount(caller);
+    const targetAccount = hookRecipient ?? caller;
+    const trust = await checkStellarUsdcTrustline(targetAccount);
+    const targetG = normalizeGAccount(targetAccount);
 
     if (!trust.hasUsdc && body.includeTrustline !== false) {
+      // M5 guard: only the recipient wallet itself can add its own Circle USDC trustline!
+      if (targetG && caller !== targetG) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Recipient ${targetG.slice(0, 6)}…${targetG.slice(-4)} has no Circle USDC trustline yet. Switch Freighter to that exact recipient account to add the trustline first.`,
+          },
+          { status: 400 }
+        );
+      }
+
+      const sourceAccount = await server.getAccount(caller);
       const trustTx = new TransactionBuilder(sourceAccount, {
         fee: '10000',
         networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
@@ -390,12 +475,14 @@ export async function POST(req: Request) {
       return NextResponse.json({
         ok: true,
         step: 'TRUSTLINE_FIRST',
+        recipient: targetAccount,
         amountUsdc: iris.amountUsdc,
         xdr: trustTx.toXDR(),
         note: 'Sign once to add Circle USDC trustline on Stellar, then immediately mint.',
       });
     }
 
+    const sourceAccount = await server.getAccount(caller);
     const op = usesForwarder
       ? new Contract(STELLAR_CCTP_FORWARDER).call(
           'mint_and_forward',
@@ -423,6 +510,7 @@ export async function POST(req: Request) {
       ok: true,
       step: 'RECEIVE_MESSAGE',
       method: usesForwarder ? 'mint_and_forward' : 'receive_message',
+      recipient: targetAccount,
       amountUsdc: iris.amountUsdc,
       xdr: prepared.toXDR(),
       stellarContract: usesForwarder ? STELLAR_CCTP_FORWARDER : STELLAR_MAINNET_CCTP.messageTransmitter,
@@ -437,6 +525,7 @@ export async function POST(req: Request) {
       {
         ok: false,
         alreadyMinted,
+        fallbackToWallet: !alreadyMinted,
         error: alreadyMinted ? 'This Circle CCTP transfer has already been minted on Stellar.' : msg,
       },
       { status: alreadyMinted ? 409 : 500 }

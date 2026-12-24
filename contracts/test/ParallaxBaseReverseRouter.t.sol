@@ -81,13 +81,14 @@ contract ParallaxBaseReverseRouterTest is Test {
     ParallaxBaseReverseRouter internal router;
 
     address internal seller = address(0xBEEF);
+    address internal attacker = address(0xBAD);
 
     function setUp() public {
         nvdac = new MockToken("NVIDIA Base", "NVDAc", 8);
         usdc = new MockToken("USD Coin", "USDC", 6);
         kyber = new MockKyberRouter(nvdac, usdc);
         messenger = new MockTokenMessengerV2();
-        router = new ParallaxBaseReverseRouter(usdc, messenger, STELLAR_FWD);
+        router = new ParallaxBaseReverseRouter(usdc, messenger, address(kyber), STELLAR_FWD);
 
         nvdac.mint(seller, 1_312_434); // 0.01312434 NVDAc
         kyber.setUsdcOut(1_850_000); // 1.85 USDC
@@ -96,7 +97,6 @@ contract ParallaxBaseReverseRouterTest is Test {
     function _stellarHook(string memory gAddr) internal pure returns (bytes memory) {
         bytes memory body = bytes(gAddr);
         bytes memory header = new bytes(32);
-        // bytes 28..31 = big-endian length (56)
         header[31] = bytes1(uint8(body.length));
         return bytes.concat(header, body);
     }
@@ -108,11 +108,12 @@ contract ParallaxBaseReverseRouterTest is Test {
         vm.startPrank(seller);
         nvdac.approve(address(router), 1_312_434);
         uint256 burned = router.sellStockToStellar(
-            nvdac, 1_312_434, address(kyber), swapData, 1_800_000, 4_625, 1000, hook
+            nvdac, 1_312_434, swapData, 1_800_000, 4_625, 1000, hook
         );
         vm.stopPrank();
 
         assertEq(burned, 1_850_000);
+        assertEq(router.SWAP_ROUTER(), address(kyber));
         assertEq(messenger.lastAmount(), 1_850_000);
         assertEq(messenger.lastDomain(), 27);
         assertEq(messenger.lastMintRecipient(), STELLAR_FWD);
@@ -136,7 +137,7 @@ contract ParallaxBaseReverseRouterTest is Test {
             abi.encodeWithSelector(ParallaxBaseReverseRouter.SlippageExceeded.selector, 1_850_000, 2_000_000)
         );
         router.sellStockToStellar(
-            nvdac, 1_312_434, address(kyber), swapData, 2_000_000, 4_625, 1000, hook
+            nvdac, 1_312_434, swapData, 2_000_000, 4_625, 1000, hook
         );
         vm.stopPrank();
     }
@@ -149,8 +150,30 @@ contract ParallaxBaseReverseRouterTest is Test {
         nvdac.approve(address(router), 1_312_434);
         vm.expectRevert(ParallaxBaseReverseRouter.BadStellarHook.selector);
         router.sellStockToStellar(
-            nvdac, 1_312_434, address(kyber), swapData, 1_800_000, 4_625, 1000, badHook
+            nvdac, 1_312_434, swapData, 1_800_000, 4_625, 1000, badHook
         );
         vm.stopPrank();
+    }
+
+    function test_attackerCannotUsePinnedRouterToDrainVictimApproval() public {
+        // Even if victim pre-approved router, attacker cannot pass nvdac as swap target (removed!)
+        // Calling with ERC20.transferFrom calldata hits pinned SWAP_ROUTER, which reverts.
+        vm.prank(seller);
+        nvdac.approve(address(router), type(uint256).max);
+
+        MockToken fakeToken = new MockToken("Fake", "FAKE", 18);
+        fakeToken.mint(attacker, 1000);
+
+        bytes memory hook = _stellarHook("GAUHMVC66PDC2XMHLRE6PSKU3MDUIE3CO67EQUFL7WYSILJ3GZSPOIKH");
+        bytes memory drainData = abi.encodeCall(IERC20.transferFrom, (seller, attacker, 1_312_434));
+
+        vm.startPrank(attacker);
+        fakeToken.approve(address(router), 1000);
+        vm.expectRevert(ParallaxBaseReverseRouter.SwapFailed.selector);
+        router.sellStockToStellar(fakeToken, 1000, drainData, 1, 1, 1000, hook);
+        vm.stopPrank();
+
+        assertEq(nvdac.balanceOf(seller), 1_312_434);
+        assertEq(nvdac.balanceOf(attacker), 0);
     }
 }

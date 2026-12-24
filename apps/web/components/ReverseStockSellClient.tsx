@@ -241,7 +241,8 @@ export function ReverseStockSellClient({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ txHash: burnTxHash, sourceDomain: 6, autoRelay: true }),
         });
-        const data = (await res.json()) as {
+        const rawText = await res.text();
+        let data: {
           ok?: boolean;
           relayed?: boolean;
           txHash?: string;
@@ -250,7 +251,21 @@ export function ReverseStockSellClient({
           fallbackToWallet?: boolean;
           note?: string;
           error?: string;
-        };
+        } = {};
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          // Non-JSON response (e.g. 504 gateway timeout) — retry or show manual claim button
+          if (!cancelled) {
+            if (attempts < 24) {
+              setTimeout(() => void pollAutoRelay(), 6_000);
+            } else {
+              setNeedsManualClaim(true);
+              setExecStatus('Auto-relay timed out — your funds are safe. Click below to finish claiming on Stellar.');
+            }
+          }
+          return;
+        }
         if (cancelled) return;
 
         if (data.ok && data.relayed && data.txHash) {
@@ -272,13 +287,21 @@ export function ReverseStockSellClient({
           setTimeout(() => void pollAutoRelay(), 5_000);
           return;
         }
-        if (data.fallbackToWallet) {
-          setNeedsManualClaim(true);
-          setExecStatus(data.error || 'Click below to finish minting on Stellar.');
-        }
+        // Any fallbackToWallet, unexpected error, or 24-attempt timeout (e.g. Standard finality 15m):
+        // ALWAYS surface the manual claim fallback so the user is never stranded!
+        setNeedsManualClaim(true);
+        setExecStatus(
+          data.error ||
+            'Circle attestation is taking longer than usual (Standard finality) or auto-relay paused — your funds are safe. Click below to finish claim or open /app/claim.'
+        );
       } catch {
-        if (!cancelled && attempts < 24) {
-          setTimeout(() => void pollAutoRelay(), 5_000);
+        if (!cancelled) {
+          if (attempts < 24) {
+            setTimeout(() => void pollAutoRelay(), 6_000);
+          } else {
+            setNeedsManualClaim(true);
+            setExecStatus('Network interrupted during auto-relay — your funds are safe. Click below to finish claim on Stellar.');
+          }
         }
       }
     };
@@ -467,8 +490,9 @@ export function ReverseStockSellClient({
 
       let atomicTxHash = '';
 
-      // If 2 calls (first-time approve + atomic_sell), try EIP-5792 wallet_sendCalls for 1-popup batching!
+      // If 2 calls (exact approve + atomic_sell), try EIP-5792 wallet_sendCalls for 1-popup batching!
       let batchedVia5792 = false;
+      let batchPendingHashless = false;
       if (built.transactions.length > 1 && walletClient) {
         try {
           setExecStatus('Confirm 1-click atomic batch in your Base wallet…');
@@ -490,27 +514,67 @@ export function ReverseStockSellClient({
           if (batchId) {
             batchedVia5792 = true;
             setExecStatus('Waiting for Base Mainnet batch confirmation…');
-            for (let i = 0; i < 30; i += 1) {
+            let batchConfirmed = false;
+            for (let i = 0; i < 35; i += 1) {
               await new Promise((r) => setTimeout(r, 2_000));
               const st = (await (walletClient as unknown as {
                 request: (args: { method: string; params: unknown[] }) => Promise<{
-                  status?: string;
-                  receipts?: Array<{ transactionHash?: string }>;
+                  status?: string | number;
+                  receipts?: Array<{ transactionHash?: string; status?: string }>;
                 }>;
               }).request({
                 method: 'wallet_getCallsStatus',
                 params: [batchId],
-              })) as { status?: string; receipts?: Array<{ transactionHash?: string }> };
-              if (st?.status === 'CONFIRMED' && st.receipts?.length) {
-                atomicTxHash = st.receipts[st.receipts.length - 1]?.transactionHash ?? '';
+              })) as {
+                status?: string | number;
+                receipts?: Array<{ transactionHash?: string; status?: string }>;
+              };
+              const statusNum = typeof st?.status === 'number' ? st.status : Number(st?.status);
+              const isConfirmed = st?.status === 'CONFIRMED' || statusNum === 200;
+              const isFailed =
+                st?.status === 'FAILED' ||
+                (Number.isFinite(statusNum) && statusNum >= 400);
+
+              if (isFailed) {
+                throw new Error('Base atomic batch transaction reverted on-chain.');
+              }
+              if (isConfirmed && st.receipts?.length) {
+                const lastReceipt = st.receipts[st.receipts.length - 1];
+                if (lastReceipt?.status && lastReceipt.status !== '0x1' && lastReceipt.status !== 'success') {
+                  throw new Error('Base atomic sell call reverted inside batch.');
+                }
+                atomicTxHash = lastReceipt?.transactionHash ?? '';
+                batchConfirmed = true;
                 break;
               }
             }
+            if (!batchConfirmed) {
+              // H4 guard: batch was submitted to wallet — do NOT throw a generic retry error that could cause double-sell!
+              batchPendingHashless = true;
+            }
           }
-        } catch {
-          // Wallet doesn't support EIP-5792 — seamlessly fall back to standard EOA tx(s)
+        } catch (batchErr) {
+          // M7 guard: if user explicitly rejected/cancelled the popup, stop immediately (never open a 2nd popup!)
+          const errObj = batchErr as { code?: number; message?: string; shortMessage?: string };
+          const msg = `${errObj?.shortMessage || ''} ${errObj?.message || ''}`;
+          if (
+            batchedVia5792 ||
+            errObj?.code === 4001 ||
+            /user rejected|user denied|cancelled|canceled|rejected the request/i.test(msg)
+          ) {
+            throw batchErr;
+          }
+          // Wallet genuinely doesn't support EIP-5792 — seamlessly fall back to standard EOA tx(s)
           batchedVia5792 = false;
         }
+      }
+
+      if (batchPendingHashless) {
+        setExecStatus(
+          'Batch submitted to your Base wallet and still confirming on-chain. Check your wallet activity before retrying (or paste the Base tx hash into /app/claim once confirmed).'
+        );
+        await Promise.all([refetchBaseBalances(), refetchEth()]);
+        return;
       }
 
       if (!batchedVia5792) {
@@ -620,6 +684,15 @@ export function ReverseStockSellClient({
     setError(null);
     if (!headerStellarWallet) {
       await connectFreighter();
+      return;
+    }
+    if (
+      StrKey.isValidEd25519PublicKey(trimmedRecipient) &&
+      headerStellarWallet.publicKey !== trimmedRecipient
+    ) {
+      setError(
+        `USDC was delivered to ${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-4)}, but Freighter is connected to ${headerStellarWallet.publicKey.slice(0, 6)}…${headerStellarWallet.publicKey.slice(-4)}. Switch Freighter to the recipient wallet first.`
+      );
       return;
     }
     const amt = relayedUsdcAmt ?? quote?.netUsdcOnStellar ?? 0;

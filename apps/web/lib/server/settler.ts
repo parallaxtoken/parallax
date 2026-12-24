@@ -11,6 +11,7 @@ import {
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import {
+  Address as StellarAddress,
   FeeBumpTransaction,
   Keypair,
   StrKey,
@@ -34,7 +35,6 @@ import {
   formatEther,
   getAddress,
   http,
-  maxUint256,
   type Address,
   type Hex,
 } from 'viem';
@@ -47,6 +47,15 @@ const STELLAR_MAINNET_RPC = 'https://mainnet.sorobanrpc.com';
 const BASE_MAINNET_RPC = process.env.BASE_MAINNET_RPC_URL || 'https://mainnet.base.org';
 const SOLANA_MAINNET_RPC = process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
 const BASE_USDC_ADDRESS = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as const;
+const PARALLAX_CCTP_ENTRY_ID =
+  process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID ||
+  'CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3';
+// Strict allowlist of official Base Mainnet swap/bridge routers (never approve or call arbitrary API targets)
+const BASE_ALLOWED_SWAP_ROUTERS = new Set<string>([
+  '0x6131b5fae19ea4f9d964eac0408e4408b66337b5', // KyberSwap MetaAggregationRouterV2 (Base)
+  '0x1231deb6f5749ef6ce6943a275a1d3e7486f4eae', // LI.FI Diamond (Base)
+]);
+const MAX_BRIDGE_ETH_VALUE_WEI = 5_000_000_000_000_000n; // 0.005 ETH max for Base->BSC bridge fee
 const PKCS8_ED25519_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
@@ -65,6 +74,7 @@ export interface SettleResult {
   state:
     | 'SETTLED'
     | 'SETTLING'
+    | 'REFUNDED'
     | 'WAITING_FOR_CIRCLE'
     | 'DIRECT_USDC_DELIVERED'
     | 'SWAP_ROUTE_UNAVAILABLE'
@@ -105,10 +115,10 @@ const recordTransferRef = makeFunctionReference<
   string
 >('transfers:record');
 
-const listRecentTransfersRef = makeFunctionReference<
+const getTransferByIdRef = makeFunctionReference<
   'query',
-  { limit?: number },
-  Array<{
+  { transferId: string },
+  {
     transferId: string;
     stellarTxHash: string;
     userAddress: string;
@@ -116,12 +126,36 @@ const listRecentTransfersRef = makeFunctionReference<
     destinationNetwork: string;
     destinationDomain: number;
     routeMode: string;
+    mintRecipient: string;
     amountUsdc: number;
     minSharesWad: string;
     status: string;
     updatedAtMs: number;
-  }>
->('transfers:listRecent');
+  } | null
+>('transfers:getByTransferId');
+
+const claimSettlementRef = makeFunctionReference<
+  'mutation',
+  {
+    secret: string;
+    stellarTxHash: string;
+    userAddress: string;
+    ticker: string;
+    destinationNetwork: string;
+    destinationDomain: number;
+    settlerAddress: string;
+    amountUsdc: number;
+  },
+  {
+    acquired: boolean;
+    existingStatus?: string;
+    existingSwapHash?: string;
+    existingStockAmount?: string;
+    existingRecipient?: string;
+    existingDestinationNetwork?: string;
+    existingAmountUsdc?: number;
+  }
+>('transfers:claimSettlement');
 
 // Per-instance in-memory guard preventing concurrent duplicate swaps in the same lambda
 const localSettlementCache = new Map<string, SettleResult>();
@@ -269,17 +303,16 @@ async function lookupVerifiedIntent(params: {
   if (convexUrl) {
     try {
       const client = new ConvexHttpClient(convexUrl);
-      const rows = await client.query(listRecentTransfersRef, { limit: 50 });
-      const match = rows.find(
-        (r) =>
-          r.transferId === intentId &&
-          r.status === 'INTENT_SIGNED' &&
-          r.userAddress === params.user &&
-          r.ticker === params.ticker &&
-          r.destinationDomain === params.destinationDomain &&
-          r.minSharesWad === params.amountStroops
-      );
-      if (match && match.routeMode) {
+      const match = await client.query(getTransferByIdRef, { transferId: intentId });
+      if (
+        match &&
+        match.status === 'INTENT_SIGNED' &&
+        match.userAddress === params.user &&
+        match.ticker === params.ticker &&
+        match.destinationDomain === params.destinationDomain &&
+        match.minSharesWad === params.amountStroops &&
+        match.routeMode
+      ) {
         const recovered: DeliveryIntentPayload = {
           user: match.userAddress,
           ticker: match.ticker as FlagshipStockTicker,
@@ -463,13 +496,18 @@ export async function getSettlerReadiness(): Promise<SettlerStatusSummary> {
   };
 }
 
+function normalizeEvmAddressHex(raw: string): string {
+  const hex = raw.trim().replace(/^0x/i, '').toLowerCase();
+  if (hex.length >= 40) return `0x${hex.slice(-40)}`;
+  return `0x${hex}`;
+}
+
 async function readConvexSettlement(txHash: string): Promise<SettleResult | null> {
   const convexUrl = process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
   if (!convexUrl) return null;
   try {
     const client = new ConvexHttpClient(convexUrl);
-    const rows = await client.query(listRecentTransfersRef, { limit: 50 });
-    const match = rows.find((r) => r.transferId === txHash || r.stellarTxHash === txHash);
+    const match = await client.query(getTransferByIdRef, { transferId: txHash });
     if (!match) return null;
     if (match.status === 'SETTLED') {
       return {
@@ -491,7 +529,22 @@ async function readConvexSettlement(txHash: string): Promise<SettleResult | null
               : `https://scan.li.fi/tx/${match.routeMode}`,
       };
     }
-    if (match.status === 'SETTLING' && Date.now() - match.updatedAtMs < 60_000) {
+    if (match.status === 'REFUNDED') {
+      return {
+        ok: true,
+        state: 'REFUNDED',
+        txHash,
+        ticker: match.ticker as FlagshipStockTicker,
+        destinationDomain: match.destinationDomain,
+        destinationChain: match.destinationNetwork,
+        recipient: match.userAddress,
+        netUsdcAmount: match.amountUsdc.toFixed(6),
+        settlementTxHash: match.routeMode,
+        stockExplorerUrl: `https://basescan.org/tx/${match.routeMode}`,
+        note: `Base stock swap was unavailable or missed slippage; refunded ${match.amountUsdc.toFixed(6)} Base USDC directly to ${match.userAddress}.`,
+      };
+    }
+    if (match.status === 'SETTLING' && (!match.routeMode || match.routeMode.length <= 10) && Date.now() - match.updatedAtMs < 90_000) {
       return {
         ok: true,
         state: 'SETTLING',
@@ -502,6 +555,69 @@ async function readConvexSettlement(txHash: string): Promise<SettleResult | null
     return null;
   } catch {
     return null;
+  }
+}
+
+async function acquireConvexSettlementLock(params: {
+  txHash: string;
+  userAddress: string;
+  ticker: string;
+  destinationNetwork: string;
+  destinationDomain: number;
+  settlerAddress: string;
+  amountUsdc: number;
+}): Promise<
+  | { ok: true }
+  | {
+      ok: false;
+      reason: 'CONFLICT' | 'UNAVAILABLE';
+      existingStatus?: string;
+      existingSwapHash?: string;
+      existingStockAmount?: string;
+      existingRecipient?: string;
+      existingDestinationNetwork?: string;
+      existingAmountUsdc?: number;
+      error?: string;
+    }
+> {
+  const convexUrl = process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
+  const secret = process.env.IRIS_BUDGET_SECRET;
+  if (!convexUrl || !secret) {
+    return {
+      ok: false,
+      reason: 'UNAVAILABLE',
+      error: 'Durable Convex settlement lock is not configured (fail-closed to prevent double-settlement).',
+    };
+  }
+  try {
+    const client = new ConvexHttpClient(convexUrl);
+    const res = await client.mutation(claimSettlementRef, {
+      secret,
+      stellarTxHash: params.txHash,
+      userAddress: params.userAddress,
+      ticker: params.ticker,
+      destinationNetwork: params.destinationNetwork,
+      destinationDomain: params.destinationDomain,
+      settlerAddress: params.settlerAddress,
+      amountUsdc: params.amountUsdc,
+    });
+    if (res.acquired) return { ok: true };
+    return {
+      ok: false,
+      reason: 'CONFLICT',
+      existingStatus: res.existingStatus,
+      existingSwapHash: res.existingSwapHash,
+      existingStockAmount: res.existingStockAmount,
+      existingRecipient: res.existingRecipient,
+      existingDestinationNetwork: res.existingDestinationNetwork,
+      existingAmountUsdc: res.existingAmountUsdc,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'UNAVAILABLE',
+      error: `Failed to acquire durable settlement lock: ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }
 
@@ -547,6 +663,7 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
   destinationDomain: number | null;
   routeMode: number;
   amountStroops: bigint | null;
+  minSharesWad: bigint | null;
   deadlineSec: bigint | null;
 } {
   const parsed = TransactionBuilder.fromXDR(envelopeXdr, STELLAR_MAINNET_PASSPHRASE);
@@ -557,6 +674,7 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
   let destinationDomain: number | null = null;
   let routeMode = 0;
   let amountStroops: bigint | null = null;
+  let minSharesWad: bigint | null = null;
   let deadlineSec: bigint | null = null;
 
   for (const op of inner.operations) {
@@ -566,9 +684,21 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
       op.func.type === 'hostFunctionTypeInvokeContract'
     ) {
       const ic = op.func.invokeContract as {
+        contractAddress?: xdr.ScAddress;
         functionName: { toString(): string; bytes?: Uint8Array };
         args: xdr.ScVal[];
       };
+      // M10: Verify the invoked contract is Parallax's official ParallaxCctpEntry (CBI5…)
+      if (ic.contractAddress) {
+        try {
+          const invokedContractId = StellarAddress.fromScAddress(ic.contractAddress).toString();
+          if (invokedContractId !== PARALLAX_CCTP_ENTRY_ID) {
+            continue;
+          }
+        } catch {
+          continue;
+        }
+      }
       const fnName = ic.functionName.bytes
         ? Buffer.from(ic.functionName.bytes).toString('utf8')
         : ic.functionName.toString();
@@ -590,6 +720,9 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
         if (typeof nativeArg.amount === 'bigint' || typeof nativeArg.amount === 'number') {
           amountStroops = BigInt(nativeArg.amount);
         }
+        if (typeof nativeArg.min_shares_wad === 'bigint' || typeof nativeArg.min_shares_wad === 'number') {
+          minSharesWad = BigInt(nativeArg.min_shares_wad);
+        }
         if (typeof nativeArg.deadline === 'bigint' || typeof nativeArg.deadline === 'number') {
           deadlineSec = BigInt(nativeArg.deadline);
         }
@@ -597,7 +730,7 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
     }
   }
 
-  return { user, ticker, destinationDomain, routeMode, amountStroops, deadlineSec };
+  return { user, ticker, destinationDomain, routeMode, amountStroops, minSharesWad, deadlineSec };
 }
 
 export async function settleCrossChainStockTx(
@@ -786,7 +919,7 @@ export async function settleCrossChainStockTx(
         body: { ok: false, state: 'ERROR', txHash: cleanHash, error: 'Base settler wallet not configured.' },
       };
     }
-    const irisRecipient = (msgBody?.mintRecipient ?? '').toLowerCase();
+    const irisRecipient = normalizeEvmAddressHex(msgBody?.mintRecipient ?? '');
     if (irisRecipient !== baseAcc.address.toLowerCase()) {
       return {
         status: 200,
@@ -824,30 +957,203 @@ export async function settleCrossChainStockTx(
     const targetTokenAddress = isDirectBase ? baseStock!.address : bstock!.token;
     const targetDecimals = isDirectBase ? baseStock!.decimals : bstock!.decimals;
 
-    // Lock before quoting/sending
-    const lockRecord: SettleResult = { ok: true, state: 'SETTLING', txHash: cleanHash };
-    localSettlementCache.set(cleanHash, lockRecord);
-    await writeConvexSettlement({
+    // C2 + C3: Atomic serializable Convex lock (fail-closed!) before quoting/swapping
+    const publicClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });
+    const walletClient = createWalletClient({
+      account: baseAcc,
+      chain: base,
+      transport: http(BASE_MAINNET_RPC),
+    });
+
+    const lock = await acquireConvexSettlementLock({
       txHash: cleanHash,
       userAddress: userEvmRecipient,
       ticker: intent.ticker,
       destinationNetwork: targetChainLabel,
       destinationDomain: 6,
-      stockTxHash: '',
       settlerAddress: baseAcc.address,
       amountUsdc: netUsdcNum,
-      stockAmount: '0',
-      status: 'SETTLING',
     });
+    if (!lock.ok) {
+      if (lock.reason === 'UNAVAILABLE') {
+        return {
+          status: 503,
+          body: { ok: false, state: 'ERROR', txHash: cleanHash, error: lock.error },
+        };
+      }
+      if (lock.existingStatus === 'SETTLED') {
+        const settledExisting: SettleResult = {
+          ok: true,
+          state: 'SETTLED',
+          txHash: cleanHash,
+          ticker: intent.ticker,
+          destinationDomain: 6,
+          destinationChain: lock.existingDestinationNetwork || targetChainLabel,
+          recipient: lock.existingRecipient || userEvmRecipient,
+          netUsdcAmount: (lock.existingAmountUsdc ?? netUsdcNum).toFixed(6),
+          stockAmount: lock.existingStockAmount,
+          settlementTxHash: lock.existingSwapHash,
+          stockExplorerUrl:
+            (lock.existingDestinationNetwork || targetChainLabel) === 'Base'
+              ? `https://basescan.org/tx/${lock.existingSwapHash}`
+              : `https://scan.li.fi/tx/${lock.existingSwapHash}`,
+        };
+        localSettlementCache.set(cleanHash, settledExisting);
+        return { status: 200, body: settledExisting };
+      }
+      if (lock.existingStatus === 'REFUNDED') {
+        const refundedExisting: SettleResult = {
+          ok: true,
+          state: 'REFUNDED',
+          txHash: cleanHash,
+          ticker: intent.ticker,
+          destinationDomain: 6,
+          destinationChain: targetChainLabel,
+          recipient: lock.existingRecipient || userEvmRecipient,
+          netUsdcAmount: (lock.existingAmountUsdc ?? netUsdcNum).toFixed(6),
+          settlementTxHash: lock.existingSwapHash,
+          stockExplorerUrl: `https://basescan.org/tx/${lock.existingSwapHash}`,
+          note: `Refunded Base USDC directly to ${lock.existingRecipient || userEvmRecipient}.`,
+        };
+        localSettlementCache.set(cleanHash, refundedExisting);
+        return { status: 200, body: refundedExisting };
+      }
+      // C3: If a previous lambda already broadcast a swap tx and timed out, reconcile it on-chain — NEVER re-swap!
+      if (lock.existingStatus === 'SETTLING_WITH_TX' && lock.existingSwapHash?.startsWith('0x')) {
+        try {
+          const prevReceipt = await publicClient.getTransactionReceipt({
+            hash: lock.existingSwapHash as Hex,
+          });
+          if (prevReceipt.status === 'success') {
+            const reconciled: SettleResult = {
+              ok: true,
+              state: 'SETTLED',
+              txHash: cleanHash,
+              ticker: intent.ticker,
+              destinationDomain: 6,
+              destinationChain: targetChainLabel,
+              recipient: userEvmRecipient,
+              netUsdcAmount: netUsdcStr,
+              stockSymbol: targetSymbol,
+              stockTokenAddress: targetTokenAddress,
+              stockAmount: lock.existingStockAmount || '0',
+              settlementTxHash: lock.existingSwapHash,
+              stockExplorerUrl: isDirectBase
+                ? `https://basescan.org/tx/${lock.existingSwapHash}`
+                : `https://scan.li.fi/tx/${lock.existingSwapHash}`,
+              note: `Confirmed previously broadcast settlement tx ${lock.existingSwapHash.slice(0, 10)}….`,
+            };
+            localSettlementCache.set(cleanHash, reconciled);
+            await writeConvexSettlement({
+              txHash: cleanHash,
+              userAddress: userEvmRecipient,
+              ticker: intent.ticker,
+              destinationNetwork: targetChainLabel,
+              destinationDomain: 6,
+              stockTxHash: lock.existingSwapHash,
+              settlerAddress: baseAcc.address,
+              amountUsdc: netUsdcNum,
+              stockAmount: lock.existingStockAmount || '0',
+              status: 'SETTLED',
+            });
+            return { status: 200, body: reconciled };
+          }
+        } catch {
+          // Receipt still pending on Base — do NOT broadcast a duplicate swap
+        }
+        return {
+          status: 202,
+          body: {
+            ok: true,
+            state: 'SETTLING',
+            txHash: cleanHash,
+            settlementTxHash: lock.existingSwapHash,
+            note: `Awaiting confirmation of broadcast swap tx ${lock.existingSwapHash.slice(0, 10)}….`,
+          },
+        };
+      }
+      return {
+        status: 202,
+        body: { ok: true, state: 'SETTLING', txHash: cleanHash, note: 'Auto-settlement is currently in progress.' },
+      };
+    }
+
+    localSettlementCache.set(cleanHash, { ok: true, state: 'SETTLING', txHash: cleanHash });
+
+    // H1: Automatic Base USDC refund fallback so funds NEVER strand in the hot settler EOA
+    const refundBaseUsdc = async (reason: string): Promise<{ status: number; body: SettleResult }> => {
+      try {
+        const refundHash = await walletClient.writeContract({
+          address: BASE_USDC_ADDRESS,
+          abi: erc20Abi,
+          functionName: 'transfer',
+          args: [userEvmRecipient, netUsdcMicro],
+        });
+        await writeConvexSettlement({
+          txHash: cleanHash,
+          userAddress: userEvmRecipient,
+          ticker: intent.ticker!,
+          destinationNetwork: targetChainLabel,
+          destinationDomain: 6,
+          stockTxHash: refundHash,
+          settlerAddress: baseAcc.address,
+          amountUsdc: netUsdcNum,
+          stockAmount: '0',
+          status: 'SETTLING',
+        });
+        const refundReceipt = await publicClient.waitForTransactionReceipt({ hash: refundHash });
+        if (refundReceipt.status === 'success') {
+          const refunded: SettleResult = {
+            ok: true,
+            state: 'REFUNDED',
+            txHash: cleanHash,
+            ticker: intent.ticker!,
+            destinationDomain: 6,
+            destinationChain: targetChainLabel,
+            recipient: userEvmRecipient,
+            netUsdcAmount: netUsdcStr,
+            settlementTxHash: refundHash,
+            stockExplorerUrl: `https://basescan.org/tx/${refundHash}`,
+            note: `${reason} Automatically refunded ${netUsdcStr} Base USDC directly to ${userEvmRecipient}.`,
+          };
+          localSettlementCache.set(cleanHash, refunded);
+          await writeConvexSettlement({
+            txHash: cleanHash,
+            userAddress: userEvmRecipient,
+            ticker: intent.ticker!,
+            destinationNetwork: targetChainLabel,
+            destinationDomain: 6,
+            stockTxHash: refundHash,
+            settlerAddress: baseAcc.address,
+            amountUsdc: netUsdcNum,
+            stockAmount: '0',
+            status: 'REFUNDED',
+          });
+          return { status: 200, body: refunded };
+        }
+      } catch {
+        /* fall through to error */
+      }
+      localSettlementCache.delete(cleanHash);
+      await writeConvexSettlement({
+        txHash: cleanHash,
+        userAddress: userEvmRecipient,
+        ticker: intent.ticker!,
+        destinationNetwork: targetChainLabel,
+        destinationDomain: 6,
+        stockTxHash: '',
+        settlerAddress: baseAcc.address,
+        amountUsdc: netUsdcNum,
+        stockAmount: '0',
+        status: 'FAILED',
+      });
+      return {
+        status: 500,
+        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: reason },
+      };
+    };
 
     try {
-      const publicClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });
-      const walletClient = createWalletClient({
-        account: baseAcc,
-        chain: base,
-        transport: http(BASE_MAINNET_RPC),
-      });
-
       const usdcBal = await publicClient.readContract({
         address: BASE_USDC_ADDRESS,
         abi: erc20Abi,
@@ -856,6 +1162,18 @@ export async function settleCrossChainStockTx(
       });
       if (usdcBal < netUsdcMicro) {
         localSettlementCache.delete(cleanHash);
+        await writeConvexSettlement({
+          txHash: cleanHash,
+          userAddress: userEvmRecipient,
+          ticker: intent.ticker,
+          destinationNetwork: targetChainLabel,
+          destinationDomain: 6,
+          stockTxHash: '',
+          settlerAddress: baseAcc.address,
+          amountUsdc: netUsdcNum,
+          stockAmount: '0',
+          status: 'FAILED',
+        });
         return {
           status: 409,
           body: {
@@ -938,18 +1256,9 @@ export async function settleCrossChainStockTx(
         });
         if (!quoteRes.ok) {
           const errTxt = await quoteRes.text().catch(() => '');
-          localSettlementCache.delete(cleanHash);
-          return {
-            status: 422,
-            body: {
-              ok: false,
-              state: 'SWAP_ROUTE_UNAVAILABLE',
-              txHash: cleanHash,
-              recipient: userEvmRecipient,
-              netUsdcAmount: netUsdcStr,
-              error: `${targetChainLabel} swap quote failed (${quoteRes.status}). ${errTxt.slice(0, 160)}`,
-            },
-          };
+          return await refundBaseUsdc(
+            `${targetChainLabel} swap quote unavailable (${quoteRes.status}: ${errTxt.slice(0, 80)}).`
+          );
         }
 
         const quote = (await quoteRes.json()) as {
@@ -957,16 +1266,7 @@ export async function settleCrossChainStockTx(
           transactionRequest?: { to?: string; data?: string; value?: string };
         };
         if (!quote.transactionRequest?.to || !quote.transactionRequest?.data) {
-          localSettlementCache.delete(cleanHash);
-          return {
-            status: 422,
-            body: {
-              ok: false,
-              state: 'SWAP_ROUTE_UNAVAILABLE',
-              txHash: cleanHash,
-              error: 'Aggregator returned no executable transactionRequest.',
-            },
-          };
+          return await refundBaseUsdc('Aggregator returned no executable transactionRequest.');
         }
         approvalAddr = quote.estimate?.approvalAddress
           ? getAddress(quote.estimate.approvalAddress)
@@ -977,6 +1277,35 @@ export async function settleCrossChainStockTx(
         expectedOutRaw = quote.estimate?.toAmount ?? '0';
       }
 
+      // H3: Enforce strict router allowlist & ETH value cap (never call/approve arbitrary API addresses)
+      if (
+        !BASE_ALLOWED_SWAP_ROUTERS.has(txTo.toLowerCase()) ||
+        (approvalAddr && !BASE_ALLOWED_SWAP_ROUTERS.has(approvalAddr.toLowerCase()))
+      ) {
+        return await refundBaseUsdc(`Aggregator returned unallowlisted router ${txTo}.`);
+      }
+      if (isDirectBase && txValue > 0n) {
+        return await refundBaseUsdc('Unexpected non-zero ETH value on Base stock swap.');
+      }
+      if (!isDirectBase && txValue > MAX_BRIDGE_ETH_VALUE_WEI) {
+        return await refundBaseUsdc('Cross-chain bridge ETH fee exceeded safety cap.');
+      }
+
+      // H2: Enforce user's signed on-chain min_shares_wad floor (18-decimal WAD) — refund if breached
+      if (intent.minSharesWad && intent.minSharesWad > 0n && /^\d+$/.test(expectedOutRaw)) {
+        const outBig = BigInt(expectedOutRaw);
+        const expectedWad =
+          targetDecimals <= 18
+            ? outBig * 10n ** BigInt(18 - targetDecimals)
+            : outBig / 10n ** BigInt(targetDecimals - 18);
+        if (expectedWad < intent.minSharesWad) {
+          return await refundBaseUsdc(
+            `Quote output (${(Number(outBig) / 10 ** targetDecimals).toFixed(6)} ${targetSymbol}) fell below your signed min_shares_wad floor.`
+          );
+        }
+      }
+
+      // H3: Exact-amount USDC approval ONLY (never maxUint256 on hot settler wallet)
       if (approvalAddr) {
         const allowance = await publicClient.readContract({
           address: BASE_USDC_ADDRESS,
@@ -989,7 +1318,7 @@ export async function settleCrossChainStockTx(
             address: BASE_USDC_ADDRESS,
             abi: erc20Abi,
             functionName: 'approve',
-            args: [approvalAddr, maxUint256],
+            args: [approvalAddr, netUsdcMicro],
           });
           await publicClient.waitForTransactionReceipt({ hash: approveHash });
         }
@@ -1000,22 +1329,27 @@ export async function settleCrossChainStockTx(
         data: txData,
         value: txValue,
       });
+
+      // C3: Persist swapHash to Convex IMMEDIATELY before waiting for receipt so timeouts NEVER double-swap!
+      const stockAmt = (Number(expectedOutRaw) / 10 ** targetDecimals).toFixed(6);
+      await writeConvexSettlement({
+        txHash: cleanHash,
+        userAddress: userEvmRecipient,
+        ticker: intent.ticker,
+        destinationNetwork: targetChainLabel,
+        destinationDomain: 6,
+        stockTxHash: swapHash,
+        settlerAddress: baseAcc.address,
+        amountUsdc: netUsdcNum,
+        stockAmount: stockAmt,
+        status: 'SETTLING',
+      });
+
       const receipt = await publicClient.waitForTransactionReceipt({ hash: swapHash });
       if (receipt.status !== 'success') {
-        localSettlementCache.delete(cleanHash);
-        return {
-          status: 500,
-          body: {
-            ok: false,
-            state: 'ERROR',
-            txHash: cleanHash,
-            settlementTxHash: swapHash,
-            error: `${targetChainLabel} swap transaction reverted on Base.`,
-          },
-        };
+        return await refundBaseUsdc(`${targetChainLabel} swap reverted on-chain (${swapHash.slice(0, 10)}…).`);
       }
 
-      const stockAmt = (Number(expectedOutRaw) / 10 ** targetDecimals).toFixed(6);
       const stockExplorerUrl = isDirectBase
         ? `https://basescan.org/tx/${swapHash}`
         : `https://scan.li.fi/tx/${swapHash}`;
@@ -1142,6 +1476,45 @@ export async function settleCrossChainStockTx(
           recipient: userSolRecipient,
           error: `Recipient ${userSolRecipient} has no ${spec.symbol} token account yet; receive or initialize ${spec.symbol} once in Phantom/Solflare, or swap from USDC.`,
         },
+      };
+    }
+
+    const solLock = await acquireConvexSettlementLock({
+      txHash: cleanHash,
+      userAddress: userSolRecipient,
+      ticker: intent.ticker,
+      destinationNetwork: 'Solana',
+      destinationDomain: 5,
+      settlerAddress: solKeys.address,
+      amountUsdc: netUsdcNum,
+    });
+    if (!solLock.ok) {
+      if (solLock.reason === 'UNAVAILABLE') {
+        return {
+          status: 503,
+          body: { ok: false, state: 'ERROR', txHash: cleanHash, error: solLock.error },
+        };
+      }
+      if (solLock.existingStatus === 'SETTLED') {
+        const existingSol: SettleResult = {
+          ok: true,
+          state: 'SETTLED',
+          txHash: cleanHash,
+          ticker: intent.ticker,
+          destinationDomain: 5,
+          destinationChain: 'Solana',
+          recipient: solLock.existingRecipient || userSolRecipient,
+          netUsdcAmount: (solLock.existingAmountUsdc ?? netUsdcNum).toFixed(6),
+          stockAmount: solLock.existingStockAmount,
+          settlementTxHash: solLock.existingSwapHash,
+          stockExplorerUrl: `https://solscan.io/tx/${solLock.existingSwapHash}`,
+        };
+        localSettlementCache.set(cleanHash, existingSol);
+        return { status: 200, body: existingSol };
+      }
+      return {
+        status: 202,
+        body: { ok: true, state: 'SETTLING', txHash: cleanHash, note: 'Solana auto-settlement is currently in progress.' },
       };
     }
 

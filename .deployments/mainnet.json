@@ -54,15 +54,17 @@
     },
     "baseMainnetReverseRouter": {
       "chainId": 8453,
-      "address": "0xac0261121957ccbF1D66F4469F3fA324b3ec1DCd",
-      "deployTx": "0x3b1919cccc17eaa8421d64ac282f9c7ac6526563ea431ccc91704da5f802a0e1",
+      "address": "0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3",
+      "deployTx": "0x1bd82814b1d7938479a957283f31d0bfb7a161c53e934798783e7588dab0cb8d",
       "usdc": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "swapRouter": "0x6131B5fae19EA4f9D964eAc0408E4408b66337b5",
       "tokenMessengerV2": "0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d",
       "stellarCctpForwarder": "CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T",
       "deployer": "0xA4327C2dE0e95a02F2171606d0EF554B63Af3bF3",
       "source": "contracts/src/ParallaxBaseReverseRouter.sol",
       "immutableZeroAdmin": true,
-      "deployedAt": "2026-12-24T22:22:00Z",
+      "pinnedSwapRouter": true,
+      "deployedAt": "2026-12-24T22:50:40Z",
       "status": "deployed_live_on_base_mainnet"
     },
     "solanaMainnetForwarder": {

@@ -18,11 +18,13 @@ interface ITokenMessengerV2 {
     ) external;
 }
 
-/// @title ParallaxBaseReverseRouter
+/// @title ParallaxBaseReverseRouter (v2 — Hardened, Pinned Swap Router)
 /// @notice Immutable, zero-admin, zero-custody 1-click Base Mainnet reverse stock router.
 ///         In ONE single user transaction:
 ///           1. Pulls tokenized stock (e.g. NVDAc) from msg.sender
-///           2. Swaps stock -> Base native USDC via DEX aggregator calldata (e.g. KyberSwap)
+///           2. Swaps stock -> Base native USDC ONLY via the pinned immutable `SWAP_ROUTER`
+///              (KyberSwap MetaAggregationRouterV2: 0x6131B5fae19EA4f9D964eAc0408E4408b66337b5)
+///              — never accepts a caller-supplied arbitrary call target!
 ///           3. Enforces exact post-swap `usdcReceived >= minUsdcOut`
 ///           4. Burns 100% of received USDC on Circle CCTP V2 `depositForBurnWithHook` directly to
 ///              Circle's official Stellar Mainnet `CctpForwarder` (`CBZL2…DF5T`) for G… delivery.
@@ -37,6 +39,9 @@ contract ParallaxBaseReverseRouter is ReentrancyGuard {
 
     /// @notice Base Mainnet Circle CCTP V2 TokenMessengerV2 (0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d)
     ITokenMessengerV2 public immutable TOKEN_MESSENGER_V2;
+
+    /// @notice Pinned DEX aggregator router (KyberSwap MetaAggregationRouterV2 on Base Mainnet)
+    address public immutable SWAP_ROUTER;
 
     /// @notice Circle's official Stellar Mainnet CctpForwarder contract ID as bytes32:
     ///         CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T
@@ -56,22 +61,29 @@ contract ParallaxBaseReverseRouter is ReentrancyGuard {
     error SwapFailed();
     error SlippageExceeded(uint256 usdcReceived, uint256 minUsdcOut);
 
-    constructor(IERC20 usdc_, ITokenMessengerV2 tokenMessengerV2_, bytes32 stellarCctpForwarder_) {
+    constructor(
+        IERC20 usdc_,
+        ITokenMessengerV2 tokenMessengerV2_,
+        address swapRouter_,
+        bytes32 stellarCctpForwarder_
+    ) {
         if (
             address(usdc_) == address(0) || address(tokenMessengerV2_) == address(0)
-                || stellarCctpForwarder_ == bytes32(0)
+                || swapRouter_ == address(0) || swapRouter_ == address(usdc_)
+                || swapRouter_ == address(tokenMessengerV2_) || stellarCctpForwarder_ == bytes32(0)
         ) revert BadParams();
         USDC = usdc_;
         TOKEN_MESSENGER_V2 = tokenMessengerV2_;
+        SWAP_ROUTER = swapRouter_;
         STELLAR_CCTP_FORWARDER = stellarCctpForwarder_;
     }
 
-    /// @notice Atomically swaps a Base tokenized stock into USDC and burns it over Circle CCTP V2
-    ///         addressed to Circle's Stellar CctpForwarder carrying the user's Stellar G…/C…/M… hook.
+    /// @notice Atomically swaps a Base tokenized stock into USDC via the pinned SWAP_ROUTER and burns
+    ///         it over Circle CCTP V2 addressed to Circle's Stellar CctpForwarder carrying the user's
+    ///         Stellar G…/C…/M… hook.
     function sellStockToStellar(
         IERC20 stockToken,
         uint256 stockAmount,
-        address swapRouter,
         bytes calldata swapData,
         uint256 minUsdcOut,
         uint256 maxCctpFee,
@@ -80,9 +92,8 @@ contract ParallaxBaseReverseRouter is ReentrancyGuard {
     ) external nonReentrant returns (uint256 usdcBurned) {
         if (
             address(stockToken) == address(0) || address(stockToken) == address(USDC)
-                || stockAmount == 0 || swapRouter == address(0) || swapRouter == address(USDC)
-                || swapRouter == address(TOKEN_MESSENGER_V2) || swapData.length == 0
-                || minUsdcOut == 0
+                || address(stockToken) == SWAP_ROUTER || address(stockToken) == address(TOKEN_MESSENGER_V2)
+                || stockAmount == 0 || swapData.length == 0 || minUsdcOut == 0
         ) revert BadParams();
 
         _validateStellarForwardHook(stellarHookData);
@@ -90,13 +101,13 @@ contract ParallaxBaseReverseRouter is ReentrancyGuard {
         uint256 usdcBefore = USDC.balanceOf(address(this));
         uint256 stockBefore = stockToken.balanceOf(address(this));
 
-        // 1. Pull stock from seller
+        // 1. Pull exact stock amount from seller
         stockToken.safeTransferFrom(msg.sender, address(this), stockAmount);
 
-        // 2. Approve DEX router for exact amount and execute swap -> Base USDC
-        stockToken.forceApprove(swapRouter, stockAmount);
-        (bool ok,) = swapRouter.call(swapData);
-        stockToken.forceApprove(swapRouter, 0);
+        // 2. Approve ONLY pinned SWAP_ROUTER for exact amount and execute swap -> Base USDC
+        stockToken.forceApprove(SWAP_ROUTER, stockAmount);
+        (bool ok,) = SWAP_ROUTER.call(swapData);
+        stockToken.forceApprove(SWAP_ROUTER, 0);
         if (!ok) revert SwapFailed();
 
         // Refund any unspent stock dust back to seller
