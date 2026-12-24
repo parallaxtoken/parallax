@@ -1,6 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useConnectModal } from '@rainbow-me/rainbowkit';
+import { useAccount, useDisconnect, useSendTransaction, useSwitchChain } from 'wagmi';
+import { base } from 'wagmi/chains';
+import type { Address, Hex } from 'viem';
 import {
   AlertTriangle,
   ArrowRight,
@@ -36,10 +40,6 @@ interface ReverseQuoteResponse {
   error?: string;
 }
 
-interface Eip1193Provider {
-  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
-}
-
 export function ReverseStockSellClient({
   ticker,
   compact = false,
@@ -50,10 +50,17 @@ export function ReverseStockSellClient({
   // Optional convenience: if Stellar wallet is already connected in header, pre-fill recipient
   const { wallet: headerStellarWallet } = useStellarWallet();
 
+  // RainbowKit + Wagmi EVM wallet hooks (supports MetaMask, Coinbase Smart Wallet, Rabby, Phantom EVM, etc.)
+  const { openConnectModal } = useConnectModal();
+  const { address: evmAddress, chainId: evmChainId, isConnected: evmConnected } = useAccount();
+  const { disconnect: disconnectEvm } = useDisconnect();
+  const { switchChainAsync } = useSwitchChain();
+  const { sendTransactionAsync } = useSendTransaction();
+
   const [sourceChain, setSourceChain] = useState<'base' | 'solana'>('base');
-  const [evmAddress, setEvmAddress] = useState<string | null>(null);
   const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
-  const [connectingWallet, setConnectingWallet] = useState(false);
+  const [connectingSolana, setConnectingSolana] = useState(false);
+  const [walletConnectError, setWalletConnectError] = useState<string | null>(null);
 
   const [stellarRecipient, setStellarRecipient] = useState('');
   const [receiveAsset, setReceiveAsset] = useState<'USDC' | 'XLM'>('USDC');
@@ -81,7 +88,7 @@ export function ReverseStockSellClient({
 
   const validShares = Number(shares);
   const stockLabel = sourceChain === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker}x`;
-  const activeSourceAddress = sourceChain === 'base' ? evmAddress : solanaAddress;
+  const activeSourceAddress = sourceChain === 'base' ? (evmConnected ? evmAddress ?? null : null) : solanaAddress;
 
   const estimatedReceive = quote
     ? receiveAsset === 'USDC'
@@ -134,30 +141,37 @@ export function ReverseStockSellClient({
   }, [ticker, shares, sourceChain, trimmedRecipient]);
 
   async function handleConnectSourceWallet() {
+    setWalletConnectError(null);
     setError(null);
-    setConnectingWallet(true);
-    try {
-      if (sourceChain === 'base') {
-        const eth = (window as unknown as { ethereum?: Eip1193Provider }).ethereum;
-        if (!eth) {
-          throw new Error('Install MetaMask, Rabby, or Coinbase Wallet to connect on Base.');
-        }
-        const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[];
-        if (!accounts?.[0]) throw new Error('No Base wallet account selected.');
-        setEvmAddress(accounts[0]);
-      } else {
-        const pub = await connectSolanaWalletAddress();
-        setSolanaAddress(pub);
+    if (sourceChain === 'base') {
+      if (openConnectModal) {
+        openConnectModal();
+        return;
       }
+      setWalletConnectError(
+        'Wallet modal unavailable. Make sure MetaMask, Coinbase Wallet, or Rabby is installed.'
+      );
+      return;
+    }
+
+    setConnectingSolana(true);
+    try {
+      const pub = await connectSolanaWalletAddress();
+      setSolanaAddress(pub);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not connect wallet.');
+      setWalletConnectError(
+        e instanceof Error
+          ? e.message
+          : 'No Solana wallet detected. Install Phantom or Solflare to connect.'
+      );
     } finally {
-      setConnectingWallet(false);
+      setConnectingSolana(false);
     }
   }
 
   function handleDisconnectSourceWallet() {
-    if (sourceChain === 'base') setEvmAddress(null);
+    setWalletConnectError(null);
+    if (sourceChain === 'base') disconnectEvm();
     else setSolanaAddress(null);
   }
 
@@ -171,26 +185,17 @@ export function ReverseStockSellClient({
       return;
     }
 
-    const eth = (window as unknown as { ethereum?: Eip1193Provider }).ethereum;
-    if (!eth) {
-      setError('Install MetaMask, Rabby, or Coinbase Wallet on Base Mainnet to sign the sell.');
+    if (!evmConnected || !evmAddress) {
+      if (openConnectModal) openConnectModal();
+      else setError('Connect your Base wallet first.');
       return;
     }
 
     setExecuting(true);
     try {
-      const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[];
-      const sender = accounts?.[0];
-      if (!sender) throw new Error('No Base wallet connected.');
-      setEvmAddress(sender);
-
-      try {
-        await eth.request({
-          method: 'wallet_switchEthereumChain',
-          params: [{ chainId: '0x2105' }],
-        });
-      } catch {
-        /* user may already be on Base */
+      if (evmChainId !== base.id) {
+        setExecStatus('Switching wallet network to Base Mainnet (8453)…');
+        await switchChainAsync({ chainId: base.id });
       }
 
       setExecStatus(`Building Base ${stockLabel} → Stellar ${receiveAsset} bundle…`);
@@ -200,14 +205,14 @@ export function ReverseStockSellClient({
         body: JSON.stringify({
           ticker,
           shares: validShares,
-          senderEvmAddress: sender,
+          senderEvmAddress: evmAddress,
           stellarRecipient: trimmedRecipient,
         }),
       });
       const built = (await buildRes.json()) as {
         ok: boolean;
         error?: string;
-        transactions?: Array<{ step: number; label: string; to: string; data: string }>;
+        transactions?: Array<{ step: number; label: string; to: Address; data: Hex }>;
       };
       if (!built.ok || !built.transactions?.length) {
         throw new Error(built.error || 'Could not build sell transactions.');
@@ -216,10 +221,11 @@ export function ReverseStockSellClient({
       let lastHash = '';
       for (const tx of built.transactions) {
         setExecStatus(`Sign Step ${tx.step}/${built.transactions.length}: ${tx.label}`);
-        const hash = (await eth.request({
-          method: 'eth_sendTransaction',
-          params: [{ from: sender, to: tx.to, data: tx.data }],
-        })) as string;
+        const hash = await sendTransactionAsync({
+          chainId: base.id,
+          to: tx.to,
+          data: tx.data,
+        });
         lastHash = hash;
       }
 
@@ -238,32 +244,39 @@ export function ReverseStockSellClient({
 
   return (
     <div className={compact ? 'mt-4 space-y-4' : 'space-y-4'}>
-      {/* Source Wallet Bar (Base EVM / Solana Phantom) — mirrors Buy's top wallet bar */}
-      <div className="flex flex-wrap items-center gap-2">
-        {activeSourceAddress ? (
-          <>
-            <span className="flex-1 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
-              {sourceChain === 'base' ? 'Base' : 'Solana'} · {activeSourceAddress.slice(0, 6)}…
-              {activeSourceAddress.slice(-4)}
-            </span>
+      {/* Source Wallet Bar (RainbowKit Base Wallet Modal / Phantom Solana) */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {activeSourceAddress ? (
+            <>
+              <span className="flex-1 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
+                {sourceChain === 'base' ? 'Base' : 'Solana'} · {activeSourceAddress.slice(0, 6)}…
+                {activeSourceAddress.slice(-4)}
+              </span>
+              <button
+                type="button"
+                onClick={handleDisconnectSourceWallet}
+                className="text-[11px] text-graphite hover:text-gross"
+              >
+                Disconnect
+              </button>
+            </>
+          ) : (
             <button
               type="button"
-              onClick={handleDisconnectSourceWallet}
-              className="text-[11px] text-graphite hover:text-gross"
+              disabled={connectingSolana}
+              onClick={() => void handleConnectSourceWallet()}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink hover:border-net disabled:opacity-50"
             >
-              Disconnect
+              {connectingSolana ? <Loader2 className="size-3.5 animate-spin" /> : <Wallet className="size-3.5" />}
+              <span>{sourceChain === 'base' ? 'Connect Base Wallet' : 'Connect Solana Wallet'}</span>
             </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            disabled={connectingWallet}
-            onClick={() => void handleConnectSourceWallet()}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink hover:border-net disabled:opacity-50"
-          >
-            {connectingWallet ? <Loader2 className="size-3.5 animate-spin" /> : <Wallet className="size-3.5" />}
-            <span>{sourceChain === 'base' ? 'Connect Base Wallet' : 'Connect Solana Wallet'}</span>
-          </button>
+          )}
+        </div>
+        {walletConnectError && (
+          <div className="rounded-xl border border-gross/30 bg-gross/10 p-2.5 text-[11px] text-gross">
+            {walletConnectError}
+          </div>
         )}
       </div>
 
@@ -285,6 +298,7 @@ export function ReverseStockSellClient({
                 key={net.id}
                 type="button"
                 onClick={() => {
+                  setWalletConnectError(null);
                   setMinEdited(false);
                   setSourceChain(net.id);
                 }}
