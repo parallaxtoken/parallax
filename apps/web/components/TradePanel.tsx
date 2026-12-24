@@ -21,7 +21,7 @@ type Mode = 'instant-buy' | 'standing-buy' | 'standing-sell';
 
 export function TradePanel({ ticker }: { ticker: string; bookDeployed?: boolean }) {
   const [stellarAddress, setStellarAddress] = useState<string | null>(null);
-  const [panelTab, setPanelTab] = useState<'buy' | 'reverse'>('buy');
+  const [panelTab, setPanelTab] = useState<'buy' | 'sell'>('buy');
   const [mode] = useState<Mode>('instant-buy');
   const [amount] = useState('100');
   const [tol] = useState(50);
@@ -91,14 +91,14 @@ export function TradePanel({ ticker }: { ticker: string; bookDeployed?: boolean 
     >
       <div className="flex items-center justify-between gap-2 border-b border-rule pb-3">
         <h2 id="trade" className="font-display text-xl font-semibold text-ink">
-          {panelTab === 'buy' ? `Buy ${ticker}` : `Sell ${ticker} → XLM`}
+          {panelTab === 'buy' ? `Buy ${ticker}` : `Sell ${ticker}`}
         </h2>
         {isFlagship ? (
           <div className="inline-flex rounded-full border border-rule bg-paper p-0.5 text-[11px] font-semibold">
             <button
               type="button"
               onClick={() => setPanelTab('buy')}
-              className={`rounded-full px-2.5 py-0.5 transition ${
+              className={`rounded-full px-3 py-0.5 transition ${
                 panelTab === 'buy' ? 'bg-net text-white' : 'text-graphite hover:text-ink'
               }`}
             >
@@ -106,12 +106,12 @@ export function TradePanel({ ticker }: { ticker: string; bookDeployed?: boolean 
             </button>
             <button
               type="button"
-              onClick={() => setPanelTab('reverse')}
-              className={`rounded-full px-2.5 py-0.5 transition ${
-                panelTab === 'reverse' ? 'bg-ink text-paper' : 'text-graphite hover:text-ink'
+              onClick={() => setPanelTab('sell')}
+              className={`rounded-full px-3 py-0.5 transition ${
+                panelTab === 'sell' ? 'bg-net text-white' : 'text-graphite hover:text-ink'
               }`}
             >
-              Sell → XLM
+              Sell
             </button>
           </div>
         ) : (
