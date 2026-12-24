@@ -139,6 +139,26 @@ async function fetchLiveJupiterSwapQuote(
 }
 
 async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | null> {
+  // 1. Primary: Stellar Mainnet Horizon SDEX live orderbook rate (100 XLM -> Circle USDC) — exact execution venue!
+  try {
+    const res = await fetch(
+      'https://horizon.stellar.org/paths/strict-send?source_asset_type=native&source_amount=100&destination_assets=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+      { signal: AbortSignal.timeout(5_000), cache: 'no-store' }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        _embedded?: { records?: Array<{ destination_amount?: string }> };
+      };
+      const outUsdc = Number(json._embedded?.records?.[0]?.destination_amount ?? 0);
+      if (outUsdc > 0 && Number.isFinite(outUsdc)) {
+        return { price: outUsdc / 100, source: 'stellar-sdex' };
+      }
+    }
+  } catch {
+    /* fallback below */
+  }
+
+  // 2. Fallback: Pyth Hermes live XLM/USD
   try {
     const res = await fetch(
       `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_USD_ID}`,
@@ -158,6 +178,7 @@ async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | nu
     /* fallback below */
   }
 
+  // 3. Fallback: CoinGecko
   try {
     const res = await fetch(
       'https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd',
