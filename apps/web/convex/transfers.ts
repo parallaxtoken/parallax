@@ -100,12 +100,13 @@ export const claimSettlement = mutation({
           existingAmountUsdc: existing.amountUsdc,
         };
       }
-      if (existing.status === 'SETTLING') {
-        // If a swap tx was already broadcast, NEVER allow a second swap; caller must reconcile on-chain!
+      if (existing.status === 'SETTLING' || existing.status === 'REFUNDING') {
+        const isRefunding = existing.status === 'REFUNDING';
+        // If a swap or refund tx was already broadcast, NEVER allow a second tx; caller must reconcile on-chain!
         if (existing.routeMode && existing.routeMode.length > 10) {
           return {
             acquired: false,
-            existingStatus: 'SETTLING_WITH_TX',
+            existingStatus: isRefunding ? 'REFUNDING_WITH_TX' : 'SETTLING_WITH_TX',
             existingSwapHash: existing.routeMode,
             existingStockAmount: existing.minSharesWad,
             existingRecipient: existing.userAddress,
@@ -116,7 +117,7 @@ export const claimSettlement = mutation({
         if (now - existing.updatedAtMs < 90_000) {
           return {
             acquired: false,
-            existingStatus: 'SETTLING',
+            existingStatus: existing.status,
             existingSwapHash: existing.routeMode,
             existingRecipient: existing.userAddress,
             existingDestinationNetwork: existing.destinationNetwork,

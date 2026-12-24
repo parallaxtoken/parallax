@@ -2,26 +2,32 @@ import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
-/** A2A agent card for the Parallax planner and certificate seller. */
+/** A2A agent card for Parallax Protocol (Stellar Protocol 30 + Base/Solana Stock & Stablecoin Rails). */
 export async function GET(req: Request) {
   const origin = process.env.PUBLIC_WEB_ORIGIN ?? new URL(req.url).origin;
   return NextResponse.json({
-    name: 'Parallax',
-    description: 'Real shares per dollar for tokenized stocks on Stellar (Soroban) & Multi-chain. Wrappers quote. Shares decide.',
-    url: `${origin}/api/mcp`,
-    version: '0.1.0',
-    provider: { organization: 'Parallax' },
+    name: 'Parallax Protocol',
+    description:
+      'Non-custodial tokenized US stocks & native USDC stablecoin bridge across Stellar (Protocol 30), Base Mainnet, Solana, and BNB Chain over Circle CCTP V2.',
+    url: `${origin}/mcp`,
+    version: '0.4.0',
+    provider: { organization: 'Parallax Protocol' },
     capabilities: { streaming: false, pushNotifications: false },
     defaultInputModes: ['application/json'],
     defaultOutputModes: ['application/json'],
     skills: [
-      { id: 'parallax_shelf', name: 'Shelf', description: 'Every wrapper of a ticker with unit, route and net premium, in shares.' },
-      { id: 'parallax_decompose', name: 'Decompose', description: 'Split a wrapper price into gross, unit and net.' },
-      { id: 'parallax_best_route', name: 'Best route', description: 'The wrapper that delivers the most shares for an amount.' },
-      { id: 'parallax_verify_fill', name: 'Verify fill', description: 'Recompute a fill from chain logs.' },
-      { id: 'parallax_session', name: 'Session', description: 'Market session and reference age for a ticker.' },
+      { id: 'list_markets', name: 'List Markets', description: 'List all 9 verified US stock & USDC stablecoin markets across Stellar, Base, Solana, and BSC.' },
+      { id: 'quote_stock_buy', name: 'Quote Buy', description: 'Live cross-chain buy quote from Stellar USDC or XLM to Base, Solana, or BSC.' },
+      { id: 'quote_stock_sell', name: 'Quote Reverse Sell / USDC Bridge', description: 'Live reverse Base/Solana stock or USDC stablecoin quote back to Stellar USDC or XLM.' },
+      { id: 'check_oracle_guard', name: 'Multi-Oracle Guard', description: '3-source live median price guard with 250 bps circuit breaker.' },
+      { id: 'plan_agent_batch', name: 'Agent Multi-Account Batch', description: 'Parse natural-language multi-recipient payouts and enforce per-tx & daily caps.' },
+      { id: 'track_transfer', name: 'Track Transfer', description: 'Track live Stellar CCTP V2 burn and Circle Iris attestation state.' },
     ],
     identity: null,
-    payments: { standard: 'x402', endpoint: `${origin}/api/certificate` },
+    discovery: {
+      llms: `${origin}/llms.txt`,
+      openapi: `${origin}/api/openapi.json`,
+      orbit: `${origin}/app/orbit`,
+    },
   });
 }

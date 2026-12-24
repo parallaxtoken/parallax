@@ -6,9 +6,7 @@ import {
   ArrowDownUp,
   ArrowRight,
   Bot,
-  CheckCircle2,
   ExternalLink,
-  Fingerprint,
   Globe,
   Layers,
   Loader2,
@@ -24,11 +22,6 @@ import {
   STELLAR_TESTNET,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import {
-  createPasskeyTestnetSession,
-  executeSponsoredTestnetPing,
-  type PasskeyTestnetSession,
-} from '@/lib/passkeyWallet';
 import {
   getNetworkPassphrase,
   getRpcUrl,
@@ -113,9 +106,7 @@ function deterministicDepositId(wallet: string, ticker: string): string {
 const BRIDGE_CHAINS = [
   { id: 'base', label: 'Base' },
   { id: 'solana', label: 'Solana' },
-  { id: 'arbitrum', label: 'Arbitrum' },
   { id: 'bsc', label: 'BNB Chain' },
-  { id: 'xlayer', label: 'X Layer' },
   { id: 'stellar', label: 'Stellar' },
 ] as const;
 
@@ -163,18 +154,6 @@ export function FullOrbitClient({
     ok: boolean;
     txHash?: string;
     explorerUrl?: string;
-    error?: string;
-  } | null>(null);
-
-  // 4. Passkey sponsored testnet demo
-  const [pkBusy, setPkBusy] = useState(false);
-  const [pkSession, setPkSession] = useState<PasskeyTestnetSession | null>(null);
-  const [pkTxBusy, setPkTxBusy] = useState(false);
-  const [pkTxResult, setPkTxResult] = useState<{
-    ok: boolean;
-    txHash?: string;
-    explorerUrl?: string;
-    sponsoredBy?: string;
     error?: string;
   } | null>(null);
 
@@ -235,16 +214,41 @@ export function FullOrbitClient({
   }
 
   async function signAndBroadcastAtomicStellarBatch() {
-    if (!batchPlan?.atomicStellarXdr) return;
-    setBatchSigning(true);
     setBatchTxResult(null);
+    if (!wallet) {
+      await connectFreighter();
+      return;
+    }
+    setBatchSigning(true);
     try {
-      if (!wallet) {
-        await connectFreighter();
-        throw new Error('Wallet connected — click again to sign and submit the atomic batch.');
+      let xdrToSign = batchPlan?.atomicStellarXdr ?? null;
+      if (!xdrToSign) {
+        // Rebuild on-demand with connected Stellar wallet so button is NEVER a silent no-op!
+        const res = await fetch('/api/agent/batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: agentPrompt,
+            sourceStellarAddress: wallet.publicKey,
+            network: isMainnetMode() ? 'mainnet' : 'testnet',
+            policy: {
+              maxPerTxUsdc: Number(maxPerTx || 25),
+              dailyCapUsdc: Number(dailyCap || 100),
+              allowedTickers,
+            },
+          }),
+        });
+        const fresh = (await res.json()) as AgentBatchResponse;
+        setBatchPlan(fresh);
+        xdrToSign = fresh.atomicStellarXdr;
+      }
+      if (!xdrToSign) {
+        throw new Error(
+          'Could not build atomic Stellar XDR. Make sure your connected Stellar wallet is funded on the active network.'
+        );
       }
       const passphrase = getNetworkPassphrase();
-      const signedXdr = await signStellarTransactionXdr(batchPlan.atomicStellarXdr, wallet);
+      const signedXdr = await signStellarTransactionXdr(xdrToSign, wallet);
       const tx = TransactionBuilder.fromXDR(signedXdr, passphrase);
       const server = new rpc.Server(getRpcUrl());
       const sent = await server.sendTransaction(tx);
@@ -286,37 +290,16 @@ export function FullOrbitClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bridgePayAsset, bridgeAmount, bridgeDestChain, bridgeDestAsset, bridgeRecipient]);
 
+  // Rebuild batch plan whenever wallet connects/disconnects so atomicStellarXdr stays fresh
   useEffect(() => {
     void planAgentBatch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [connectedStellar]);
 
   function toggleAllowed(t: string) {
     setAllowedTickers((prev) =>
       prev.includes(t) ? (prev.length > 1 ? prev.filter((x) => x !== t) : prev) : [...prev, t]
     );
-  }
-
-  async function handlePasskeyCreate() {
-    setPkBusy(true);
-    setPkTxResult(null);
-    try {
-      const s = await createPasskeyTestnetSession();
-      setPkSession(s);
-    } finally {
-      setPkBusy(false);
-    }
-  }
-
-  async function handleSponsoredTx() {
-    setPkTxBusy(true);
-    setPkTxResult(null);
-    try {
-      const res = await executeSponsoredTestnetPing(ticker);
-      setPkTxResult(res);
-    } finally {
-      setPkTxBusy(false);
-    }
   }
 
   return (
@@ -364,10 +347,10 @@ export function FullOrbitClient({
           </div>
 
           <h2 className="font-display text-xl font-semibold text-ink">
-            Exchange from Stellar to Any Chain &amp; Wallet
+            Swap Stablecoins &amp; Stocks from Stellar to Any Wallet
           </h2>
           <p className="text-xs leading-relaxed text-graphite">
-            Pay in native <strong className="text-ink">XLM</strong> or <strong className="text-ink">USDC</strong> on Stellar and route directly to any Base, Solana, Arbitrum, BNB Chain, X Layer, or Stellar wallet via Circle CCTP V2 &amp; Stellar SDEX.
+            Pay in native <strong className="text-ink">XLM</strong> or <strong className="text-ink">USDC</strong> on Stellar and route real tokenized stocks or native <strong className="text-ink">USDC stablecoin</strong> directly to any Base, Solana, BNB Chain, or Stellar wallet via Circle CCTP V2 &amp; Stellar SDEX.
           </p>
 
           <div className="grid grid-cols-2 gap-3">
@@ -473,25 +456,43 @@ export function FullOrbitClient({
           )}
 
           <Link
-            href={`/app/t/${(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(bridgeDestAsset) ? bridgeDestAsset : ticker}`}
+            href={(() => {
+              const targetTicker = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(bridgeDestAsset)
+                ? bridgeDestAsset
+                : ticker;
+              const qs = new URLSearchParams({
+                chain: bridgeDestChain === 'stellar' ? 'base' : bridgeDestChain,
+                pay: bridgePayAsset,
+                amount: bridgeAmount || '25',
+                deliver: bridgeDestAsset === 'USDC' ? 'usdc' : 'stock',
+              });
+              if (bridgeRecipient.trim() && bridgeDestChain !== 'stellar') {
+                qs.set('recipient', bridgeRecipient.trim());
+              }
+              return `/app/t/${targetTicker}?${qs.toString()}`;
+            })()}
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-2.5 text-xs font-semibold text-white transition hover:opacity-90"
           >
-            <span>Execute Live Stellar Mainnet Exchange</span>
+            <span>
+              {bridgeDestAsset === 'USDC'
+                ? `Bridge ${bridgeAmount} ${bridgePayAsset} → USDC on ${bridgeDestChain.toUpperCase()}`
+                : `Execute Live Stellar → ${bridgeDestChain.toUpperCase()} Exchange`}
+            </span>
             <ArrowRight className="size-3.5" />
           </Link>
         </section>
 
-        {/* Two-Way Reverse Off-Ramp: Burn Tokenized Stock -> Native Stellar XLM */}
+        {/* Two-Way Reverse Off-Ramp: Burn Base Stock or Bridge Base USDC -> Stellar USDC / XLM */}
         <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-unit">
             <ArrowDownUp className="size-4" />
-            <span>Two-Way Reverser · Tokenized Stock → XLM</span>
+            <span>Two-Way Reverser · Base Stock or USDC → Stellar</span>
           </div>
           <h2 className="font-display text-xl font-semibold text-ink">
-            Burn {BASE_VERIFIED_STOCKS[ticker].symbol} Back to Native Stellar XLM
+            Sell {BASE_VERIFIED_STOCKS[ticker].symbol} or Bridge Base USDC to Stellar
           </h2>
           <p className="text-xs leading-relaxed text-graphite">
-            Completes the two-way loop: swap Base <strong className="text-ink">{BASE_VERIFIED_STOCKS[ticker].symbol}</strong> (or Solana <strong className="text-ink">{ticker}x</strong>) into USDC, burn on Circle CCTP V2 to Stellar Domain 27, and exit into native <strong className="text-ink">XLM</strong> via Stellar SDEX or <code className="font-mono text-ink">ParallaxRouter::burn_stock_to_xlm</code>.
+            1-click reverse loop: swap Base <strong className="text-ink">{BASE_VERIFIED_STOCKS[ticker].symbol}</strong> through hardened <code className="font-mono text-ink">ParallaxBaseReverseRouter</code> v2 (or bridge Base <strong className="text-ink">USDC</strong> directly) over Circle CCTP V2 into your Stellar <code className="font-mono text-ink">G…</code> wallet with automatic <strong className="text-ink">USDC</strong> delivery and 1-click <strong className="text-ink">XLM</strong> conversion.
           </p>
 
           <ReverseStockSellClient ticker={ticker} />
@@ -787,7 +788,7 @@ export function FullOrbitClient({
         )}
       </section>
 
-      {/* 5. Muxed Deposit Router + Seedless Passkey Sponsored Testnet Demo */}
+      {/* 5. Muxed Deposit Router + Two-Way Stablecoin & Stock Rail Matrix */}
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-unit">
@@ -824,81 +825,54 @@ export function FullOrbitClient({
           </div>
         </section>
 
-        <section className="rounded-[var(--radius-card)] border border-session/40 bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-session">
-              <Fingerprint className="size-4" />
-              <span>Seedless Passkey + Gasless Testnet Demo</span>
-            </div>
-            <span className="rounded-full bg-session/20 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-ink">
-              Testnet Preview
-            </span>
+        <section className="rounded-[var(--radius-card)] border border-net/30 bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-net">
+            <ShieldCheck className="size-4" />
+            <span>Two-Way Stablecoin &amp; Stock Rails (Mainnet)</span>
           </div>
           <h2 className="font-display text-xl font-semibold text-ink">
-            Zero seed phrase. Zero XLM gas.
+            Non-Custodial Circle CCTP V2 + Pinned Router v2
           </h2>
           <p className="text-xs leading-relaxed text-graphite">
-            Creates a WebAuthn <code className="font-mono text-ink">secp256r1</code> (CAP-51) Passkey session on Stellar Testnet and submits a gasless <code className="font-mono text-ink">FeeBumpTransaction</code> via <code className="font-mono text-ink">/api/testnet/sponsor</code>.
+            Every Base ⇄ Stellar transfer supports both <strong className="text-ink">Tokenized Stocks</strong> and direct <strong className="text-ink">Native USDC Stablecoin</strong> bridging with exact-amount approvals, on-chain slippage protection, and automatic Stellar <code className="font-mono text-ink">CctpForwarder</code> delivery.
           </p>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={pkBusy}
-              onClick={() => void handlePasskeyCreate()}
-              className="inline-flex items-center gap-2 rounded-xl bg-ink px-4 py-2 text-xs font-semibold text-paper transition hover:opacity-90 disabled:opacity-50"
-            >
-              {pkBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Fingerprint className="size-3.5" />}
-              <span>{pkSession ? 'Passkey Ready ✓' : '1. Create Passkey (Testnet)'}</span>
-            </button>
-
-            {pkSession && (
-              <button
-                type="button"
-                disabled={pkTxBusy}
-                onClick={() => void handleSponsoredTx()}
-                className="inline-flex items-center gap-2 rounded-xl bg-net px-4 py-2 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+          <div className="rounded-xl border border-rule bg-paper p-3.5 space-y-1.5 font-mono text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-graphite">Base Reverse Router v2</span>
+              <a
+                href="https://basescan.org/address/0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-net hover:underline"
               >
-                {pkTxBusy ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
-                <span>2. Send Sponsored {ticker} Intent</span>
-              </button>
-            )}
+                0xEf6A…5cf3 <ExternalLink className="size-3" />
+              </a>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-graphite">Pinned KyberSwap Router</span>
+              <span className="text-ink">0x6131…37b5</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-graphite">Stellar CctpForwarder</span>
+              <span className="text-ink">CBZL2…DF5T</span>
+            </div>
           </div>
-
-          {pkSession && (
-            <div className="rounded-xl border border-rule bg-paper p-3 text-xs font-mono text-graphite space-y-1">
-              <div className="truncate">Account: <span className="text-ink">{pkSession.publicKey}</span></div>
-              <div>WebAuthn secp256r1: <span className="text-net">{pkSession.webAuthnUsed ? 'Active' : 'Fallback key'}</span></div>
-            </div>
-          )}
-
-          {pkTxResult && (
-            <div
-              className={`rounded-xl border p-3 text-xs ${
-                pkTxResult.ok
-                  ? 'border-net/40 bg-net/10 text-ink'
-                  : 'border-gross/40 bg-gross/10 text-gross'
-              }`}
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href={`/app/t/${ticker}?deliver=usdc`}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-net px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
             >
-              {pkTxResult.ok ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>✓ Sponsored Testnet tx confirmed (0 XLM gas).</span>
-                  {pkTxResult.explorerUrl && (
-                    <a
-                      href={pkTxResult.explorerUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-net underline"
-                    >
-                      StellarExpert <ExternalLink className="size-3" />
-                    </a>
-                  )}
-                </div>
-              ) : (
-                <span>{pkTxResult.error || 'Sponsored Testnet submit failed.'}</span>
-              )}
-            </div>
-          )}
+              <span>Bridge USDC Stablecoin</span>
+              <ArrowRight className="size-3.5" />
+            </Link>
+            <Link
+              href="/app/claim"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rule bg-paper px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-net"
+            >
+              <span>Claim &amp; Recovery</span>
+              <ArrowRight className="size-3.5" />
+            </Link>
+          </div>
         </section>
       </div>
 

@@ -12,12 +12,17 @@ export const dynamic = 'force-dynamic';
 
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const MAX_DEVIATION_BPS = 250; // 2.5% circuit breaker matching on-chain ParallaxOracle
+// On Base, SPY maps to wtSPYM (SPDR Portfolio S&P 500 ~$87/sh) and QQQ maps to wtQQQM (Invesco NASDAQ 100 ~$277/sh),
+// which are lower-share-price mini-ETF share classes of the same indices — comparing raw share price against SPY/QQQ
+// would produce a false ~88%/55% divergence alert.
+const DIFFERENT_SHARE_CLASS_ON_BASE = new Set<FlagshipStockTicker>(['SPY', 'QQQ']);
 
 export interface OracleSourceReading {
   source: string;
   priceUsd: number | null;
   status: 'ok' | 'unavailable';
   detail?: string;
+  excludedFromSpread?: boolean;
 }
 
 async function readJupiterPrice(ticker: FlagshipStockTicker): Promise<OracleSourceReading> {
@@ -48,6 +53,7 @@ async function readJupiterPrice(ticker: FlagshipStockTicker): Promise<OracleSour
 
 async function readBaseKyberPrice(ticker: FlagshipStockTicker): Promise<OracleSourceReading> {
   const spec = BASE_VERIFIED_STOCKS[ticker];
+  const isMiniShareClass = DIFFERENT_SHARE_CLASS_ON_BASE.has(ticker);
   const amountInUsd = 100;
   const amountInRaw = String(amountInUsd * 1_000_000);
   try {
@@ -69,7 +75,10 @@ async function readBaseKyberPrice(ticker: FlagshipStockTicker): Promise<OracleSo
           source: 'KyberSwap (Base Mainnet)',
           priceUsd: Number(impliedUsdPerShare.toFixed(4)),
           status: 'ok',
-          detail: spec.symbol,
+          detail: isMiniShareClass
+            ? `${spec.symbol} (mini-ETF share class; priced independently on Base)`
+            : spec.symbol,
+          excludedFromSpread: isMiniShareClass,
         };
       }
     }
@@ -101,8 +110,8 @@ async function readIndependentEquityPrice(ticker: FlagshipStockTicker): Promise<
 
 /**
  * Multi-Oracle Median Price Guard (mirrors on-chain `ParallaxOracle::guarded_median_price`).
- * Reads 3 independent live feeds, computes the exact median, and halts if <2 feeds respond
- * or max-vs-min spread exceeds 250 bps (2.5%).
+ * Reads 3 independent live feeds, computes the exact median across apples-to-apples share classes,
+ * and halts if <2 comparable feeds respond or max-vs-min spread exceeds 250 bps (2.5%).
  */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -121,31 +130,34 @@ export async function GET(req: Request) {
     readIndependentEquityPrice(ticker),
   ]);
 
-  const valid = readings
-    .filter((r): r is OracleSourceReading & { priceUsd: number } => r.status === 'ok' && r.priceUsd !== null)
+  const comparable = readings
+    .filter(
+      (r): r is OracleSourceReading & { priceUsd: number } =>
+        r.status === 'ok' && r.priceUsd !== null && !r.excludedFromSpread
+    )
     .map((r) => r.priceUsd)
     .sort((a, b) => a - b);
 
-  if (valid.length < 2) {
+  if (comparable.length < 2) {
     return NextResponse.json({
       ok: true,
       ticker,
       verdict: 'HALT_INSUFFICIENT_SOURCES',
       maxDeviationBps: MAX_DEVIATION_BPS,
-      sourcesUsed: valid.length,
-      medianPriceUsd: valid[0] ?? null,
+      sourcesUsed: comparable.length,
+      medianPriceUsd: comparable[0] ?? null,
       spreadBps: null,
       readings,
       checkedAt: new Date().toISOString(),
     });
   }
 
-  const minPrice = valid[0]!;
-  const maxPrice = valid[valid.length - 1]!;
+  const minPrice = comparable[0]!;
+  const maxPrice = comparable[comparable.length - 1]!;
   const medianPrice =
-    valid.length % 2 === 1
-      ? valid[Math.floor(valid.length / 2)]!
-      : (valid[valid.length / 2 - 1]! + valid[valid.length / 2]!) / 2;
+    comparable.length % 2 === 1
+      ? comparable[Math.floor(comparable.length / 2)]!
+      : (comparable[comparable.length / 2 - 1]! + comparable[comparable.length / 2]!) / 2;
   const spreadBps = Math.round(((maxPrice - minPrice) / medianPrice) * 10_000);
   const verdict = spreadBps > MAX_DEVIATION_BPS ? 'HALT_DIVERGENCE' : 'PASS';
 
@@ -154,7 +166,7 @@ export async function GET(req: Request) {
     ticker,
     verdict,
     maxDeviationBps: MAX_DEVIATION_BPS,
-    sourcesUsed: valid.length,
+    sourcesUsed: comparable.length,
     medianPriceUsd: Number(medianPrice.toFixed(4)),
     minPriceUsd: Number(minPrice.toFixed(4)),
     maxPriceUsd: Number(maxPrice.toFixed(4)),

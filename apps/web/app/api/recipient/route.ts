@@ -1,20 +1,43 @@
 import { NextResponse } from 'next/server';
-import { encodeEvmRecipient32, encodeSolanaRecipient32 } from '@parallax/registry';
+import {
+  FLAGSHIP_STOCK_TICKERS,
+  SOLANA_VERIFIED_XSTOCKS,
+  encodeEvmRecipient32,
+  encodeSolanaRecipient32,
+  type FlagshipStockTicker,
+} from '@parallax/registry';
+import { StrKey } from '@stellar/stellar-sdk';
 
 export const dynamic = 'force-dynamic';
 
 /**
  * Xebra-style destination wallet validator (/api/recipient).
- * Validates EVM (Base / BSC / X Layer) and Solana addresses BEFORE the user signs a Stellar burn,
- * checking whether a Solana wallet already has a USDC Associated Token Account (ATA) or needs creation.
+ * Validates EVM (Base / BSC), Solana, and Stellar addresses BEFORE the user signs a burn,
+ * verifying Solana USDC Associated Token Account (ATA) + optional xStock Token-2022 ATA.
  */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const network = (searchParams.get('network') || '').toLowerCase();
   const address = (searchParams.get('address') || '').trim();
+  const rawTicker = (searchParams.get('ticker') || '').trim().toUpperCase();
 
   if (!address) {
     return NextResponse.json({ valid: false, error: 'Paste a destination wallet address.' }, { status: 400 });
+  }
+
+  if (network === 'stellar') {
+    const valid =
+      StrKey.isValidEd25519PublicKey(address) || StrKey.isValidMed25519PublicKey(address);
+    return NextResponse.json({
+      valid,
+      network: 'stellar',
+      kind: 'stellar',
+      address,
+      recipientState: valid ? 'ready' : 'invalid',
+      ...(valid
+        ? { note: 'Valid Stellar G… / M… address for Circle CctpForwarder delivery.' }
+        : { error: 'Invalid Stellar address (expected G… or muxed M… StrKey).' }),
+    });
   }
 
   if (network === 'base' || network === 'bsc' || network === 'xlayer') {
@@ -45,44 +68,61 @@ export async function GET(req: Request) {
   if (network === 'solana') {
     try {
       encodeSolanaRecipient32(address);
-      // Optionally check Solana RPC for existing USDC ATA (non-blocking if public RPC throttles)
       let solRpcNote =
-        'Valid 32-byte Solana wallet address. Circle CCTP V2 will deliver to your Solana USDC token account for Jupiter xStocks settlement.';
+        'Valid 32-byte Solana wallet address. Circle CCTP V2 delivers to your Solana USDC token account.';
       let hasUsdcAccount: 'exists' | 'missing' | 'unknown' = 'unknown';
-
       let usdcTokenAccount: string | null = null;
+      let hasStockAccount: 'exists' | 'missing' | 'unknown' = 'unknown';
+      let stockTokenAccount: string | null = null;
+
+      const stockSpec = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)
+        ? SOLANA_VERIFIED_XSTOCKS[rawTicker as FlagshipStockTicker]
+        : null;
+
       const solRpc = process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
-      try {
-        const rpcRes = await fetch(solRpc, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'getTokenAccountsByOwner',
-            params: [
-              address,
-              { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' },
-              { encoding: 'jsonParsed' },
-            ],
-          }),
-          signal: AbortSignal.timeout(4_500),
-        });
-        if (rpcRes.ok) {
+      const queryTokenAcc = async (mint: string): Promise<string[] | null> => {
+        try {
+          const rpcRes = await fetch(solRpc, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: 1,
+              method: 'getTokenAccountsByOwner',
+              params: [address, { mint }, { encoding: 'jsonParsed' }],
+            }),
+            signal: AbortSignal.timeout(4_500),
+          });
+          if (!rpcRes.ok) return null;
           const parsed = (await rpcRes.json()) as {
             result?: { value?: Array<{ pubkey?: string }> };
           };
-          if (Array.isArray(parsed.result?.value)) {
-            hasUsdcAccount = parsed.result.value.length > 0 ? 'exists' : 'missing';
-            usdcTokenAccount = parsed.result.value[0]?.pubkey ?? null;
-            solRpcNote =
-              hasUsdcAccount === 'exists'
-                ? `Verified Solana wallet — USDC ATA ready (${usdcTokenAccount ? `${usdcTokenAccount.slice(0, 6)}…${usdcTokenAccount.slice(-4)}` : 'detected'}, lowest forward fee).`
-                : 'Valid Solana wallet (first-time USDC recipient — Circle CCTP V2 ATA account-creation hook applies).';
-          }
+          if (!Array.isArray(parsed.result?.value)) return null;
+          return parsed.result.value.map((x) => x.pubkey).filter((x): x is string => Boolean(x));
+        } catch {
+          return null;
         }
-      } catch {
-        hasUsdcAccount = 'unknown';
+      };
+
+      const [usdcList, stockList] = await Promise.all([
+        queryTokenAcc('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'),
+        stockSpec ? queryTokenAcc(stockSpec.mint) : Promise.resolve(null),
+      ]);
+
+      if (usdcList !== null) {
+        hasUsdcAccount = usdcList.length > 0 ? 'exists' : 'missing';
+        usdcTokenAccount = usdcList[0] ?? null;
+        solRpcNote =
+          hasUsdcAccount === 'exists'
+            ? `Verified Solana wallet — USDC ATA ready (${usdcTokenAccount!.slice(0, 6)}…${usdcTokenAccount!.slice(-4)}).`
+            : 'Solana wallet has no USDC token account yet. Open/fund USDC once in Phantom before direct Solana CCTP delivery.';
+      }
+      if (stockList !== null && stockSpec) {
+        hasStockAccount = stockList.length > 0 ? 'exists' : 'missing';
+        stockTokenAccount = stockList[0] ?? null;
+        if (hasStockAccount === 'missing' && hasUsdcAccount === 'exists') {
+          solRpcNote = `USDC ATA ready (${usdcTokenAccount!.slice(0, 6)}…). No ${stockSpec.symbol} ATA yet — USDC will deliver directly to your Phantom wallet for 1-click Jupiter swap.`;
+        }
       }
 
       return NextResponse.json({
@@ -91,6 +131,8 @@ export async function GET(req: Request) {
         kind: 'solana',
         address,
         usdcTokenAccount,
+        stockTokenAccount,
+        hasStockAccount,
         recipientState: hasUsdcAccount,
         note: solRpcNote,
       });

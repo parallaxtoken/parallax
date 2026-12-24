@@ -265,12 +265,9 @@ export async function POST(req: Request) {
           const asset =
             leg.payAsset === 'XLM'
               ? Asset.native()
-              : new Asset(
-                  'USDC',
-                  network === 'mainnet'
-                    ? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
-                    : 'GAUE4N72VRMLJQ6Q2UVM3WO3NG7RUUIJQP66BHGTERQG2M6W2OZAYANK'
-                );
+              : network === 'mainnet'
+                ? new Asset('USDC', 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN')
+                : new Asset('pUSDC', 'GAUE4N72VRMLJQ6Q2UVM3WO3NG7RUUIJQP66BHGTERQG2M6W2OZAYANK');
           builder.addOperation(
             Operation.payment({
               destination: leg.recipient,

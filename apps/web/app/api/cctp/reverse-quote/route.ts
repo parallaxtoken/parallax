@@ -78,14 +78,14 @@ export async function GET(req: Request) {
   const sourceChain = (searchParams.get('sourceChain') || 'base').toLowerCase() === 'solana' ? 'solana' : 'base';
   const stellarRecipient = (searchParams.get('stellarRecipient') || '').trim();
 
-  if (!(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
+  const isStablecoinUsdc = rawTicker === 'USDC';
+  if (!isStablecoinUsdc && !(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
     return NextResponse.json({ ok: false, error: `Unsupported ticker "${rawTicker}".` }, { status: 400 });
   }
   if (!Number.isFinite(shares) || shares <= 0) {
     return NextResponse.json({ ok: false, error: 'shares must be a positive number.' }, { status: 400 });
   }
 
-  const ticker = rawTicker as FlagshipStockTicker;
   const xlmPriceUsd = await fetchLiveXlmUsd();
 
   let stockSymbol = '';
@@ -96,7 +96,17 @@ export async function GET(req: Request) {
   let kyberRouteSummary: unknown = null;
   let stockAmountRaw = '0';
 
-  if (sourceChain === 'base') {
+  if (isStablecoinUsdc) {
+    stockSymbol = 'USDC';
+    stockTokenAddress = sourceChain === 'base' ? BASE_USDC : SOLANA_USDC_MINT;
+    stockAmountRaw = BigInt(Math.max(1, Math.floor(shares * 1e6))).toString();
+    usdcOutGross = shares;
+    routeVenue =
+      sourceChain === 'base'
+        ? 'Circle CCTP V2 Direct Native USDC (Base 8453 → Stellar 27)'
+        : 'Circle CCTP V2 Direct Native USDC (Solana → Stellar 27)';
+  } else if (sourceChain === 'base') {
+    const ticker = rawTicker as FlagshipStockTicker;
     const spec = BASE_VERIFIED_STOCKS[ticker];
     stockSymbol = spec.symbol;
     stockTokenAddress = spec.address;
@@ -143,6 +153,7 @@ export async function GET(req: Request) {
       }
     }
   } else {
+    const ticker = rawTicker as FlagshipStockTicker;
     const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
     stockSymbol = spec.symbol;
     stockTokenAddress = spec.mint;
@@ -201,16 +212,21 @@ export async function GET(req: Request) {
   let stellarMintRecipientBytes32: string | null = null;
   let recipientValid: boolean | null = null;
   if (stellarRecipient) {
-    recipientValid = StrKey.isValidEd25519PublicKey(stellarRecipient);
-    if (recipientValid) {
+    const isG = StrKey.isValidEd25519PublicKey(stellarRecipient);
+    const isM = StrKey.isValidMed25519PublicKey(stellarRecipient);
+    recipientValid = isG || isM;
+    if (isG) {
       stellarMintRecipientBytes32 = `0x${Buffer.from(StrKey.decodeEd25519PublicKey(stellarRecipient)).toString('hex')}`;
+    } else if (isM) {
+      const rawM = StrKey.decodeMed25519PublicKey(stellarRecipient);
+      stellarMintRecipientBytes32 = `0x${Buffer.from(rawM.subarray(0, 32)).toString('hex')}`;
     }
   }
 
   return NextResponse.json({
     ok: true,
-    direction: 'STOCK_TO_XLM',
-    ticker,
+    direction: isStablecoinUsdc ? 'USDC_TO_STELLAR' : 'STOCK_TO_XLM',
+    ticker: rawTicker,
     shares,
     sourceChain,
     stockSymbol,

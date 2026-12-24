@@ -15,6 +15,29 @@ const abi = parseAbi([
   'error TokenIsUsdt()',
 ]);
 
+/** Typed CctpEntryError codes from contracts/soroban/crates/cctp-entry/src/lib.rs (#1..#19). */
+export const SOROBAN_CCTP_ENTRY_ERRORS: Record<number, string> = {
+  1: 'NotAuthorized: caller is not authorized for this contract action.',
+  2: 'ParallaxCctpEntry is currently paused by governance.',
+  3: 'Reentrancy blocked.',
+  4: 'RequestExpired: the transaction deadline passed before confirmation. Retry to get a fresh deadline.',
+  5: 'DomainNotAllowed: this destination chain is not enabled on ParallaxCctpEntry yet.',
+  6: 'MintRecipientZero: destination recipient address cannot be zero.',
+  7: 'MintRecipientShape: destination recipient format does not match the selected chain.',
+  8: 'BadFinalityThreshold: invalid Circle CCTP V2 finality threshold.',
+  9: 'AmountOutOfRange: USDC amount is below the $1.00 minimum or above the per-transfer limit.',
+  10: 'InvalidMinShares: minimum share floor must be greater than zero.',
+  11: 'FeeAboveUserCap: protocol fee exceeded your signed max fee cap.',
+  12: 'NetTooSmall: net USDC after fees is too small to bridge over Circle CCTP V2.',
+  13: 'ForwardFeeInvalid: Circle forwarding fee exceeds 10% of the transfer amount — enter a slightly larger USDC/XLM amount.',
+  14: 'BadParams: invalid transfer parameters (check recipient address and positive amount).',
+  15: 'MathOverflow: arithmetic overflow prevented.',
+  16: 'InvariantViolated: contract safety invariant prevented execution.',
+  17: 'ApprovalExpiryInvalid: USDC approval expiration ledger is out of range; retry.',
+  18: 'SelfDomain: destination domain cannot equal Stellar (27).',
+  19: 'InsufficientAccruedFees: insufficient protocol fees for withdrawal.',
+};
+
 /** Typed ParallaxError codes from contracts/soroban/crates/types/src/lib.rs (#1..#23). */
 export const SOROBAN_PARALLAX_ERRORS: Record<number, string> = {
   1: 'ParallaxBook is currently paused by governance. No orders can be placed or filled.',
@@ -43,28 +66,29 @@ export const SOROBAN_PARALLAX_ERRORS: Record<number, string> = {
 };
 
 /** Decodes Soroban RPC / Freighter / Horizon errors into actionable plain English. */
-export function explainSorobanError(raw: unknown): string {
+export function explainSorobanError(raw: unknown, context: 'book' | 'cctp' = 'book'): string {
   const text = raw instanceof Error ? raw.message : String(raw ?? '');
   const codeMatch = text.match(/Error\(Contract,\s*#(\d+)\)/i);
   if (codeMatch) {
     const code = Number(codeMatch[1]);
-    if (SOROBAN_PARALLAX_ERRORS[code]) {
-      return `Contract #${code} — ${SOROBAN_PARALLAX_ERRORS[code]}`;
+    const table = context === 'cctp' ? SOROBAN_CCTP_ENTRY_ERRORS : SOROBAN_PARALLAX_ERRORS;
+    if (table[code]) {
+      return `Contract #${code} — ${table[code]}`;
     }
   }
   if (/op_no_trust|trustline/i.test(text)) {
-    return 'Missing Stellar trustline (op_no_trust): open a trustline for the token or click "Fund Testnet Account" first.';
+    return 'Missing Stellar trustline (op_no_trust): add a Circle USDC trustline in your Stellar wallet first.';
   }
-  if (/insufficient balance|underfunded/i.test(text)) {
-    return 'Insufficient token or XLM balance on Stellar Testnet. Fund your wallet first and retry.';
+  if (/insufficient balance|underfunded|op_underfunded/i.test(text)) {
+    return 'Insufficient token or XLM balance in your Stellar wallet. Top up your balance and retry.';
   }
   if (/allowance|Error\(Contract,\s*#10\)|not authorized/i.test(text) && /transfer_from/i.test(text)) {
-    return 'Missing token allowance for ParallaxBook: approve USDC (Buy) or stock tokens (Sell) before filling.';
+    return 'Missing token allowance: approve USDC or stock tokens before executing.';
   }
   if (/User declined|rejected|cancel/i.test(text)) {
     return 'Signature rejected in Freighter wallet. Nothing was submitted.';
   }
-  return text || 'Stellar Testnet transaction failed.';
+  return text || 'Stellar transaction failed.';
 }
 
 /** Turns an EVM contract revert into the sentence a first-time buyer can act on. */

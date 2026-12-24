@@ -4,9 +4,9 @@ import { STELLAR_TESTNET } from '@parallax/registry';
 import { FullOrbitClient } from '@/components/FullOrbitClient';
 
 export const metadata = {
-  title: 'Protocol 30 Orbit Lab — Parallax',
+  title: 'Protocol 30 Orbit Hub — Parallax',
   description:
-    'Live Multi-Oracle Median Guard, Protocol 30 Muxed Deposit Router, Delegated Agent Spending Policy, and Seedless Passkey Sponsored Testnet Demo.',
+    'Two-way Stellar ⇄ Base / Solana stock & stablecoin exchange, hardened 1-click reverse router, multi-account agent batch payouts, and 3-source oracle guard.',
 };
 
 export default function FullOrbitPage() {
@@ -23,12 +23,11 @@ export default function FullOrbitPage() {
           Stellar Protocol 30 (“Bell”) · Full Orbit Suite
         </p>
         <h1 className="font-display mt-1 text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
-          Protocol 30 Lab — Oracles, Muxed Routes, Agents &amp; Passkeys
+          Orbit Hub — Cross-Chain Stocks, Stablecoins, Agents &amp; Oracles
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-graphite">
-          Interactive verification hub for Parallax’s Protocol 30 smart contracts: 3-source multi-oracle median
-          price guard, deterministic muxed stock deposit routes, delegated AI-agent spending policies, and zero-fee
-          Passkey Testnet onboarding.
+          Interactive hub for Parallax’s two-way Stellar ⇄ Base / Solana stock &amp; USDC stablecoin rails,
+          multi-account agent policy batches, 3-source multi-oracle median price guard, and Protocol 30 muxed deposit routes.
         </p>
       </div>
 

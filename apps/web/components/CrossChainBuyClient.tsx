@@ -15,6 +15,7 @@ import {
   BASE_VERIFIED_STOCKS,
   DESTINATION_NETWORKS,
   FLAGSHIP_STOCK_TICKERS,
+  STELLAR_MAINNET,
   STELLAR_TESTNET,
   computeCrossChainStockQuote,
   encodeEvmRecipient32,
@@ -43,20 +44,19 @@ import {
   type SolanaSwapResult,
 } from '@/lib/solanaSwap';
 
-const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar'>> = ['base', 'solana', 'bsc', 'xlayer'];
+// Active live CCTP destinations on Stellar Mainnet ParallaxCctpEntry (Domain 19 X Layer not enabled on-chain yet)
+const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>> = ['base', 'solana', 'bsc'];
 
-const NETWORK_NAMES: Record<Exclude<DestinationNetworkId, 'stellar'>, string> = {
+const NETWORK_NAMES: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
   solana: 'Solana',
   bsc: 'Binance (BSC)',
   base: 'Base',
-  xlayer: 'X Layer',
 };
 
-const RECIPIENT_LABELS: Record<Exclude<DestinationNetworkId, 'stellar'>, string> = {
+const RECIPIENT_LABELS: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
   solana: 'Solana wallet address',
   bsc: 'Binance / BNB Chain wallet (0x…)',
   base: 'Base wallet address (0x…)',
-  xlayer: 'X Layer wallet address (0x…)',
 };
 
 function cleanAssetCode(code: string): string {
@@ -90,6 +90,10 @@ interface QuoteApiResponse {
 
 interface RecipientCheck {
   valid: boolean;
+  usdcTokenAccount?: string | null;
+  stockTokenAccount?: string | null;
+  hasStockAccount?: 'exists' | 'missing' | 'unknown';
+  recipientState?: string;
   note?: string;
   error?: string;
 }
@@ -140,7 +144,8 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   } = useStellarWallet();
 
   const [ticker, setTicker] = useState<FlagshipStockTicker>(matchedFlagship ?? 'NVDA');
-  const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar'>>('base');
+  const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>>('base');
+  const [deliverAsset, setDeliverAsset] = useState<'STOCK' | 'USDC'>('STOCK');
   const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>('USDC');
   const [amountStr, setAmountStr] = useState('100');
   const [minSharesStr, setMinSharesStr] = useState('');
@@ -175,11 +180,27 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   useEffect(() => {
     if (matchedFlagship) {
       setTicker(matchedFlagship);
-    } else if (typeof window !== 'undefined') {
-      const q = new URLSearchParams(window.location.search).get('ticker')?.toUpperCase();
-      if (q && (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(q)) {
-        setTicker(q as FlagshipStockTicker);
+    }
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      if (!matchedFlagship) {
+        const q = sp.get('ticker')?.toUpperCase();
+        if (q && (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(q)) {
+          setTicker(q as FlagshipStockTicker);
+        }
       }
+      const ch = sp.get('chain')?.toLowerCase();
+      if (ch === 'base' || ch === 'solana' || ch === 'bsc') {
+        setNetworkId(ch);
+      }
+      const pay = sp.get('pay')?.toUpperCase();
+      if (pay === 'USDC' || pay === 'XLM') setPayAsset(pay);
+      const amt = sp.get('amount');
+      if (amt && Number(amt) > 0) setAmountStr(amt);
+      const rec = sp.get('recipient');
+      if (rec) setRecipient(rec);
+      const del = sp.get('deliver')?.toUpperCase();
+      if (del === 'USDC' || del === 'STOCK') setDeliverAsset(del);
     }
   }, [matchedFlagship]);
 
@@ -195,14 +216,14 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     }
     const timer = setTimeout(() => {
       setCheckingRecipient(true);
-      fetch(`/api/recipient?network=${networkId}&address=${encodeURIComponent(addr)}`)
+      fetch(`/api/recipient?network=${networkId}&address=${encodeURIComponent(addr)}&ticker=${ticker}`)
         .then((r) => r.json())
         .then((d: RecipientCheck) => setRecipientCheck(d))
         .catch(() => setRecipientCheck(null))
         .finally(() => setCheckingRecipient(false));
     }, 300);
     return () => clearTimeout(timer);
-  }, [recipient, networkId]);
+  }, [recipient, networkId, ticker]);
 
   // Debounced live quote refresh from Jupiter + LI.FI + CoinGecko + Circle Iris
   useEffect(() => {
@@ -236,9 +257,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const parsedAmount = Number(amountStr);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
 
-  const liveQuotes = useMemo<Record<Exclude<DestinationNetworkId, 'stellar'>, CrossChainQuoteBreakdown> | null>(() => {
+  const liveQuotes = useMemo<Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, CrossChainQuoteBreakdown> | null>(() => {
     if (!quoteData || validAmount <= 0) return null;
-    const out = {} as Record<Exclude<DestinationNetworkId, 'stellar'>, CrossChainQuoteBreakdown>;
+    const out = {} as Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, CrossChainQuoteBreakdown>;
     for (const id of DESTINATIONS) {
       const apiRow = quoteData.quotes.find((q) => q.networkId === id);
       const exactMatch =
@@ -265,17 +286,30 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const activeQuote = liveQuotes ? liveQuotes[networkId] : null;
   const activeSpec = DESTINATION_NETWORKS[networkId];
 
+  // Only use auto-settle when delivering a stock (direct USDC stablecoin goes straight to user via Circle CCTP V2!)
+  // On Solana, also require verified stock ATA so first-time buyers never strand USDC in the settler wallet.
   const useAutoStockSettle =
     isMainnetMode() &&
+    deliverAsset === 'STOCK' &&
     ((networkId === 'bsc' || networkId === 'base')
       ? Boolean(settlerInfo?.baseAutoSettleReady && settlerInfo?.baseSettlerAddress)
       : networkId === 'solana'
-        ? Boolean(settlerInfo?.solanaAutoSettleReady && settlerInfo?.solanaSettlerAddress)
+        ? Boolean(
+            settlerInfo?.solanaAutoSettleReady &&
+              settlerInfo?.solanaSettlerAddress &&
+              recipientCheck?.hasStockAccount === 'exists'
+          )
         : false);
 
   // Poll /api/cctp/settle automatically when an auto-delivery Mainnet burn is in flight
   useEffect(() => {
-    if (!legStatus?.autoSettle || legStatus.settleState === 'SETTLED') return;
+    if (
+      !legStatus?.autoSettle ||
+      legStatus.settleState === 'SETTLED' ||
+      legStatus.settleState === 'REFUNDED'
+    ) {
+      return;
+    }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
@@ -363,10 +397,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     };
   }, [legStatus?.txHash, legStatus?.autoSettle, legStatus?.settleState, ticker]);
 
-  // Auto-sync Min Shares whenever the quote changes unless user manually edited it
+  // Auto-sync Min Shares whenever the quote changes unless user manually edited it (floor strictly downward!)
   useEffect(() => {
     if (!activeQuote || minSharesEdited) return;
-    setMinSharesStr(activeQuote.recommendedMinShares.toFixed(4));
+    const floored = Math.floor(activeQuote.recommendedMinShares * 100_000) / 100_000;
+    setMinSharesStr(floored > 0 ? floored.toFixed(5) : '0.00001');
   }, [activeQuote?.recommendedMinShares, activeQuote, minSharesEdited]);
 
   async function submitPreparedTx(
@@ -378,11 +413,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     const signedTx = TransactionBuilder.fromXDR(signedXdr, getNetworkPassphrase());
     const sent = await server.sendTransaction(signedTx);
     if (sent.status === 'ERROR') {
-      throw new Error(explainSorobanError(JSON.stringify(sent.errorResult ?? sent)));
+      throw new Error(explainSorobanError(JSON.stringify(sent.errorResult ?? sent), 'cctp'));
     }
     const polled = await server.pollTransaction(sent.hash, { attempts: 20 });
     if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-      throw new Error(explainSorobanError(`Transaction ${sent.hash}: ${polled.status}`));
+      throw new Error(explainSorobanError(`Transaction ${sent.hash}: ${polled.status}`, 'cctp'));
     }
     const returnValue =
       'returnValue' in polled && polled.returnValue
@@ -407,21 +442,36 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       return;
     }
     const payNum = Number(amountStr);
-    const minSharesNum = Number(minSharesStr);
+    const minSharesNum = deliverAsset === 'USDC' ? 0.00001 : Number(minSharesStr);
     if (!Number.isFinite(payNum) || payNum <= 0 || !Number.isFinite(minSharesNum) || minSharesNum <= 0) {
       setTxError('Enter a valid amount and share floor.');
+      return;
+    }
+    if (payAsset === 'USDC' && balances.usdc < payNum) {
+      setTxError(
+        `Insufficient Stellar USDC balance (${balances.usdc.toFixed(4)} USDC available, need ${payNum} USDC).`
+      );
+      return;
+    }
+    if (networkId === 'solana' && !useAutoStockSettle && !recipientCheck?.usdcTokenAccount) {
+      setTxError(
+        'Direct Solana CCTP delivery requires an existing Solana USDC token account (ATA) on that wallet. Open Phantom and hold/initialize USDC once, then retry.'
+      );
       return;
     }
 
     const rpcUrl = getRpcUrl();
     const networkPassphrase = getNetworkPassphrase();
+    const mainnetDefaults = STELLAR_MAINNET;
     const routerId =
-      process.env.NEXT_PUBLIC_STELLAR_ROUTER_ID || STELLAR_TESTNET.parallaxRouterContractId!;
+      process.env.NEXT_PUBLIC_STELLAR_ROUTER_ID ||
+      (isMainnetMode() ? mainnetDefaults.parallaxRouterContractId! : STELLAR_TESTNET.parallaxRouterContractId!);
     const xlmSac = isMainnetMode()
-      ? 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA'
+      ? mainnetDefaults.nativeXlmContractId!
       : STELLAR_TESTNET.nativeXlmContractId!;
     const cctpEntryId =
-      process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID || STELLAR_TESTNET.parallaxCctpEntryContractId!;
+      process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID ||
+      (isMainnetMode() ? mainnetDefaults.parallaxCctpEntryContractId! : STELLAR_TESTNET.parallaxCctpEntryContractId!);
 
     // Official @parallax/stellar-sdk clients
     const routerClient = new ParallaxRouterClient({
@@ -465,15 +515,21 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           usdcStroopsToSpend = actualOut;
         }
       } else {
-        usdcStroopsToSpend = BigInt(Math.round(payNum * 1e7));
+        // Canonical 10-stroop floor so exact 6-decimal Circle CCTP USDC burn loses zero dust
+        const rawStroops = BigInt(Math.floor(payNum * 1e7));
+        usdcStroopsToSpend = (rawStroops / 10n) * 10n;
       }
 
       const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
-      const minSharesWad = BigInt(Math.round(minSharesNum * 1e6)) * 1_000_000_000_000n;
+      const minSharesWad =
+        deliverAsset === 'USDC'
+          ? 1n
+          : BigInt(Math.max(1, Math.floor(minSharesNum * 1e6))) * 1_000_000_000_000n;
 
+      // Circle CCTP V2 on Solana requires the user's USDC ATA PDA (not raw wallet owner pubkey!)
       const userRecipientBytes =
         activeSpec.addressKind === 'solana'
-          ? encodeSolanaRecipient32(recipient)
+          ? encodeSolanaRecipient32(recipientCheck?.usdcTokenAccount || recipient)
           : encodeEvmRecipient32(recipient);
 
       let signedIntentProof: { message: string; signatureBase64: string; signerAddress: string } | null = null;
@@ -582,7 +638,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       await refreshBalances(wallet.publicKey);
     } catch (e) {
-      setTxError(explainSorobanError(e instanceof Error ? e.message : String(e)));
+      setTxError(explainSorobanError(e instanceof Error ? e.message : String(e), 'cctp'));
     } finally {
       setTxBusy(false);
       setTxStep(null);
@@ -602,7 +658,8 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   async function handleSolanaJupiterSwap() {
     setSolSwapError(null);
     setSolSwapResult(null);
-    const spendUsdc = activeQuote ? activeQuote.usdcEquivalent : validAmount;
+    // Use post-bridge netUsdcBridged (not gross usdcEquivalent) so Jupiter swap doesn't fail insufficient balance
+    const spendUsdc = activeQuote ? activeQuote.netUsdcBridged * 0.995 : validAmount * 0.98;
     if (!Number.isFinite(spendUsdc) || spendUsdc <= 0) {
       setSolSwapError('Enter a valid amount first.');
       return;
@@ -732,12 +789,43 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
       )}
 
+      {/* Receive Mode: Real Tokenized Stock vs Direct Native USDC Stablecoin */}
+      <div>
+        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
+          Deliver on Destination
+        </label>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setDeliverAsset('STOCK')}
+            className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              deliverAsset === 'STOCK'
+                ? 'border-net bg-net/15 text-net'
+                : 'border-rule bg-paper text-ink hover:border-net/50'
+            }`}
+          >
+            {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker} Stock`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeliverAsset('USDC')}
+            className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              deliverAsset === 'USDC'
+                ? 'border-net bg-net/15 text-net'
+                : 'border-rule bg-paper text-ink hover:border-net/50'
+            }`}
+          >
+            USDC Stablecoin
+          </button>
+        </div>
+      </div>
+
       {/* Destination Network */}
       <div>
         <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
           Destination Network
         </label>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           {DESTINATIONS.map((id) => {
             const q = liveQuotes ? liveQuotes[id] : null;
             const selected = networkId === id;
@@ -761,7 +849,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
                 </div>
                 {q && (
                   <div className="mt-0.5 font-mono text-[11px] font-semibold text-net">
-                    ≈ {q.estimatedRealShares.toFixed(4)} {ticker}
+                    {deliverAsset === 'USDC'
+                      ? `≈ $${q.netUsdcBridged.toFixed(2)} USDC`
+                      : `≈ ${q.estimatedRealShares.toFixed(4)} ${id === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker}`}
                   </div>
                 )}
               </button>
@@ -769,7 +859,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           })}
         </div>
         <div className="mt-2 flex items-center justify-between rounded-xl border border-rule/70 bg-paper-2 px-3 py-2 text-[11px]">
-          <span className="font-medium text-graphite">Stellar Native</span>
+          <span className="font-medium text-graphite">Stellar Native &amp; X Layer</span>
           <span className="rounded-full bg-session/20 px-2 py-0.5 font-semibold text-ink">Coming Soon</span>
         </div>
       </div>
@@ -876,22 +966,24 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </p>
       )}
 
-      <div>
-        <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
-          Min {ticker} Shares
-        </label>
-        <input
-          type="number"
-          min="0.0001"
-          step="0.0001"
-          value={minSharesStr}
-          onChange={(e) => {
-            setMinSharesEdited(true);
-            setMinSharesStr(e.target.value);
-          }}
-          className="num w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
-        />
-      </div>
+      {deliverAsset === 'STOCK' && (
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
+            Min {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares
+          </label>
+          <input
+            type="number"
+            min="0.00001"
+            step="0.00001"
+            value={minSharesStr}
+            onChange={(e) => {
+              setMinSharesEdited(true);
+              setMinSharesStr(e.target.value);
+            }}
+            className="num w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
+          />
+        </div>
+      )}
 
       {/* Live Quote Summary (instant 0ms update + live refresh indicator) */}
       <div className="rounded-xl border border-rule bg-paper p-3 space-y-1.5 text-xs">
@@ -903,9 +995,22 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           </span>
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-graphite">{ticker} price</span>
+          <span className="text-graphite">
+            {deliverAsset === 'USDC'
+              ? 'Delivery Asset'
+              : `${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} price`}
+          </span>
           <span className="num font-mono text-ink">
-            {quoteData ? `$${quoteData.stockPriceUsd.toFixed(2)}` : quoteLoading ? 'Loading…' : '–'}
+            {deliverAsset === 'USDC'
+              ? 'Native Circle USDC (1:1)'
+              : quoteData
+                ? `$${(networkId === 'base' && activeQuote && activeQuote.estimatedRealShares > 0
+                    ? activeQuote.netUsdcBridged / activeQuote.estimatedRealShares
+                    : quoteData.stockPriceUsd
+                  ).toFixed(2)}`
+                : quoteLoading
+                  ? 'Loading…'
+                  : '–'}
           </span>
         </div>
         <div className="flex items-center justify-between">
@@ -916,11 +1021,17 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
         <div className="flex items-center justify-between border-t border-rule pt-1.5 font-semibold text-net">
           <span className="inline-flex items-center gap-1.5">
-            Est. {ticker} Shares
+            {deliverAsset === 'USDC'
+              ? 'Est. Native USDC Delivered'
+              : `Est. ${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares`}
             {quoteLoading && <Loader2 className="size-3 animate-spin text-graphite" />}
           </span>
           <span className="num font-mono">
-            {activeQuote ? activeQuote.estimatedRealShares.toFixed(4) : '–'}
+            {activeQuote
+              ? deliverAsset === 'USDC'
+                ? `$${activeQuote.netUsdcBridged.toFixed(4)} USDC`
+                : activeQuote.estimatedRealShares.toFixed(4)
+              : '–'}
           </span>
         </div>
       </div>
@@ -959,7 +1070,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         ) : (
           <>
             <span>
-              Buy {ticker} on {NETWORK_NAMES[networkId]}
+              {deliverAsset === 'USDC'
+                ? `Bridge ${payAsset} → USDC on ${NETWORK_NAMES[networkId]}`
+                : `Buy ${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} on ${NETWORK_NAMES[networkId]}`}
             </span>
             <ArrowRight className="size-4" />
           </>
@@ -994,7 +1107,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               </>
             ) : (
               <span>
-                Swap {activeQuote ? `$${activeQuote.usdcEquivalent.toFixed(2)}` : ''} USDC → {ticker}x in Solana Wallet
+                Swap {activeQuote ? `$${(activeQuote.netUsdcBridged * 0.995).toFixed(2)}` : ''} USDC → {ticker}x in Solana Wallet
               </span>
             )}
           </button>

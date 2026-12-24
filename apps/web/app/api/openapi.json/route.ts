@@ -8,28 +8,28 @@ export async function GET() {
     openapi: '3.1.0',
     info: {
       title: 'Parallax Protocol API',
-      version: '0.3.0',
+      version: '0.4.0',
       description:
-        'Non-custodial tokenized US stock execution, two-way Stock <-> XLM/USDC Circle CCTP V2 bridging, 3-source Multi-Oracle Median Guard, and multi-account AI agent batch planning on Stellar Protocol 30.',
+        'Non-custodial tokenized US stock & USDC stablecoin execution, 1-click atomic Base <-> Stellar Circle CCTP V2 bridging via CctpForwarder, 3-source Multi-Oracle Median Guard, and multi-account AI agent batch planning on Stellar Protocol 30.',
     },
     servers: [{ url: 'https://web-mu-rosy-80.vercel.app' }],
     paths: {
       '/api/cctp/quote': {
         get: {
-          summary: 'Quote cross-chain US stock buy from Stellar (USDC or XLM)',
+          summary: 'Quote cross-chain US stock or USDC buy from Stellar (USDC or XLM)',
           parameters: [
             { name: 'ticker', in: 'query', required: true, schema: { type: 'string', enum: [...FLAGSHIP_STOCK_TICKERS] } },
             { name: 'amount', in: 'query', required: true, schema: { type: 'number' } },
             { name: 'payAsset', in: 'query', schema: { type: 'string', enum: ['USDC', 'XLM'] } },
           ],
-          responses: { '200': { description: 'Live multi-chain stock quote breakdown' } },
+          responses: { '200': { description: 'Live multi-chain stock & USDC quote breakdown (KyberSwap Base + Jupiter Solana + LI.FI BSC)' } },
         },
       },
       '/api/cctp/reverse-quote': {
         get: {
-          summary: 'Quote reverse tokenized stock burn (Base/Solana -> Stellar USDC or XLM)',
+          summary: 'Quote reverse tokenized stock or Base USDC transfer (Base/Solana -> Stellar USDC or XLM)',
           parameters: [
-            { name: 'ticker', in: 'query', required: true, schema: { type: 'string', enum: [...FLAGSHIP_STOCK_TICKERS] } },
+            { name: 'ticker', in: 'query', required: true, schema: { type: 'string', enum: ['USDC', ...FLAGSHIP_STOCK_TICKERS] } },
             { name: 'shares', in: 'query', required: true, schema: { type: 'number' } },
             { name: 'sourceChain', in: 'query', schema: { type: 'string', enum: ['base', 'solana'] } },
             { name: 'stellarRecipient', in: 'query', schema: { type: 'string' } },
@@ -37,23 +37,29 @@ export async function GET() {
           responses: { '200': { description: 'Live reverse exit quote in Stellar USDC and XLM' } },
         },
       },
+      '/api/cctp/reverse-build': {
+        post: {
+          summary: 'Build 1-click atomic Base stock sell (ParallaxBaseReverseRouter v2) or direct Base USDC CCTP V2 burn into Stellar CctpForwarder',
+          responses: { '200': { description: 'Unsigned exact-approval + atomic Base transaction(s)' } },
+        },
+      },
       '/api/cctp/stellar-claim': {
         get: {
-          summary: 'Check Circle Iris attestation readiness for Base/EVM -> Stellar claims',
+          summary: 'Check Circle Iris attestation readiness & live Stellar auto-relayer balance',
           parameters: [
-            { name: 'txHash', in: 'query', required: true, schema: { type: 'string' } },
+            { name: 'txHash', in: 'query', schema: { type: 'string' } },
             { name: 'sourceDomain', in: 'query', schema: { type: 'integer', default: 6 } },
           ],
-          responses: { '200': { description: 'Attestation and Stellar claim readiness' } },
+          responses: { '200': { description: 'Attestation and Stellar auto-relayer readiness' } },
         },
         post: {
-          summary: 'Build unsigned Stellar Soroban MessageTransmitter::receive_message XDR',
-          responses: { '200': { description: 'Unsigned Soroban XDR ready for Varial / Freighter signing' } },
+          summary: 'Auto-relay Circle CctpForwarder::mint_and_forward (0 Stellar popups) or build unsigned Freighter XDR',
+          responses: { '200': { description: 'Delivered Stellar tx hash or unsigned Soroban XDR' } },
         },
       },
       '/api/orbit/bridge-quote': {
         get: {
-          summary: 'Zebra-style Stellar -> any wallet exchange quote (Base, Solana, Arbitrum, BSC, X Layer, Stellar)',
+          summary: 'Zebra-style Stellar -> any wallet stock & stablecoin exchange quote (Base, Solana, BSC, Stellar)',
           responses: { '200': { description: 'Multi-chain delivery quote and address check' } },
         },
       },

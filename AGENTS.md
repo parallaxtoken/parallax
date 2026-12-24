@@ -26,7 +26,7 @@ cd ../..
 # 2. TypeScript SDK (92 tests) + CLI + Web typecheck + Hygiene (620 tests) + Claims ledger
 pnpm --filter @parallaxtoken/stellar-sdk build
 pnpm --filter @parallaxtoken/stellar-sdk test
-pnpm --filter web typecheck
+pnpm --filter @parallax/web typecheck
 pnpm test:hygiene
 pnpm exec tsx scripts/check_claims.ts
 
@@ -95,8 +95,8 @@ All read-only endpoints, quotes, oracle guard, and `/app/orbit` work with **zero
 | :--- | :--- | :--- |
 | `DEPLOYER_PRIVATE_KEY` | Server (Mainnet) | Base Mainnet auto-settler EOA key for `/api/cctp/settle` |
 | `SOLANA_SETTLER_PRIVATE_KEY` | Server (Mainnet) | Optional Solana xStocks auto-settler keypair |
-| `STELLAR_TESTNET_FAUCET_SECRET` | Server (Testnet only) | Optional Stellar Testnet keypair sponsoring FeeBump gasless Passkey transactions in `/api/testnet/sponsor` |
-| `NEXT_PUBLIC_CONVEX_URL` | Client/Server | Optional Convex deployment URL for Circle Iris budget & telemetry |
+| `STELLAR_MAINNET_RELAYER_SECRET` | Server (Mainnet) | Optional funded Stellar Mainnet keypair sponsoring `CctpForwarder::mint_and_forward` auto-delivery in `/api/cctp/stellar-claim` |
+| `NEXT_PUBLIC_CONVEX_URL` | Client/Server | Convex deployment URL for Circle Iris budget & atomic settlement locks |
 | `JUPITER_API_KEY` | Server | Optional Jupiter v2 API key for Solana xStocks quotes |
 | `NEXT_PUBLIC_STELLAR_P30_ORACLE_ID` | Client | Override default Testnet Protocol 30 `ParallaxOracle` ID |
 | `NEXT_PUBLIC_STELLAR_DEPOSIT_ROUTER_ID` | Client | Override default Testnet Protocol 30 `ParallaxDepositRouter` ID |
@@ -109,5 +109,4 @@ All read-only endpoints, quotes, oracle guard, and `/app/orbit` work with **zero
 - **Soroban Auth Invariants:** Every state-mutating Soroban entrypoint enforces explicit `require_auth()` and deterministic unit tests asserting `env.auths()`.
 - **No Memos on Soroban:** Cross-chain intent binding uses off-chain **SEP-53** wallet signatures verified by `/api/cctp/intent` and `/api/cctp/settle` (never Classic memos on Soroban `InvokeHostFunction` transactions).
 - **10-Stroop Canonicalization:** Stellar USDC uses 7 decimals; EVM/Solana CCTP USDC uses 6 decimals. All CCTP burn and muxed-deposit amounts floor to multiples of `10` stroops so zero dust is lost.
-- **Testnet Scope for Passkey Sponsorship:** WebAuthn `secp256r1` (CAP-51) seedless onboarding and gasless `FeeBumpTransaction` sponsorship (`/api/testnet/sponsor`) are intentionally scoped to **Stellar Testnet** only; Mainnet stock execution requires explicit user signing via Varial / Freighter.
 - **No Unverified Claims:** Run `pnpm exec tsx scripts/check_claims.ts` after modifying `README.md`.

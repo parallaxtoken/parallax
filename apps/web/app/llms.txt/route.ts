@@ -3,37 +3,40 @@ import { STELLAR_MAINNET_CCTP, STELLAR_TESTNET } from '@parallax/registry';
 export const revalidate = 3600;
 
 export async function GET() {
-  const txt = `# Parallax Protocol — Stellar Protocol 30 ("Bell") Tokenized US Stocks & Cross-Chain Bridge
+  const txt = `# Parallax Protocol — Stellar Protocol 30 ("Bell") Tokenized US Stocks & Stablecoin Cross-Chain Bridge
 
-> Non-custodial US stock & RWA execution between Stellar Mainnet (USDC & XLM) and Base Mainnet (*c), Solana (xStocks), BNB Chain (bStocks), and X Layer over Circle CCTP V2.
+> Non-custodial US stock & USDC stablecoin execution between Stellar Mainnet (USDC & XLM) and Base Mainnet (*c / USDC), Solana (xStocks / USDC), and BNB Chain (bStocks) over Circle CCTP V2.
 
 ## Live URLs
 - Web App: https://web-mu-rosy-80.vercel.app
 - Stock Shelf: https://web-mu-rosy-80.vercel.app/app
-- Protocol 30 Orbit Hub (Zebra Bridge, Two-Way Reverser, Multi-Account Agent Batch, Oracle Guard, Passkeys): https://web-mu-rosy-80.vercel.app/app/orbit
+- Protocol 30 Orbit Hub (Zebra Bridge, Two-Way Reverser, Multi-Account Agent Batch, Oracle Guard): https://web-mu-rosy-80.vercel.app/app/orbit
 - Permissionless Recovery & Stellar Claim: https://web-mu-rosy-80.vercel.app/app/claim
 - MCP Server (Stateless Streamable HTTP, no auth): POST https://web-mu-rosy-80.vercel.app/mcp
 - OpenAPI 3.1 Spec: https://web-mu-rosy-80.vercel.app/api/openapi.json
 - GitHub: https://github.com/parallaxtoken/parallax
 - npm SDK: https://www.npmjs.com/package/@parallaxtoken/stellar-sdk
 
-## Supported Flagship US Stocks
-NVDA, AAPL, TSLA, MSFT, GOOGL, AMZN, META, SPY, QQQ
+## Supported Assets
+- Flagship US Stocks: NVDA, AAPL, TSLA, MSFT, GOOGL, AMZN, META, SPY, QQQ
+- Native Stablecoins & Gas: USDC (Circle CCTP V2 native across Stellar, Base, Solana) & XLM (Stellar SDEX)
 
 ## Public HTTP Endpoints (Zero Auth, Non-Custodial)
-- GET /api/cctp/quote?ticker=NVDA&amount=5&payAsset=USDC|XLM — Live buy quote from Stellar to Base/Solana/BSC/X Layer
-- GET /api/cctp/reverse-quote?ticker=NVDA&shares=0.05&sourceChain=base|solana — Live reverse off-ramp quote (Stock -> Stellar USDC/XLM)
-- POST /api/cctp/reverse-build — Builds unsigned 2-phase Base Mainnet swap + Circle CCTP V2 burn transactions
-- GET /api/cctp/stellar-claim?txHash=0x...&sourceDomain=6 — Checks Circle Iris attestation for Base -> Stellar claims
-- POST /api/cctp/stellar-claim — Builds unsigned Stellar Soroban MessageTransmitter::receive_message XDR
+- GET /api/cctp/quote?ticker=NVDA&amount=5&payAsset=USDC|XLM — Live buy quote (KyberSwap Base + Jupiter Solana + LI.FI BSC + Circle Iris fees)
+- GET /api/cctp/reverse-quote?ticker=NVDA|USDC&shares=0.05&sourceChain=base|solana — Live reverse quote (Base Stock or Base USDC -> Stellar USDC/XLM)
+- POST /api/cctp/reverse-build — Builds 1-click atomic Base Mainnet transaction via hardened ParallaxBaseReverseRouter v2 (pinned KyberSwap router + exact-amount approval) or direct Base USDC Circle CCTP V2 burn
+- GET /api/cctp/stellar-claim?txHash=0x...&sourceDomain=6 — Checks Circle Iris attestation & live relayer XLM readiness
+- POST /api/cctp/stellar-claim — Auto-relays Circle CctpForwarder::mint_and_forward (0 Stellar popups) or builds unsigned Freighter XDR
 - GET /api/cctp/status?txHash=<64-hex> — Tracks Stellar Mainnet burn + Horizon archival fallback + Circle Iris state
-- GET /api/orbit/bridge-quote?payAsset=XLM&amount=40&destChain=base&destAsset=NVDA — Zebra-style Stellar -> any wallet quote
+- GET /api/orbit/bridge-quote?payAsset=XLM&amount=40&destChain=base&destAsset=NVDA|USDC — Zebra-style Stellar -> any wallet quote
 - GET /api/oracle/guard?ticker=NVDA — 3-source Multi-Oracle Median Price Guard (250 bps circuit breaker)
 - POST /api/agent/batch — Natural-language multi-account payout planner & atomic Stellar multi-op XDR builder
 
 ## Verified On-Chain Contracts
 - Stellar Mainnet ParallaxCctpEntry: CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3
+- Stellar Mainnet Circle CctpForwarder: ${STELLAR_MAINNET_CCTP.cctpForwarder}
 - Stellar Mainnet Circle MessageTransmitter: ${STELLAR_MAINNET_CCTP.messageTransmitter}
+- Base Mainnet ParallaxBaseReverseRouter v2 (8453, Immutable / Pinned KyberSwap 0x6131…37b5): 0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3
 - Base Mainnet ParallaxCctpReceiver (8453): 0x341C73CbD8703F57394c62882F490265392d55eF
 - Stellar Testnet Protocol 30 ParallaxOracle (Multi-Oracle Guard): ${STELLAR_TESTNET.parallaxP30OracleContractId}
 - Stellar Testnet Protocol 30 ParallaxDepositRouter (Muxed Routes): ${STELLAR_TESTNET.parallaxDepositRouterContractId}
@@ -41,8 +44,9 @@ NVDA, AAPL, TSLA, MSFT, GOOGL, AMZN, META, SPY, QQQ
 - Stellar Testnet Protocol 30 ParallaxRouter (Two-Way Stock <-> XLM): ${STELLAR_TESTNET.parallaxRouterContractId}
 
 ## Safety Properties
-- Parallax never holds private keys of users on any public API or MCP endpoint.
-- Solana direct CCTP burns derive and verify the recipient's USDC Associated Token Account (ATA) PDA so funds can never be burned to an unclaimable on-curve wallet address.
+- Parallax never holds user private keys on any public API or MCP endpoint.
+- Base -> Stellar reverse sells enforce Circle CctpForwarder hooks on-chain and pin KyberSwap MetaAggregationRouterV2 as an immutable with exact-amount ERC-20 approvals.
+- Direct Solana CCTP burns require and encode the recipient's verified Solana USDC Associated Token Account (ATA) PDA.
 - Stellar batch CCTP calls cap at 5 cross-chain burns per transaction to respect Stellar's 16,384-byte contract event limit.
 `;
   return new Response(txt, {

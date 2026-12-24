@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ShieldCheck, Search, ExternalLink, AlertTriangle, CheckCircle2, ArrowLeft, Loader2 } from 'lucide-react';
 import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
@@ -43,20 +43,77 @@ export default function ClaimRecoveryPage() {
   const [result, setResult] = useState<StatusResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  // Xebra-style Base -> Stellar permissionless CCTP V2 claim state
+  // Base / Solana -> Stellar CCTP V2 CctpForwarder claim (0-popup Auto-Relay OR manual Freighter fallback)
   const [baseBurnHash, setBaseBurnHash] = useState('');
+  const [claimSourceDomain, setClaimSourceDomain] = useState<6 | 5>(6);
   const [stellarClaimBusy, setStellarClaimBusy] = useState(false);
   const [stellarClaimErr, setStellarClaimErr] = useState<string | null>(null);
   const [stellarClaimMsg, setStellarClaimMsg] = useState<string | null>(null);
   const [stellarMintHash, setStellarMintHash] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const bt = sp.get('baseTx') || sp.get('txHash');
+    if (bt && bt.startsWith('0x')) setBaseBurnHash(bt);
+    const st = sp.get('stellarTx');
+    if (st && st.length === 64) setTxHash(st);
+  }, []);
+
+  async function autoRelayBurnToStellar() {
+    setStellarClaimErr(null);
+    setStellarClaimMsg(null);
+    setStellarMintHash(null);
+    const clean = baseBurnHash.trim();
+    if (clean.length < 32) {
+      setStellarClaimErr('Paste a valid Base (0x…) or Solana Circle CCTP V2 burn transaction hash.');
+      return;
+    }
+    setStellarClaimBusy(true);
+    try {
+      const r = await fetch('/api/cctp/stellar-claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          txHash: clean,
+          sourceDomain: claimSourceDomain,
+          autoRelay: true,
+        }),
+      });
+      const data = (await r.json()) as {
+        ok?: boolean;
+        relayed?: boolean;
+        txHash?: string;
+        amountUsdc?: number;
+        note?: string;
+        error?: string;
+      };
+      if (r.status === 202) {
+        setStellarClaimMsg(data.error || 'Circle Iris attestation still pending (~20–45s) — click Auto-Deliver again shortly.');
+        return;
+      }
+      if (!r.ok || !data.ok || !data.txHash) {
+        throw new Error(data.error || 'Auto-relay unavailable for this transfer; use Finish with Freighter below.');
+      }
+      setStellarMintHash(data.txHash);
+      setStellarClaimMsg(
+        data.note ||
+          `Auto-delivered ${data.amountUsdc ? `${data.amountUsdc.toFixed(4)} ` : ''}native USDC to Stellar via Circle CctpForwarder!`
+      );
+    } catch (e2) {
+      setStellarClaimErr(e2 instanceof Error ? e2.message : 'Auto-relay failed.');
+    } finally {
+      setStellarClaimBusy(false);
+    }
+  }
 
   async function claimBaseBurnOnStellar() {
     setStellarClaimErr(null);
     setStellarClaimMsg(null);
     setStellarMintHash(null);
     const clean = baseBurnHash.trim();
-    if (!/^0x[0-9a-fA-F]{64}$/.test(clean)) {
-      setStellarClaimErr('Paste a valid 0x Base Mainnet Circle CCTP V2 burn transaction hash.');
+    if (clean.length < 32) {
+      setStellarClaimErr('Paste a valid Base (0x…) or Solana Circle CCTP V2 burn transaction hash.');
       return;
     }
     if (!stellarWallet) {
@@ -71,14 +128,21 @@ export default function ClaimRecoveryPage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             txHash: clean,
-            sourceDomain: 6,
+            sourceDomain: claimSourceDomain,
             callerStellarAddress: stellarWallet.publicKey,
             includeTrustline,
           }),
         });
         return {
           status: r.status,
-          data: (await r.json()) as { ok?: boolean; step?: string; xdr?: string; amountUsdc?: number; error?: string },
+          data: (await r.json()) as {
+            ok?: boolean;
+            step?: string;
+            method?: string;
+            xdr?: string;
+            amountUsdc?: number;
+            error?: string;
+          },
         };
       };
 
@@ -91,7 +155,7 @@ export default function ClaimRecoveryPage() {
         return;
       }
       if (!resp.data.ok || !resp.data.xdr) {
-        throw new Error(resp.data.error || 'Could not prepare Stellar receive_message.');
+        throw new Error(resp.data.error || 'Could not prepare Stellar CctpForwarder::mint_and_forward.');
       }
 
       if (resp.data.step === 'TRUSTLINE_FIRST') {
@@ -102,21 +166,25 @@ export default function ClaimRecoveryPage() {
         await server.pollTransaction(sentTrust.hash, { attempts: 18 });
         resp = await postClaim(false);
         if (!resp.data.ok || !resp.data.xdr) {
-          throw new Error(resp.data.error || 'Could not prepare receive_message.');
+          throw new Error(resp.data.error || 'Could not prepare mint_and_forward.');
         }
       }
 
-      setStellarClaimMsg('Sign in Freighter to execute Circle MessageTransmitter::receive_message…');
+      const methodLabel =
+        resp.data.method === 'mint_and_forward'
+          ? 'CctpForwarder::mint_and_forward'
+          : 'MessageTransmitter::receive_message';
+      setStellarClaimMsg(`Sign in Freighter to execute Circle ${methodLabel}…`);
       const signedMint = await signStellarTransactionXdr(resp.data.xdr, stellarWallet);
       const sentMint = await server.sendTransaction(TransactionBuilder.fromXDR(signedMint, passphrase));
-      if (sentMint.status === 'ERROR') throw new Error('Stellar receive_message rejected.');
+      if (sentMint.status === 'ERROR') throw new Error(`Stellar ${methodLabel} rejected.`);
       const polled = await server.pollTransaction(sentMint.hash, { attempts: 20 });
       if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
         throw new Error(`Stellar claim final status: ${polled.status}`);
       }
       setStellarMintHash(sentMint.hash);
       setStellarClaimMsg(
-        `Minted ${resp.data.amountUsdc ? `${resp.data.amountUsdc.toFixed(4)} ` : ''}native USDC on Stellar Mainnet!`
+        `Minted ${resp.data.amountUsdc ? `${resp.data.amountUsdc.toFixed(4)} ` : ''}native USDC on Stellar Mainnet via ${methodLabel}!`
       );
     } catch (e2) {
       setStellarClaimErr(e2 instanceof Error ? e2.message : 'Stellar claim failed.');
@@ -388,26 +456,59 @@ export default function ClaimRecoveryPage() {
         </section>
       )}
 
-      {/* Xebra-Style Base -> Stellar Permissionless CCTP V2 Mint */}
+      {/* Base / Solana -> Stellar CCTP V2 Mint (Auto-Relay OR Freighter CctpForwarder::mint_and_forward) */}
       <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-ink">
-            Finish Base → Stellar Transfer (Permissionless Mint)
-          </h2>
-          <p className="mt-1 text-xs text-graphite">
-            Circle’s Forwarding Service does not auto-relay into Stellar yet. Paste any Base Mainnet CCTP V2 burn hash (<code className="font-mono">0x…</code>) addressed to Stellar to execute <code className="font-mono">MessageTransmitter::receive_message</code> from your own Stellar wallet.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-ink">
+              Finish Base / Solana → Stellar Transfer (CctpForwarder)
+            </h2>
+            <p className="mt-1 text-xs text-graphite">
+              Paste any Base (<code className="font-mono">0x…</code>) or Solana CCTP V2 burn hash targeting Stellar. Use <strong className="text-ink">1-Click Auto-Deliver</strong> (0 Freighter popups for Parallax ReverseRouter v2 sells &amp; Base USDC bridges ≥ $1) or sign <code className="font-mono">CctpForwarder::mint_and_forward</code> manually with Freighter.
+            </p>
+          </div>
+          <div className="inline-flex rounded-lg border border-rule bg-paper p-0.5 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setClaimSourceDomain(6)}
+              className={`rounded-md px-2.5 py-1 ${claimSourceDomain === 6 ? 'bg-ink text-paper' : 'text-graphite'}`}
+            >
+              Base (6)
+            </button>
+            <button
+              type="button"
+              onClick={() => setClaimSourceDomain(5)}
+              className={`rounded-md px-2.5 py-1 ${claimSourceDomain === 5 ? 'bg-ink text-paper' : 'text-graphite'}`}
+            >
+              Solana (5)
+            </button>
+          </div>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row">
           <input
             value={baseBurnHash}
             onChange={(e) => setBaseBurnHash(e.target.value)}
-            placeholder="0x... (Base Mainnet CCTP V2 burn tx hash)"
+            placeholder={
+              claimSourceDomain === 6
+                ? '0x... (Base Mainnet CCTP V2 burn tx hash)'
+                : 'Solana CCTP V2 burn signature'
+            }
             className="flex-1 rounded-xl border border-rule bg-paper px-4 py-3 font-mono text-sm text-ink outline-none focus:border-net"
           />
+          {claimSourceDomain === 6 && (
+            <button
+              type="button"
+              disabled={stellarClaimBusy || baseBurnHash.trim().length < 32}
+              onClick={() => void autoRelayBurnToStellar()}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-net px-5 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+            >
+              {stellarClaimBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+              <span>Auto-Deliver (0 Popups)</span>
+            </button>
+          )}
           <button
             type="button"
-            disabled={stellarClaimBusy || baseBurnHash.trim().length < 66}
+            disabled={stellarClaimBusy || baseBurnHash.trim().length < 32}
             onClick={() => void claimBaseBurnOnStellar()}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-paper transition hover:opacity-90 disabled:opacity-50"
           >
@@ -416,7 +517,7 @@ export default function ClaimRecoveryPage() {
               {stellarClaimBusy
                 ? 'Minting…'
                 : stellarWallet
-                  ? 'Finish & Mint on Stellar'
+                  ? 'Finish with Freighter'
                   : 'Connect Freighter & Mint'}
             </span>
           </button>

@@ -25,8 +25,11 @@ import {
 import {
   BASE_VERIFIED_STOCKS,
   FLAGSHIP_STOCK_TICKERS,
+  SOLANA_USDC_MINT,
+  SOLANA_VERIFIED_XSTOCKS,
   type FlagshipStockTicker,
 } from '@parallax/registry';
+import Link from 'next/link';
 import { StrKey, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
 import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
 import { signStellarTransactionXdr, swapMainnetUsdcToXlmViaSdex } from '@/lib/stellarWallet';
@@ -116,6 +119,7 @@ export function ReverseStockSellClient({
   const basePublicClient = usePublicClient({ chainId: base.id });
 
   const [sourceChain, setSourceChain] = useState<'base' | 'solana'>('base');
+  const [sellAssetMode, setSellAssetMode] = useState<'STOCK' | 'USDC'>('STOCK');
   const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
   const [connectingSolana, setConnectingSolana] = useState(false);
   const [walletConnectError, setWalletConnectError] = useState<string | null>(null);
@@ -200,6 +204,15 @@ export function ReverseStockSellClient({
   }, [baseBalancesData]);
 
   const activeBaseStock = baseStockBalances[ticker];
+  const baseUsdcBalance = useMemo(() => {
+    const res = baseBalancesData?.[FLAGSHIP_STOCK_TICKERS.length];
+    const raw = res?.status === 'success' && typeof res.result === 'bigint' ? res.result : 0n;
+    const str = formatUnits(raw, 6);
+    const num = Number(str);
+    return { raw, formatted: Number.isFinite(num) ? num : 0, display: str, symbol: 'USDC' };
+  }, [baseBalancesData]);
+
+  const activeBaseAsset = sellAssetMode === 'USDC' ? baseUsdcBalance : activeBaseStock;
   const heldBaseStocks = useMemo(
     () => FLAGSHIP_STOCK_TICKERS.filter((t) => baseStockBalances[t]?.raw > 0n),
     [baseStockBalances]
@@ -207,19 +220,19 @@ export function ReverseStockSellClient({
 
   useEffect(() => {
     if (sourceChain === 'base' && evmConnected && !userEditedAmount) {
-      if (activeBaseStock && activeBaseStock.raw > 0n) {
-        setShares(Number(activeBaseStock.display).toString());
-        setExactMaxRaw(activeBaseStock.raw.toString());
+      if (activeBaseAsset && activeBaseAsset.raw > 0n) {
+        setShares(Number(activeBaseAsset.display).toString());
+        setExactMaxRaw(activeBaseAsset.raw.toString());
       } else if (!shares) {
-        setShares('0.05');
+        setShares(sellAssetMode === 'USDC' ? '5' : '0.05');
         setExactMaxRaw(null);
       }
     } else if (!evmConnected && !userEditedAmount && !shares) {
-      setShares('0.05');
+      setShares(sellAssetMode === 'USDC' ? '5' : '0.05');
       setExactMaxRaw(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [evmConnected, activeBaseStock?.raw.toString(), sourceChain, ticker, userEditedAmount]);
+  }, [evmConnected, activeBaseAsset?.raw.toString(), sourceChain, ticker, sellAssetMode, userEditedAmount]);
 
   useEffect(() => {
     if (headerStellarWallet?.publicKey && !stellarRecipient) {
@@ -320,7 +333,13 @@ export function ReverseStockSellClient({
       : StrKey.isValidEd25519PublicKey(trimmedRecipient) || StrKey.isValidMed25519PublicKey(trimmedRecipient);
 
   const validShares = Number(shares);
-  const stockLabel = sourceChain === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker}x`;
+  const activeQueryTicker = sellAssetMode === 'USDC' ? 'USDC' : ticker;
+  const stockLabel =
+    sellAssetMode === 'USDC'
+      ? 'USDC'
+      : sourceChain === 'base'
+        ? BASE_VERIFIED_STOCKS[ticker].symbol
+        : `${ticker}x`;
   const activeSourceAddress = sourceChain === 'base' ? (evmConnected ? evmAddress ?? null : null) : solanaAddress;
 
   const insufficientBaseStock =
@@ -329,7 +348,7 @@ export function ReverseStockSellClient({
     Number.isFinite(validShares) &&
     validShares > 0 &&
     !exactMaxRaw &&
-    validShares > (activeBaseStock?.formatted ?? 0) * 1.000001;
+    validShares > (activeBaseAsset?.formatted ?? 0) * 1.000001;
 
   const estimatedReceive = quote
     ? receiveAsset === 'USDC'
@@ -354,7 +373,7 @@ export function ReverseStockSellClient({
     setError(null);
     try {
       const qs = new URLSearchParams({
-        ticker,
+        ticker: activeQueryTicker,
         shares: String(validShares),
         sourceChain,
       });
@@ -376,19 +395,19 @@ export function ReverseStockSellClient({
     }, 250);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticker, shares, sourceChain, trimmedRecipient]);
+  }, [activeQueryTicker, shares, sourceChain, trimmedRecipient]);
 
   function handleSetPercentage(pct: 0.5 | 1) {
-    if (!activeBaseStock || activeBaseStock.raw <= 0n) return;
+    if (!activeBaseAsset || activeBaseAsset.raw <= 0n) return;
     setUserEditedAmount(true);
     setMinEdited(false);
     if (pct === 1) {
-      setShares(Number(activeBaseStock.display).toString());
-      setExactMaxRaw(activeBaseStock.raw.toString());
+      setShares(Number(activeBaseAsset.display).toString());
+      setExactMaxRaw(activeBaseAsset.raw.toString());
     } else {
-      const halfRaw = activeBaseStock.raw / 2n;
-      const spec = BASE_VERIFIED_STOCKS[ticker];
-      setShares(Number(formatUnits(halfRaw, spec.decimals)).toString());
+      const halfRaw = activeBaseAsset.raw / 2n;
+      const decimals = sellAssetMode === 'USDC' ? 6 : BASE_VERIFIED_STOCKS[ticker].decimals;
+      setShares(Number(formatUnits(halfRaw, decimals)).toString());
       setExactMaxRaw(halfRaw.toString());
     }
   }
@@ -427,11 +446,10 @@ export function ReverseStockSellClient({
   }
 
   /**
-   * 1-Click Atomic Sell on Base Mainnet:
-   *   - Uses ParallaxBaseReverseRouter (`0xac02…1DCd`): swaps NVDAc -> USDC + burns on Circle CCTP V2
-   *     into Circle's official Stellar CctpForwarder in ONE SINGLE transaction!
-   *   - If first-time token approval is needed, attempts EIP-5792 `wallet_sendCalls` to batch
-   *     [approve, sellStockToStellar] into 1 single popup (gracefully falls back to 2-step if unsupported).
+   * Hardened 1-Click Atomic Sell / USDC Bridge on Base Mainnet:
+   *   - Stocks: Uses immutable v2 ParallaxBaseReverseRouter (`0xEf6A…5cf3`) with pinned KyberSwap router + exact approval.
+   *   - Stablecoin USDC: Uses Circle TokenMessengerV2 `depositForBurnWithHook` directly into Stellar `CctpForwarder`.
+   *   - Batches [exact approve, burn/sell] via EIP-5792 `wallet_sendCalls` into 1 single confirmation popup.
    *   - Once confirmed, automatically relays `CctpForwarder::mint_and_forward` on Stellar (0 Freighter popups!).
    */
   async function executeOneClickBaseSell() {
@@ -454,7 +472,7 @@ export function ReverseStockSellClient({
       return;
     }
 
-    if (activeBaseStock && activeBaseStock.raw <= 0n) {
+    if (activeBaseAsset && activeBaseAsset.raw <= 0n) {
       setError(`Your connected Base wallet holds 0 ${stockLabel}.`);
       return;
     }
@@ -466,13 +484,28 @@ export function ReverseStockSellClient({
         await switchChainAsync({ chainId: base.id });
       }
 
-      setExecStatus(`Preparing 1-click atomic ${stockLabel} → Stellar sell…`);
+      // Convert user's edited Min Receive floor to Base USDC floor (when selling stock)
+      let userMinUsdcOut: number | undefined;
+      if (sellAssetMode === 'STOCK' && minEdited) {
+        const parsedMin = Number(minReceiveStr);
+        if (Number.isFinite(parsedMin) && parsedMin > 0) {
+          userMinUsdcOut =
+            receiveAsset === 'USDC'
+              ? parsedMin
+              : quote && quote.xlmPriceUsd > 0
+                ? parsedMin * quote.xlmPriceUsd
+                : undefined;
+        }
+      }
+
+      setExecStatus(`Preparing 1-click atomic ${stockLabel} → Stellar transfer…`);
       const buildRes = await fetch('/api/cctp/reverse-build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ticker,
+          ticker: activeQueryTicker,
           shares: validShares,
+          minUsdcOut: userMinUsdcOut,
           stockAmountRaw: exactMaxRaw ?? undefined,
           senderEvmAddress: evmAddress,
           stellarRecipient: trimmedRecipient,
@@ -702,8 +735,8 @@ export function ReverseStockSellClient({
     }
     setConvertingXlm(true);
     try {
-      setExecStatus('Sign once in Freighter to convert USDC → native XLM on Stellar SDEX…');
-      const res = await swapMainnetUsdcToXlmViaSdex(headerStellarWallet, Number((amt * 0.998).toFixed(6)));
+      setExecStatus('Sign once in Freighter to convert delivered USDC → native XLM on Stellar SDEX…');
+      const res = await swapMainnetUsdcToXlmViaSdex(headerStellarWallet, Number((amt * 0.999).toFixed(6)));
       setXlmSwapTxHash(res.hash);
       setExecStatus(`Done! Converted to ~${res.receivedXlm.toFixed(2)} native XLM in your Stellar wallet!`);
     } catch (e) {
@@ -793,6 +826,16 @@ export function ReverseStockSellClient({
                 {baseBalancesLoading ? 'Scanning Base stocks…' : `0 ${stockLabel} detected`}
               </span>
             )}
+            {baseUsdcBalance.raw > 0n && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono ${
+                  sellAssetMode === 'USDC' ? 'bg-net/15 font-semibold text-net' : 'bg-paper-2 text-ink'
+                }`}
+              >
+                <UsdcLogo className="size-3" />
+                {baseUsdcBalance.formatted.toFixed(2)} USDC
+              </span>
+            )}
             {baseEthBalance && (
               <span className="rounded-md bg-paper-2 px-2 py-0.5 font-mono text-ink">
                 {Number(baseEthBalance.formatted).toFixed(4)} ETH
@@ -807,6 +850,51 @@ export function ReverseStockSellClient({
           </div>
         )}
       </div>
+
+      {/* Asset on Base: Tokenized Stock vs Base USDC Stablecoin */}
+      {sourceChain === 'base' && (
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
+            Asset to Send / Sell
+          </label>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setSellAssetMode('STOCK');
+                setUserEditedAmount(false);
+                setExactMaxRaw(null);
+                setMinEdited(false);
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                sellAssetMode === 'STOCK'
+                  ? 'border-net bg-net/15 text-net'
+                  : 'border-rule bg-paper text-ink hover:border-net/50'
+              }`}
+            >
+              <BaseLogo className="size-3.5" />
+              <span>{BASE_VERIFIED_STOCKS[ticker].symbol} Stock</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSellAssetMode('USDC');
+                setUserEditedAmount(false);
+                setExactMaxRaw(null);
+                setMinEdited(false);
+              }}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                sellAssetMode === 'USDC'
+                  ? 'border-net bg-net/15 text-net'
+                  : 'border-rule bg-paper text-ink hover:border-net/50'
+              }`}
+            >
+              <UsdcLogo className="size-3.5" />
+              <span>Base USDC Stablecoin</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Source Network — Base / Solana with Logos */}
       <div>
@@ -894,8 +982,10 @@ export function ReverseStockSellClient({
         {recipientValid !== null && (
           <p className={`mt-1 text-[11px] ${recipientValid ? 'text-net' : 'text-gross'}`}>
             {recipientValid
-              ? `✓ Valid Stellar address — auto-delivered via Circle CctpForwarder`
-              : '✗ Invalid Stellar address — expected a G… public key (56 chars)'}
+              ? sourceChain === 'base'
+                ? '✓ Valid Stellar address — auto-delivered via Circle CctpForwarder'
+                : '✓ Valid Stellar address — after swapping on Jupiter, bridge USDC to this Stellar address'
+              : '✗ Invalid Stellar address — expected a G… or M… StrKey'}
           </p>
         )}
       </div>
@@ -932,7 +1022,7 @@ export function ReverseStockSellClient({
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-graphite">
               Amount ({stockLabel})
             </label>
-            {sourceChain === 'base' && evmConnected && activeBaseStock && activeBaseStock.raw > 0n && (
+            {sourceChain === 'base' && evmConnected && activeBaseAsset && activeBaseAsset.raw > 0n && (
               <div className="flex items-center gap-1 font-mono text-[10px]">
                 <button
                   type="button"
@@ -969,11 +1059,11 @@ export function ReverseStockSellClient({
 
       {insufficientBaseStock && (
         <p className="text-[11px] text-gross">
-          Exceeds your Base wallet balance ({activeBaseStock?.formatted.toFixed(6)} {stockLabel}). Click{' '}
+          Exceeds your Base wallet balance ({activeBaseAsset?.formatted.toFixed(sellAssetMode === 'USDC' ? 4 : 6)} {stockLabel}). Click{' '}
           <button type="button" onClick={() => handleSetPercentage(1)} className="font-semibold underline">
             Max
           </button>{' '}
-          to sell your full balance.
+          to use your full balance.
         </p>
       )}
 
@@ -1006,7 +1096,13 @@ export function ReverseStockSellClient({
         </div>
         <div className="flex items-center justify-between">
           <span className="text-graphite">Execution</span>
-          <span className="font-mono text-net">1-Click Atomic Router + Auto Stellar Mint</span>
+          <span className="font-mono text-net">
+            {sourceChain === 'base'
+              ? sellAssetMode === 'USDC'
+                ? '1-Click Circle CCTP V2 + Auto Stellar Mint'
+                : '1-Click Hardened Router v2 + Auto Stellar Mint'
+              : 'Jupiter Verified Mint Swap (External)'}
+          </span>
         </div>
         <div className="flex items-center justify-between">
           <span className="text-graphite">Fees (Circle CCTP V2)</span>
@@ -1078,21 +1174,31 @@ export function ReverseStockSellClient({
           </div>
 
           {needsManualClaim && !stellarMintTxHash && (
-            <button
-              type="button"
-              disabled={claimingStellar}
-              onClick={() => void finishManualStellarClaim()}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-paper hover:opacity-90 disabled:opacity-50"
-            >
-              {claimingStellar ? <Loader2 className="size-3.5 animate-spin" /> : null}
-              <span>
-                {claimingStellar
-                  ? 'Finalizing on Stellar…'
-                  : headerStellarWallet
-                    ? 'Finish & Mint USDC on Stellar'
-                    : 'Connect Freighter to Finish'}
-              </span>
-            </button>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={claimingStellar}
+                onClick={() => void finishManualStellarClaim()}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-paper hover:opacity-90 disabled:opacity-50"
+              >
+                {claimingStellar ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                <span>
+                  {claimingStellar
+                    ? 'Finalizing on Stellar…'
+                    : headerStellarWallet
+                      ? 'Finish & Mint USDC on Stellar'
+                      : 'Connect Freighter to Finish'}
+                </span>
+              </button>
+              {burnTxHash && (
+                <Link
+                  href={`/app/claim?baseTx=${encodeURIComponent(burnTxHash)}`}
+                  className="block text-center text-[11px] font-medium text-net underline"
+                >
+                  Or open full Claim Recovery page →
+                </Link>
+              )}
+            </div>
           )}
 
           {stellarMintTxHash && receiveAsset === 'XLM' && !xlmSwapTxHash && (
@@ -1133,7 +1239,9 @@ export function ReverseStockSellClient({
             <>
               <BaseLogo className="size-4" />
               <span>
-                Sell {stockLabel} for {receiveAsset}
+                {sellAssetMode === 'USDC'
+                  ? `Bridge Base USDC → Stellar ${receiveAsset}`
+                  : `Sell ${stockLabel} for ${receiveAsset}`}
               </span>
               <ArrowRight className="size-4" />
             </>
@@ -1141,13 +1249,13 @@ export function ReverseStockSellClient({
         </button>
       ) : (
         <a
-          href={`https://jup.ag/swap/${ticker}x-USDC`}
+          href={`https://jup.ag/swap/${SOLANA_VERIFIED_XSTOCKS[ticker].mint}-${SOLANA_USDC_MINT}`}
           target="_blank"
           rel="noreferrer"
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90"
         >
           <SolanaLogo className="size-4" />
-          <span>Sell {stockLabel} on Jupiter</span>
+          <span>Swap Verified {stockLabel} → USDC on Jupiter</span>
           <ExternalLink className="size-4" />
         </a>
       )}

@@ -41,6 +41,7 @@ interface IrisMessageRecord {
       mintRecipient?: string;
       messageSender?: string;
       amount?: string;
+      feeExecuted?: string;
     };
   };
 }
@@ -196,7 +197,9 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
   const destDom = first.decodedMessage?.destinationDomain
     ? Number(first.decodedMessage.destinationDomain)
     : null;
-  const rawAmt = first.decodedMessage?.decodedMessageBody?.amount;
+  const rawAmt = Number(first.decodedMessage?.decodedMessageBody?.amount ?? 0);
+  const rawFee = Number(first.decodedMessage?.decodedMessageBody?.feeExecuted ?? 0);
+  const netUsdc = rawAmt > 0 ? Math.max(0, rawAmt - rawFee) / 1e6 : null;
   const ready =
     first.status === 'complete' &&
     Boolean(first.message && first.attestation && first.attestation !== 'PENDING');
@@ -207,7 +210,7 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
     messageHex: first.message ?? null,
     attestationHex: first.attestation ?? null,
     destinationDomain: destDom,
-    amountUsdc: rawAmt ? Number(rawAmt) / 1e6 : null,
+    amountUsdc: netUsdc,
   };
 }
 
@@ -327,12 +330,16 @@ export async function POST(req: Request) {
         );
       }
 
-      if (sourceDomain !== CCTP_DOMAIN.base || burnSender20Hex !== PARALLAX_BASE_REVERSE_ROUTER_HEX) {
+      // Allow gas-sponsored auto-relay for Parallax Reverse Router v2 burns OR direct >= $1.00 Base USDC
+      // stablecoin bridges targeting Circle's CctpForwarder (economically ungriefable: $1+ burn vs $0.00002 gas).
+      const isParallaxRouter = burnSender20Hex === PARALLAX_BASE_REVERSE_ROUTER_HEX;
+      const isDirectUsdcBridge = sourceDomain === CCTP_DOMAIN.base && (iris.amountUsdc ?? 0) >= 0.99;
+      if (!isParallaxRouter && !isDirectUsdcBridge) {
         return NextResponse.json(
           {
             ok: false,
             fallbackToWallet: true,
-            error: 'Gas-sponsored auto-relay is limited to Parallax Reverse Router burns. Click below to finish with Freighter.',
+            error: 'Gas-sponsored auto-relay is limited to Parallax Reverse Router burns or Base USDC bridges >= $1. Click below to finish with Freighter.',
           },
           { status: 403 }
         );

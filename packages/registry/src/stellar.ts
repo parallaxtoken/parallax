@@ -44,14 +44,14 @@ export const STELLAR_MAINNET: StellarNetworkConfig = {
   networkPassphrase: 'Public Global Stellar Network ; September 2015',
   rpcUrl: 'https://mainnet.sorobanrpc.com',
   horizonUrl: 'https://horizon.stellar.org',
-  // Official Circle Native USDC SAC on Stellar Mainnet
+  // Official Circle Native USDC SAC & live deployed Mainnet contracts (see .deployments/mainnet.json)
   usdcContractId: 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75',
-  // Intentionally empty pending Soroban Audit Bank review
+  nativeXlmContractId: 'CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA',
   parallaxBookContractId: '',
   wrapperRegistryContractId: '',
-  parallaxRouterContractId: '',
+  parallaxRouterContractId: 'CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6',
   parallaxOracleContractId: '',
-  parallaxCctpEntryContractId: '',
+  parallaxCctpEntryContractId: 'CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3',
 };
 
 export interface StellarWrapperRecord {

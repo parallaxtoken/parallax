@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import {
+  BASE_VERIFIED_STOCKS,
   CCTP_DOMAIN,
   DESTINATION_NETWORKS,
   FLAGSHIP_STOCK_TICKERS,
@@ -29,6 +30,14 @@ interface LiveJupiterStockData {
   symbol: string;
   name: string;
   isVerified: boolean;
+}
+
+interface LiveBaseKyberQuote {
+  symbol: string;
+  tokenAddress: string;
+  outShares: number;
+  impliedUsdPerShare: number;
+  routerAddress: string;
 }
 
 async function fetchLiveJupiterStock(ticker: FlagshipStockTicker): Promise<LiveJupiterStockData | null> {
@@ -67,6 +76,43 @@ async function fetchLiveJupiterStock(ticker: FlagshipStockTicker): Promise<LiveJ
   }
 }
 
+async function fetchLiveBaseKyberQuote(
+  ticker: FlagshipStockTicker,
+  netUsdcAmount: number
+): Promise<LiveBaseKyberQuote | null> {
+  const spec = BASE_VERIFIED_STOCKS[ticker];
+  const quoteUsdc = netUsdcAmount >= 0.5 ? netUsdcAmount : 10;
+  const rawUsdc = Math.floor(quoteUsdc * 1_000_000);
+  if (rawUsdc <= 0) return null;
+
+  try {
+    const res = await fetch(
+      `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=${BASE_USDC_ADDRESS}&tokenOut=${spec.address}&amountIn=${rawUsdc}`,
+      { signal: AbortSignal.timeout(8_000), cache: 'no-store' }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      code?: number;
+      data?: { routerAddress?: string; routeSummary?: { amountOut?: string } };
+    };
+    const outRaw = Number(json.data?.routeSummary?.amountOut ?? 0);
+    if (json.code !== 0 || outRaw <= 0) return null;
+    const rawShares = outRaw / 10 ** spec.decimals;
+    const impliedUsdPerShare = quoteUsdc / rawShares;
+    if (!Number.isFinite(impliedUsdPerShare) || impliedUsdPerShare <= 0) return null;
+    const scaledShares = netUsdcAmount >= 0.5 ? rawShares : netUsdcAmount / impliedUsdPerShare;
+    return {
+      symbol: spec.symbol,
+      tokenAddress: spec.address,
+      outShares: scaledShares,
+      impliedUsdPerShare,
+      routerAddress: json.data?.routerAddress ?? '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchLiveJupiterSwapQuote(
   ticker: FlagshipStockTicker,
   netUsdcAmount: number
@@ -93,7 +139,6 @@ async function fetchLiveJupiterSwapQuote(
 }
 
 async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | null> {
-  // 1. Primary: Pyth Hermes live XLM/USD
   try {
     const res = await fetch(
       `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_USD_ID}`,
@@ -113,7 +158,6 @@ async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | nu
     /* fallback below */
   }
 
-  // 2. Fallback: CoinGecko simple price
   try {
     const res = await fetch(
       'https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd',
@@ -185,7 +229,7 @@ async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | 
     const rows = (await res.json()) as Array<{ forwardFee?: { high?: number } }>;
     const high = rows?.[0]?.forwardFee?.high;
     if (typeof high === 'number' && high > 0) {
-      return high / 1_000_000; // Circle Iris fees are in 6-decimal USDC micro-units
+      return high / 1_000_000;
     }
   } catch {
     return null;
@@ -196,9 +240,10 @@ async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | 
 /**
  * 100% Honest Live Market Quote Route:
  * - Zero hardcoded or synthetic stock prices.
+ * - Reads live Base Mainnet stock output from KyberSwap (so wtSPYM/wtQQQM & all 9 Base tokens
+ *   have exact Base share counts and safe min_shares_wad floors, even if Jupiter hiccups).
  * - Reads live verified Solana Mainnet xStocks prices & swap output from Jupiter API.
- * - Reads live XLM/USD price from Pyth Hermes.
- * - Reads live Circle CCTP V2 forward fees from Circle Iris (guarded by Convex irisBudget).
+ * - Reads live XLM/USD price from Pyth Hermes & Circle CCTP V2 fees from Circle Iris.
  */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -215,20 +260,21 @@ export async function GET(req: Request) {
   const ticker = rawTicker as FlagshipStockTicker;
   const payAsset = (searchParams.get('payAsset') || 'USDC').toUpperCase() === 'XLM' ? 'XLM' : 'USDC';
   const payAmount = Math.max(0, Number(searchParams.get('amount') || '100') || 0);
-  const slippageBps = Math.min(1000, Math.max(25, Number(searchParams.get('slippageBps') || '200') || 200));
+  const slippageBps = Math.min(1000, Math.max(25, Number(searchParams.get('slippageBps') || '250') || 250));
 
-  const [stockLive, xlmLive, baseIrisFee, solIrisFee] = await Promise.all([
+  const [stockLive, xlmLive, baseIrisFee, solIrisFee, baseRefQuote] = await Promise.all([
     fetchLiveJupiterStock(ticker),
     fetchLiveXlmUsd(),
     fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.base),
     fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.solana),
+    fetchLiveBaseKyberQuote(ticker, 10),
   ]);
 
-  if (!stockLive) {
+  if (!stockLive && !baseRefQuote) {
     return NextResponse.json(
       {
         ok: false,
-        error: `Live Jupiter market price for ${ticker} is temporarily unavailable. Parallax refuses to serve fake prices.`,
+        error: `Live market prices for ${ticker} are temporarily unavailable on both KyberSwap (Base) and Jupiter (Solana). Parallax refuses to serve fake prices.`,
         priceSource: 'unavailable',
       },
       { status: 503 }
@@ -246,47 +292,59 @@ export async function GET(req: Request) {
   }
 
   const xlmPriceUsd = xlmLive?.price ?? 0;
-  const stockPriceUsd = stockLive.usdPrice;
+  const stockPriceUsd = stockLive?.usdPrice ?? baseRefQuote!.impliedUsdPerShare;
   const networkIds: DestinationNetworkId[] = ['solana', 'base', 'xlayer', 'bsc', 'stellar'];
 
   const quotes = networkIds.map((networkId) => {
+    const effectivePrice =
+      networkId === 'base' && baseRefQuote ? baseRefQuote.impliedUsdPerShare : stockPriceUsd;
     const q = computeCrossChainStockQuote({
       networkId,
       ticker,
       payAsset,
       payAmount,
       xlmPriceUsd,
-      stockPriceUsd,
+      stockPriceUsd: effectivePrice,
       slippageBps,
     });
-    // Override with live Circle Iris forward fees when available
     if (networkId === 'base' && baseIrisFee !== null) {
       q.forwardFeeUsd = baseIrisFee;
       q.totalFeeUsd = Math.max(q.totalFeeUsd, baseIrisFee);
       q.wrapperFeeUsd = Math.max(0, q.totalFeeUsd - baseIrisFee);
+      q.netUsdcBridged = Math.max(0, q.usdcEquivalent - q.totalFeeUsd);
     } else if (networkId === 'solana' && solIrisFee !== null) {
       q.forwardFeeUsd = solIrisFee;
       q.totalFeeUsd = Math.max(q.totalFeeUsd, solIrisFee);
       q.wrapperFeeUsd = Math.max(0, q.totalFeeUsd - solIrisFee);
+      q.netUsdcBridged = Math.max(0, q.usdcEquivalent - q.totalFeeUsd);
     }
     return q;
   });
 
-  // Refine Solana (Jupiter) AND BSC (LI.FI Base->BSC bStocks) quotes in parallel with exact live DEX/intent output
+  // Refine Base (KyberSwap), Solana (Jupiter), AND BSC (LI.FI) in parallel with exact live DEX output
+  const baseQuote = quotes.find((q) => q.networkId === 'base');
   const solQuote = quotes.find((q) => q.networkId === 'solana');
   const bscQuote = quotes.find((q) => q.networkId === 'bsc');
-  const [liveSolSwap, liveLifiBsc] = await Promise.all([
+  const [liveBaseSwap, liveSolSwap, liveLifiBsc] = await Promise.all([
+    baseQuote ? fetchLiveBaseKyberQuote(ticker, baseQuote.netUsdcBridged) : Promise.resolve(null),
     solQuote ? fetchLiveJupiterSwapQuote(ticker, solQuote.netUsdcBridged) : Promise.resolve(null),
     bscQuote ? fetchLiveLifiBscQuote(ticker, bscQuote.netUsdcBridged) : Promise.resolve(null),
   ]);
 
+  // Extra buffer on XLM pay so minor SDEX price movement doesn't cause false refund on Base
+  const floorSlippageBps = payAsset === 'XLM' ? Math.max(slippageBps, 350) : slippageBps;
+
+  if (baseQuote && liveBaseSwap) {
+    baseQuote.estimatedRealShares = liveBaseSwap.outShares;
+    baseQuote.recommendedMinShares = liveBaseSwap.outShares * (1 - floorSlippageBps / 10_000);
+  }
   if (solQuote && liveSolSwap) {
     solQuote.estimatedRealShares = liveSolSwap.outShares;
-    solQuote.recommendedMinShares = liveSolSwap.outShares * (1 - slippageBps / 10_000);
+    solQuote.recommendedMinShares = liveSolSwap.outShares * (1 - floorSlippageBps / 10_000);
   }
   if (bscQuote && liveLifiBsc) {
     bscQuote.estimatedRealShares = liveLifiBsc.outShares;
-    bscQuote.recommendedMinShares = liveLifiBsc.outShares * (1 - slippageBps / 10_000);
+    bscQuote.recommendedMinShares = liveLifiBsc.outShares * (1 - floorSlippageBps / 10_000);
     bscQuote.estimatedSeconds = 90 + liveLifiBsc.executionDurationSec;
   }
 
@@ -295,19 +353,30 @@ export async function GET(req: Request) {
     ok: true,
     mode: isMainnet ? 'mainnet' : 'testnet',
     honestyNotice: isMainnet
-      ? 'Mainnet live pricing and Mainnet CCTP execution.'
-      : 'Live Mainnet market quotes (Jupiter Solana xStocks + LI.FI Base->BSC bStocks + Circle Iris fees). Stellar execution is currently on Testnet (MockCctpMessenger) — no real stocks are bridged until Mainnet flip.',
-    priceSource: 'jupiter-solana-mainnet+lifi-bsc-mainnet',
+      ? 'Mainnet live pricing (KyberSwap Base + Jupiter Solana + LI.FI BSC + Circle Iris fees) and Mainnet CCTP execution.'
+      : 'Live Mainnet market quotes. Stellar execution is currently on Testnet.',
+    priceSource: 'kyberswap-base-mainnet+jupiter-solana-mainnet+lifi-bsc-mainnet',
     xlmPriceSource: xlmLive?.source ?? 'unused',
     ticker,
     payAsset,
     payAmount,
     xlmPriceUsd,
     stockPriceUsd,
-    liveSolanaMarket: {
-      ...stockLive,
-      priceImpactPct: liveSolSwap?.priceImpactPct ?? null,
-    },
+    baseStockPriceUsd: liveBaseSwap?.impliedUsdPerShare ?? baseRefQuote?.impliedUsdPerShare ?? stockPriceUsd,
+    liveBaseMarket: liveBaseSwap
+      ? {
+          symbol: liveBaseSwap.symbol,
+          tokenAddress: liveBaseSwap.tokenAddress,
+          usdPrice: liveBaseSwap.impliedUsdPerShare,
+          outShares: liveBaseSwap.outShares,
+        }
+      : null,
+    liveSolanaMarket: stockLive
+      ? {
+          ...stockLive,
+          priceImpactPct: liveSolSwap?.priceImpactPct ?? null,
+        }
+      : null,
     liveLifiBscMarket: liveLifiBsc,
     liveCircleFeesUsd: {
       stellarToBase: baseIrisFee,

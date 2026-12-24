@@ -262,18 +262,27 @@ export async function registerSignedDeliveryIntent(
   const { payload, intentId } = check;
 
   localIntentCache.set(intentId, payload);
-  await writeConvexSettlement({
+  const persisted = await writeConvexSettlement({
     txHash: intentId,
     userAddress: payload.user,
     ticker: payload.ticker,
-    destinationNetwork: payload.destinationDomain === 5 ? 'SOLANA' : 'BSC',
+    destinationNetwork: payload.destinationDomain === 5 ? 'Solana' : 'Base',
     destinationDomain: payload.destinationDomain,
-    stockTxHash: payload.recipient, // `routeMode` stores the verified user recipient wallet (returned by listRecent)
+    stockTxHash: payload.recipient, // `routeMode` stores the verified user recipient wallet
     settlerAddress: payload.recipient,
     amountUsdc: Number(payload.amountStroops) / 1e7,
     stockAmount: payload.amountStroops, // `minSharesWad` stores exact stroops for strict on-chain match
     status: 'INTENT_SIGNED',
   });
+  if (!persisted) {
+    return {
+      status: 503,
+      body: {
+        ok: false,
+        error: 'Could not durably persist signed delivery intent (Convex unavailable). Retry before burning.',
+      },
+    };
+  }
 
   return { status: 200, body: { ok: true, intentId, recipient: payload.recipient } };
 }
@@ -632,10 +641,10 @@ async function writeConvexSettlement(params: {
   amountUsdc: number;
   stockAmount: string;
   status: string;
-}) {
+}): Promise<boolean> {
   const convexUrl = process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
   const secret = process.env.IRIS_BUDGET_SECRET;
-  if (!convexUrl || !secret) return;
+  if (!convexUrl || !secret) return false;
   try {
     const client = new ConvexHttpClient(convexUrl);
     await client.mutation(recordTransferRef, {
@@ -652,8 +661,9 @@ async function writeConvexSettlement(params: {
       minSharesWad: params.stockAmount,
       status: params.status,
     });
+    return true;
   } catch {
-    /* best effort */
+    return false;
   }
 }
 
@@ -1018,30 +1028,38 @@ export async function settleCrossChainStockTx(
         localSettlementCache.set(cleanHash, refundedExisting);
         return { status: 200, body: refundedExisting };
       }
-      // C3: If a previous lambda already broadcast a swap tx and timed out, reconcile it on-chain — NEVER re-swap!
-      if (lock.existingStatus === 'SETTLING_WITH_TX' && lock.existingSwapHash?.startsWith('0x')) {
+      // C3: If a previous lambda already broadcast a swap or refund tx and timed out, reconcile it on-chain — NEVER re-send!
+      if (
+        (lock.existingStatus === 'SETTLING_WITH_TX' || lock.existingStatus === 'REFUNDING_WITH_TX') &&
+        lock.existingSwapHash?.startsWith('0x')
+      ) {
+        const isRefundReconcile = lock.existingStatus === 'REFUNDING_WITH_TX';
         try {
           const prevReceipt = await publicClient.getTransactionReceipt({
             hash: lock.existingSwapHash as Hex,
           });
           if (prevReceipt.status === 'success') {
+            const finalState = isRefundReconcile ? 'REFUNDED' : 'SETTLED';
             const reconciled: SettleResult = {
               ok: true,
-              state: 'SETTLED',
+              state: finalState,
               txHash: cleanHash,
               ticker: intent.ticker,
               destinationDomain: 6,
               destinationChain: targetChainLabel,
               recipient: userEvmRecipient,
               netUsdcAmount: netUsdcStr,
-              stockSymbol: targetSymbol,
-              stockTokenAddress: targetTokenAddress,
-              stockAmount: lock.existingStockAmount || '0',
+              stockSymbol: isRefundReconcile ? undefined : targetSymbol,
+              stockTokenAddress: isRefundReconcile ? undefined : targetTokenAddress,
+              stockAmount: isRefundReconcile ? '0' : lock.existingStockAmount || '0',
               settlementTxHash: lock.existingSwapHash,
-              stockExplorerUrl: isDirectBase
-                ? `https://basescan.org/tx/${lock.existingSwapHash}`
-                : `https://scan.li.fi/tx/${lock.existingSwapHash}`,
-              note: `Confirmed previously broadcast settlement tx ${lock.existingSwapHash.slice(0, 10)}….`,
+              stockExplorerUrl:
+                isRefundReconcile || isDirectBase
+                  ? `https://basescan.org/tx/${lock.existingSwapHash}`
+                  : `https://scan.li.fi/tx/${lock.existingSwapHash}`,
+              note: isRefundReconcile
+                ? `Confirmed Base USDC refund tx ${lock.existingSwapHash.slice(0, 10)}… directly to ${userEvmRecipient}.`
+                : `Confirmed previously broadcast settlement tx ${lock.existingSwapHash.slice(0, 10)}….`,
             };
             localSettlementCache.set(cleanHash, reconciled);
             await writeConvexSettlement({
@@ -1053,13 +1071,13 @@ export async function settleCrossChainStockTx(
               stockTxHash: lock.existingSwapHash,
               settlerAddress: baseAcc.address,
               amountUsdc: netUsdcNum,
-              stockAmount: lock.existingStockAmount || '0',
-              status: 'SETTLED',
+              stockAmount: isRefundReconcile ? '0' : lock.existingStockAmount || '0',
+              status: finalState,
             });
             return { status: 200, body: reconciled };
           }
         } catch {
-          // Receipt still pending on Base — do NOT broadcast a duplicate swap
+          // Receipt still pending on Base — do NOT broadcast a duplicate tx
         }
         return {
           status: 202,
@@ -1068,7 +1086,7 @@ export async function settleCrossChainStockTx(
             state: 'SETTLING',
             txHash: cleanHash,
             settlementTxHash: lock.existingSwapHash,
-            note: `Awaiting confirmation of broadcast swap tx ${lock.existingSwapHash.slice(0, 10)}….`,
+            note: `Awaiting confirmation of broadcast ${isRefundReconcile ? 'refund' : 'swap'} tx ${lock.existingSwapHash.slice(0, 10)}….`,
           },
         };
       }
@@ -1099,7 +1117,7 @@ export async function settleCrossChainStockTx(
           settlerAddress: baseAcc.address,
           amountUsdc: netUsdcNum,
           stockAmount: '0',
-          status: 'SETTLING',
+          status: 'REFUNDING',
         });
         const refundReceipt = await publicClient.waitForTransactionReceipt({ hash: refundHash });
         if (refundReceipt.status === 'success') {
