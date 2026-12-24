@@ -457,6 +457,9 @@ export function FullOrbitClient({
 
           <Link
             href={(() => {
+              if (bridgeDestAsset === 'USDC' || bridgeDestAsset === 'XLM') {
+                return '/app/swap';
+              }
               const targetTicker = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(bridgeDestAsset)
                 ? bridgeDestAsset
                 : ticker;
@@ -464,7 +467,6 @@ export function FullOrbitClient({
                 chain: bridgeDestChain === 'stellar' ? 'base' : bridgeDestChain,
                 pay: bridgePayAsset,
                 amount: bridgeAmount || '25',
-                deliver: bridgeDestAsset === 'USDC' ? 'usdc' : 'stock',
               });
               if (bridgeRecipient.trim() && bridgeDestChain !== 'stellar') {
                 qs.set('recipient', bridgeRecipient.trim());
@@ -474,8 +476,8 @@ export function FullOrbitClient({
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-2.5 text-xs font-semibold text-white transition hover:opacity-90"
           >
             <span>
-              {bridgeDestAsset === 'USDC'
-                ? `Bridge ${bridgeAmount} ${bridgePayAsset} → USDC on ${bridgeDestChain.toUpperCase()}`
+              {bridgeDestAsset === 'USDC' || bridgeDestAsset === 'XLM'
+                ? 'Open Dedicated USDC / XLM Swap'
                 : `Execute Live Stellar → ${bridgeDestChain.toUpperCase()} Exchange`}
             </span>
             <ArrowRight className="size-3.5" />
@@ -859,10 +861,10 @@ export function FullOrbitClient({
           </div>
           <div className="flex flex-wrap gap-2">
             <Link
-              href={`/app/t/${ticker}?deliver=usdc`}
+              href="/app/swap"
               className="inline-flex items-center gap-1.5 rounded-xl bg-net px-3.5 py-2 text-xs font-semibold text-white transition hover:opacity-90"
             >
-              <span>Bridge USDC Stablecoin</span>
+              <span>Open USDC / XLM Swap</span>
               <ArrowRight className="size-3.5" />
             </Link>
             <Link

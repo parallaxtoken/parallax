@@ -12,6 +12,7 @@ const THEME_KEY = 'parallax_theme_v1';
 const NAV_ITEMS: Array<{ label: string; href: string; external?: boolean }> = [
   { label: 'Home', href: '/' },
   { label: 'Shelf', href: '/app' },
+  { label: 'Swap', href: '/app/swap' },
   { label: 'Orbit Hub', href: '/app/orbit' },
   { label: 'Docs', href: '/docs' },
 ];

@@ -119,7 +119,6 @@ export function ReverseStockSellClient({
   const basePublicClient = usePublicClient({ chainId: base.id });
 
   const [sourceChain, setSourceChain] = useState<'base' | 'solana'>('base');
-  const [sellAssetMode, setSellAssetMode] = useState<'STOCK' | 'USDC'>('STOCK');
   const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
   const [connectingSolana, setConnectingSolana] = useState(false);
   const [walletConnectError, setWalletConnectError] = useState<string | null>(null);
@@ -204,15 +203,6 @@ export function ReverseStockSellClient({
   }, [baseBalancesData]);
 
   const activeBaseStock = baseStockBalances[ticker];
-  const baseUsdcBalance = useMemo(() => {
-    const res = baseBalancesData?.[FLAGSHIP_STOCK_TICKERS.length];
-    const raw = res?.status === 'success' && typeof res.result === 'bigint' ? res.result : 0n;
-    const str = formatUnits(raw, 6);
-    const num = Number(str);
-    return { raw, formatted: Number.isFinite(num) ? num : 0, display: str, symbol: 'USDC' };
-  }, [baseBalancesData]);
-
-  const activeBaseAsset = sellAssetMode === 'USDC' ? baseUsdcBalance : activeBaseStock;
   const heldBaseStocks = useMemo(
     () => FLAGSHIP_STOCK_TICKERS.filter((t) => baseStockBalances[t]?.raw > 0n),
     [baseStockBalances]
@@ -220,19 +210,19 @@ export function ReverseStockSellClient({
 
   useEffect(() => {
     if (sourceChain === 'base' && evmConnected && !userEditedAmount) {
-      if (activeBaseAsset && activeBaseAsset.raw > 0n) {
-        setShares(Number(activeBaseAsset.display).toString());
-        setExactMaxRaw(activeBaseAsset.raw.toString());
+      if (activeBaseStock && activeBaseStock.raw > 0n) {
+        setShares(Number(activeBaseStock.display).toString());
+        setExactMaxRaw(activeBaseStock.raw.toString());
       } else if (!shares) {
-        setShares(sellAssetMode === 'USDC' ? '5' : '0.05');
+        setShares('0.05');
         setExactMaxRaw(null);
       }
     } else if (!evmConnected && !userEditedAmount && !shares) {
-      setShares(sellAssetMode === 'USDC' ? '5' : '0.05');
+      setShares('0.05');
       setExactMaxRaw(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [evmConnected, activeBaseAsset?.raw.toString(), sourceChain, ticker, sellAssetMode, userEditedAmount]);
+  }, [evmConnected, activeBaseStock?.raw.toString(), sourceChain, ticker, userEditedAmount]);
 
   useEffect(() => {
     if (headerStellarWallet?.publicKey && !stellarRecipient) {
@@ -333,13 +323,7 @@ export function ReverseStockSellClient({
       : StrKey.isValidEd25519PublicKey(trimmedRecipient) || StrKey.isValidMed25519PublicKey(trimmedRecipient);
 
   const validShares = Number(shares);
-  const activeQueryTicker = sellAssetMode === 'USDC' ? 'USDC' : ticker;
-  const stockLabel =
-    sellAssetMode === 'USDC'
-      ? 'USDC'
-      : sourceChain === 'base'
-        ? BASE_VERIFIED_STOCKS[ticker].symbol
-        : `${ticker}x`;
+  const stockLabel = sourceChain === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker}x`;
   const activeSourceAddress = sourceChain === 'base' ? (evmConnected ? evmAddress ?? null : null) : solanaAddress;
 
   const insufficientBaseStock =
@@ -348,7 +332,7 @@ export function ReverseStockSellClient({
     Number.isFinite(validShares) &&
     validShares > 0 &&
     !exactMaxRaw &&
-    validShares > (activeBaseAsset?.formatted ?? 0) * 1.000001;
+    validShares > (activeBaseStock?.formatted ?? 0) * 1.000001;
 
   const estimatedReceive = quote
     ? receiveAsset === 'USDC'
@@ -373,7 +357,7 @@ export function ReverseStockSellClient({
     setError(null);
     try {
       const qs = new URLSearchParams({
-        ticker: activeQueryTicker,
+        ticker,
         shares: String(validShares),
         sourceChain,
       });
@@ -395,19 +379,19 @@ export function ReverseStockSellClient({
     }, 250);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeQueryTicker, shares, sourceChain, trimmedRecipient]);
+  }, [ticker, shares, sourceChain, trimmedRecipient]);
 
   function handleSetPercentage(pct: 0.5 | 1) {
-    if (!activeBaseAsset || activeBaseAsset.raw <= 0n) return;
+    if (!activeBaseStock || activeBaseStock.raw <= 0n) return;
     setUserEditedAmount(true);
     setMinEdited(false);
     if (pct === 1) {
-      setShares(Number(activeBaseAsset.display).toString());
-      setExactMaxRaw(activeBaseAsset.raw.toString());
+      setShares(Number(activeBaseStock.display).toString());
+      setExactMaxRaw(activeBaseStock.raw.toString());
     } else {
-      const halfRaw = activeBaseAsset.raw / 2n;
-      const decimals = sellAssetMode === 'USDC' ? 6 : BASE_VERIFIED_STOCKS[ticker].decimals;
-      setShares(Number(formatUnits(halfRaw, decimals)).toString());
+      const halfRaw = activeBaseStock.raw / 2n;
+      const spec = BASE_VERIFIED_STOCKS[ticker];
+      setShares(Number(formatUnits(halfRaw, spec.decimals)).toString());
       setExactMaxRaw(halfRaw.toString());
     }
   }
@@ -472,7 +456,7 @@ export function ReverseStockSellClient({
       return;
     }
 
-    if (activeBaseAsset && activeBaseAsset.raw <= 0n) {
+    if (activeBaseStock && activeBaseStock.raw <= 0n) {
       setError(`Your connected Base wallet holds 0 ${stockLabel}.`);
       return;
     }
@@ -484,9 +468,8 @@ export function ReverseStockSellClient({
         await switchChainAsync({ chainId: base.id });
       }
 
-      // Convert user's edited Min Receive floor to Base USDC floor (when selling stock)
       let userMinUsdcOut: number | undefined;
-      if (sellAssetMode === 'STOCK' && minEdited) {
+      if (minEdited) {
         const parsedMin = Number(minReceiveStr);
         if (Number.isFinite(parsedMin) && parsedMin > 0) {
           userMinUsdcOut =
@@ -498,12 +481,12 @@ export function ReverseStockSellClient({
         }
       }
 
-      setExecStatus(`Preparing 1-click atomic ${stockLabel} → Stellar transfer…`);
+      setExecStatus(`Preparing 1-click atomic ${stockLabel} → Stellar sell…`);
       const buildRes = await fetch('/api/cctp/reverse-build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ticker: activeQueryTicker,
+          ticker,
           shares: validShares,
           minUsdcOut: userMinUsdcOut,
           stockAmountRaw: exactMaxRaw ?? undefined,
@@ -826,16 +809,6 @@ export function ReverseStockSellClient({
                 {baseBalancesLoading ? 'Scanning Base stocks…' : `0 ${stockLabel} detected`}
               </span>
             )}
-            {baseUsdcBalance.raw > 0n && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono ${
-                  sellAssetMode === 'USDC' ? 'bg-net/15 font-semibold text-net' : 'bg-paper-2 text-ink'
-                }`}
-              >
-                <UsdcLogo className="size-3" />
-                {baseUsdcBalance.formatted.toFixed(2)} USDC
-              </span>
-            )}
             {baseEthBalance && (
               <span className="rounded-md bg-paper-2 px-2 py-0.5 font-mono text-ink">
                 {Number(baseEthBalance.formatted).toFixed(4)} ETH
@@ -850,51 +823,6 @@ export function ReverseStockSellClient({
           </div>
         )}
       </div>
-
-      {/* Asset on Base: Tokenized Stock vs Base USDC Stablecoin */}
-      {sourceChain === 'base' && (
-        <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
-            Asset to Send / Sell
-          </label>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setSellAssetMode('STOCK');
-                setUserEditedAmount(false);
-                setExactMaxRaw(null);
-                setMinEdited(false);
-              }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                sellAssetMode === 'STOCK'
-                  ? 'border-net bg-net/15 text-net'
-                  : 'border-rule bg-paper text-ink hover:border-net/50'
-              }`}
-            >
-              <BaseLogo className="size-3.5" />
-              <span>{BASE_VERIFIED_STOCKS[ticker].symbol} Stock</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSellAssetMode('USDC');
-                setUserEditedAmount(false);
-                setExactMaxRaw(null);
-                setMinEdited(false);
-              }}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                sellAssetMode === 'USDC'
-                  ? 'border-net bg-net/15 text-net'
-                  : 'border-rule bg-paper text-ink hover:border-net/50'
-              }`}
-            >
-              <UsdcLogo className="size-3.5" />
-              <span>Base USDC Stablecoin</span>
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Source Network — Base / Solana with Logos */}
       <div>
@@ -1022,7 +950,7 @@ export function ReverseStockSellClient({
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-graphite">
               Amount ({stockLabel})
             </label>
-            {sourceChain === 'base' && evmConnected && activeBaseAsset && activeBaseAsset.raw > 0n && (
+            {sourceChain === 'base' && evmConnected && activeBaseStock && activeBaseStock.raw > 0n && (
               <div className="flex items-center gap-1 font-mono text-[10px]">
                 <button
                   type="button"
@@ -1059,11 +987,11 @@ export function ReverseStockSellClient({
 
       {insufficientBaseStock && (
         <p className="text-[11px] text-gross">
-          Exceeds your Base wallet balance ({activeBaseAsset?.formatted.toFixed(sellAssetMode === 'USDC' ? 4 : 6)} {stockLabel}). Click{' '}
+          Exceeds your Base wallet balance ({activeBaseStock?.formatted.toFixed(6)} {stockLabel}). Click{' '}
           <button type="button" onClick={() => handleSetPercentage(1)} className="font-semibold underline">
             Max
           </button>{' '}
-          to use your full balance.
+          to sell your full balance.
         </p>
       )}
 
@@ -1098,9 +1026,7 @@ export function ReverseStockSellClient({
           <span className="text-graphite">Execution</span>
           <span className="font-mono text-net">
             {sourceChain === 'base'
-              ? sellAssetMode === 'USDC'
-                ? '1-Click Circle CCTP V2 + Auto Stellar Mint'
-                : '1-Click Hardened Router v2 + Auto Stellar Mint'
+              ? '1-Click Hardened Router v2 + Auto Stellar Mint'
               : 'Jupiter Verified Mint Swap (External)'}
           </span>
         </div>
@@ -1239,9 +1165,7 @@ export function ReverseStockSellClient({
             <>
               <BaseLogo className="size-4" />
               <span>
-                {sellAssetMode === 'USDC'
-                  ? `Bridge Base USDC → Stellar ${receiveAsset}`
-                  : `Sell ${stockLabel} for ${receiveAsset}`}
+                Sell {stockLabel} for {receiveAsset}
               </span>
               <ArrowRight className="size-4" />
             </>

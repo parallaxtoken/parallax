@@ -1,8 +1,10 @@
 import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
 
+export type DeliveryIntentTicker = FlagshipStockTicker | 'USDC';
+
 export interface DeliveryIntentPayload {
   user: string;
-  ticker: FlagshipStockTicker;
+  ticker: DeliveryIntentTicker;
   destinationDomain: number;
   recipient: string;
   amountStroops: string;
@@ -45,12 +47,12 @@ export function parseDeliveryIntentMessage(message: string): DeliveryIntentPaylo
   const deadlineSec = extract(lines[6]!, 'Deadline:');
 
   if (!user || !rawTicker || !rawDomain || !recipient || !amountStroops || !deadlineSec) return null;
-  if (!(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) return null;
+  if (rawTicker !== 'USDC' && !(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) return null;
   if (!/^\d+$/.test(rawDomain) || !/^\d+$/.test(amountStroops) || !/^\d+$/.test(deadlineSec)) return null;
 
   return {
     user,
-    ticker: rawTicker as FlagshipStockTicker,
+    ticker: rawTicker as DeliveryIntentTicker,
     destinationDomain: Number(rawDomain),
     recipient,
     amountStroops,

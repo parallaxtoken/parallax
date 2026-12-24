@@ -80,6 +80,22 @@ const CHAIN_META: Record<
 const PYTH_XLM_FEED_ID = 'b7a8eba68a997cd0210c2e1e4ee811ad2d174b3611c22d9ebf16f4cb7e9ba850';
 
 async function fetchLiveXlmUsd(): Promise<number> {
+  // 1. Primary: Stellar Mainnet Horizon SDEX live orderbook rate (100 XLM -> Circle USDC)
+  try {
+    const res = await fetch(
+      'https://horizon.stellar.org/paths/strict-send?source_asset_type=native&source_amount=100&destination_assets=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+      { signal: AbortSignal.timeout(5_000), cache: 'no-store' }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        _embedded?: { records?: Array<{ destination_amount?: string }> };
+      };
+      const outUsdc = Number(json._embedded?.records?.[0]?.destination_amount ?? 0);
+      if (outUsdc > 0 && Number.isFinite(outUsdc)) return outUsdc / 100;
+    }
+  } catch {
+    /* fallback */
+  }
   try {
     const res = await fetch(
       `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_FEED_ID}`,
@@ -189,8 +205,8 @@ export async function GET(req: Request) {
   const stockPriceUsd = isStock ? await fetchStockUsd(destAssetRaw as FlagshipStockTicker) : null;
 
   const grossUsd = payAsset === 'XLM' ? amount * xlmPriceUsd : amount;
-  const pctFee = destChainRaw === 'stellar' ? 0 : grossUsd * 0.0025;
-  const totalFeeUsd = destChainRaw === 'stellar' ? 0 : Math.max(pctFee, 0.3, meta.forwardFeeUsd);
+  const pctFee = destChainRaw === 'stellar' ? 0 : grossUsd * 0.001;
+  const totalFeeUsd = destChainRaw === 'stellar' ? 0 : Math.max(pctFee, 0.1, meta.forwardFeeUsd);
   const netUsdc = Math.max(0, Math.floor((grossUsd - totalFeeUsd) * 1_000_000) / 1_000_000);
 
   let estimatedReceiveAmount = netUsdc;
@@ -198,6 +214,21 @@ export async function GET(req: Request) {
 
   if (destAssetRaw === 'XLM') {
     estimatedReceiveAmount = xlmPriceUsd > 0 ? netUsdc / xlmPriceUsd : 0;
+  } else if (destChainRaw === 'bsc' && destAssetRaw === 'USDC' && netUsdc >= 1) {
+    // Live Base USDC -> BSC USDC quote via LI.FI Diamond (Across)
+    try {
+      const lifiRes = await fetch(
+        `https://li.quest/v1/quote?fromChain=8453&toChain=56&fromToken=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&toToken=0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d&fromAmount=${Math.floor(netUsdc * 1_000_000)}&fromAddress=0xA4327C2dE0e95a02F2171606d0EF554B63Af3bF3`,
+        { signal: AbortSignal.timeout(7_000), cache: 'no-store' }
+      );
+      if (lifiRes.ok) {
+        const lj = (await lifiRes.json()) as { estimate?: { toAmount?: string } };
+        const toRaw = Number(lj.estimate?.toAmount ?? 0);
+        if (toRaw > 0) estimatedReceiveAmount = toRaw / 1e18;
+      }
+    } catch {
+      /* keep netUsdc estimate */
+    }
   } else if (isStock && stockPriceUsd && stockPriceUsd > 0) {
     estimatedReceiveAmount = netUsdc / stockPriceUsd;
     receiveSymbol =

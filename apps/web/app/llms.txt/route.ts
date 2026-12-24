@@ -10,6 +10,7 @@ export async function GET() {
 ## Live URLs
 - Web App: https://web-mu-rosy-80.vercel.app
 - Stock Shelf: https://web-mu-rosy-80.vercel.app/app
+- Clean USDC & XLM Cross-Chain Swap (Stellar, Base, BSC, Solana): https://web-mu-rosy-80.vercel.app/app/swap
 - Protocol 30 Orbit Hub (Zebra Bridge, Two-Way Reverser, Multi-Account Agent Batch, Oracle Guard): https://web-mu-rosy-80.vercel.app/app/orbit
 - Permissionless Recovery & Stellar Claim: https://web-mu-rosy-80.vercel.app/app/claim
 - MCP Server (Stateless Streamable HTTP, no auth): POST https://web-mu-rosy-80.vercel.app/mcp

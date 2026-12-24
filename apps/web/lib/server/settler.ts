@@ -25,6 +25,7 @@ import {
   deliveryIntentTransferId,
   parseDeliveryIntentMessage,
   type DeliveryIntentPayload,
+  type DeliveryIntentTicker,
 } from '@/lib/deliveryIntent';
 import { ConvexHttpClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
@@ -47,6 +48,7 @@ const STELLAR_MAINNET_RPC = 'https://mainnet.sorobanrpc.com';
 const BASE_MAINNET_RPC = process.env.BASE_MAINNET_RPC_URL || 'https://mainnet.base.org';
 const SOLANA_MAINNET_RPC = process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
 const BASE_USDC_ADDRESS = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as const;
+const BSC_USDC_ADDRESS = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d' as const;
 const PARALLAX_CCTP_ENTRY_ID =
   process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID ||
   'CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3';
@@ -81,7 +83,7 @@ export interface SettleResult {
     | 'INSUFFICIENT_SETTLER_BALANCE'
     | 'ERROR';
   txHash: string;
-  ticker?: FlagshipStockTicker;
+  ticker?: DeliveryIntentTicker;
   destinationDomain?: number;
   destinationChain?: string;
   recipient?: string;
@@ -289,7 +291,7 @@ export async function registerSignedDeliveryIntent(
 
 async function lookupVerifiedIntent(params: {
   user: string;
-  ticker: FlagshipStockTicker;
+  ticker: DeliveryIntentTicker;
   destinationDomain: number;
   amountStroops: string;
   deadlineSec: string;
@@ -324,7 +326,7 @@ async function lookupVerifiedIntent(params: {
       ) {
         const recovered: DeliveryIntentPayload = {
           user: match.userAddress,
-          ticker: match.ticker as FlagshipStockTicker,
+          ticker: match.ticker as DeliveryIntentTicker,
           destinationDomain: match.destinationDomain,
           recipient: match.routeMode,
           amountStroops: match.minSharesWad,
@@ -523,7 +525,7 @@ async function readConvexSettlement(txHash: string): Promise<SettleResult | null
         ok: true,
         state: 'SETTLED',
         txHash,
-        ticker: match.ticker as FlagshipStockTicker,
+        ticker: match.ticker as DeliveryIntentTicker,
         destinationDomain: match.destinationDomain,
         destinationChain: match.destinationNetwork,
         recipient: match.userAddress,
@@ -543,7 +545,7 @@ async function readConvexSettlement(txHash: string): Promise<SettleResult | null
         ok: true,
         state: 'REFUNDED',
         txHash,
-        ticker: match.ticker as FlagshipStockTicker,
+        ticker: match.ticker as DeliveryIntentTicker,
         destinationDomain: match.destinationDomain,
         destinationChain: match.destinationNetwork,
         recipient: match.userAddress,
@@ -669,7 +671,7 @@ async function writeConvexSettlement(params: {
 
 function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
   user: string | null;
-  ticker: FlagshipStockTicker | null;
+  ticker: DeliveryIntentTicker | null;
   destinationDomain: number | null;
   routeMode: number;
   amountStroops: bigint | null;
@@ -680,7 +682,7 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
   const inner = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
 
   let user: string | null = null;
-  let ticker: FlagshipStockTicker | null = null;
+  let ticker: DeliveryIntentTicker | null = null;
   let destinationDomain: number | null = null;
   let routeMode = 0;
   let amountStroops: bigint | null = null;
@@ -718,8 +720,8 @@ function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
           user = nativeArg.user;
         }
         const rawTicker = String(nativeArg.ticker ?? '').toUpperCase();
-        if ((FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
-          ticker = rawTicker as FlagshipStockTicker;
+        if (rawTicker === 'USDC' || (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
+          ticker = rawTicker as DeliveryIntentTicker;
         }
         if (typeof nativeArg.destination_domain === 'number') {
           destinationDomain = nativeArg.destination_domain;
@@ -946,16 +948,34 @@ export async function settleCrossChainStockTx(
 
     const userEvmRecipient = getAddress(verifiedIntent.recipient);
     const isDirectBase = intent.routeMode !== 2;
+    const isUsdcStablecoin = intent.ticker === 'USDC';
 
-    const baseStock = isDirectBase ? BASE_VERIFIED_STOCKS[intent.ticker] : null;
-    const bstock = !isDirectBase ? wrappersFor(intent.ticker).find((w) => w.issuer === 'BSTOCKS') : null;
+    const baseStock =
+      isDirectBase && !isUsdcStablecoin
+        ? BASE_VERIFIED_STOCKS[intent.ticker as FlagshipStockTicker]
+        : null;
+    const bstock =
+      !isDirectBase && !isUsdcStablecoin
+        ? wrappersFor(intent.ticker as FlagshipStockTicker).find((w) => w.issuer === 'BSTOCKS')
+        : null;
+    if (isDirectBase && isUsdcStablecoin) {
+      return {
+        status: 400,
+        body: {
+          ok: false,
+          state: 'ERROR',
+          txHash: cleanHash,
+          error: 'Direct Base USDC should be burned straight to the user wallet, not the auto-settler.',
+        },
+      };
+    }
     if (isDirectBase && !baseStock) {
       return {
         status: 400,
         body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No Base Mainnet stock token mapped for ${intent.ticker}.` },
       };
     }
-    if (!isDirectBase && !bstock) {
+    if (!isDirectBase && !isUsdcStablecoin && !bstock) {
       return {
         status: 400,
         body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No BSC bStock wrapper found for ${intent.ticker}.` },
@@ -963,9 +983,21 @@ export async function settleCrossChainStockTx(
     }
 
     const targetChainLabel = isDirectBase ? 'Base' : 'BSC';
-    const targetSymbol = isDirectBase ? baseStock!.symbol : bstock!.symbol;
-    const targetTokenAddress = isDirectBase ? baseStock!.address : bstock!.token;
-    const targetDecimals = isDirectBase ? baseStock!.decimals : bstock!.decimals;
+    const targetSymbol = isUsdcStablecoin
+      ? 'USDC'
+      : isDirectBase
+        ? baseStock!.symbol
+        : bstock!.symbol;
+    const targetTokenAddress = isUsdcStablecoin
+      ? BSC_USDC_ADDRESS
+      : isDirectBase
+        ? baseStock!.address
+        : bstock!.token;
+    const targetDecimals = isUsdcStablecoin
+      ? 18
+      : isDirectBase
+        ? baseStock!.decimals
+        : bstock!.decimals;
 
     // C2 + C3: Atomic serializable Convex lock (fail-closed!) before quoting/swapping
     const publicClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });
@@ -1445,6 +1477,17 @@ export async function settleCrossChainStockTx(
     }
 
     const userSolRecipient = verifiedIntent.recipient;
+    if (intent.ticker === 'USDC') {
+      return {
+        status: 400,
+        body: {
+          ok: false,
+          state: 'ERROR',
+          txHash: cleanHash,
+          error: 'Direct Solana USDC should be burned straight to the user Solana USDC ATA.',
+        },
+      };
+    }
     const spec = SOLANA_VERIFIED_XSTOCKS[intent.ticker];
     const solBalRes = await solanaRpc<{ value?: number }>('getBalance', [solKeys.address]);
     if (Number(solBalRes.value ?? 0) < 5_000_000) {

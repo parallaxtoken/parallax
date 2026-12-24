@@ -145,7 +145,6 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
   const [ticker, setTicker] = useState<FlagshipStockTicker>(matchedFlagship ?? 'NVDA');
   const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>>('base');
-  const [deliverAsset, setDeliverAsset] = useState<'STOCK' | 'USDC'>('STOCK');
   const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>('USDC');
   const [amountStr, setAmountStr] = useState('100');
   const [minSharesStr, setMinSharesStr] = useState('');
@@ -199,8 +198,6 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       if (amt && Number(amt) > 0) setAmountStr(amt);
       const rec = sp.get('recipient');
       if (rec) setRecipient(rec);
-      const del = sp.get('deliver')?.toUpperCase();
-      if (del === 'USDC' || del === 'STOCK') setDeliverAsset(del);
     }
   }, [matchedFlagship]);
 
@@ -286,11 +283,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const activeQuote = liveQuotes ? liveQuotes[networkId] : null;
   const activeSpec = DESTINATION_NETWORKS[networkId];
 
-  // Only use auto-settle when delivering a stock (direct USDC stablecoin goes straight to user via Circle CCTP V2!)
-  // On Solana, also require verified stock ATA so first-time buyers never strand USDC in the settler wallet.
+  // On Solana, require verified stock ATA before auto-settle so first-time buyers never strand USDC.
   const useAutoStockSettle =
     isMainnetMode() &&
-    deliverAsset === 'STOCK' &&
     ((networkId === 'bsc' || networkId === 'base')
       ? Boolean(settlerInfo?.baseAutoSettleReady && settlerInfo?.baseSettlerAddress)
       : networkId === 'solana'
@@ -442,7 +437,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       return;
     }
     const payNum = Number(amountStr);
-    const minSharesNum = deliverAsset === 'USDC' ? 0.00001 : Number(minSharesStr);
+    const minSharesNum = Number(minSharesStr);
     if (!Number.isFinite(payNum) || payNum <= 0 || !Number.isFinite(minSharesNum) || minSharesNum <= 0) {
       setTxError('Enter a valid amount and share floor.');
       return;
@@ -522,9 +517,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
       const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
       const minSharesWad =
-        deliverAsset === 'USDC'
-          ? 1n
-          : BigInt(Math.max(1, Math.floor(minSharesNum * 1e6))) * 1_000_000_000_000n;
+        BigInt(Math.max(1, Math.floor(minSharesNum * 1e6))) * 1_000_000_000_000n;
 
       // Circle CCTP V2 on Solana requires the user's USDC ATA PDA (not raw wallet owner pubkey!)
       const userRecipientBytes =
@@ -789,37 +782,6 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
       )}
 
-      {/* Receive Mode: Real Tokenized Stock vs Direct Native USDC Stablecoin */}
-      <div>
-        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
-          Deliver on Destination
-        </label>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setDeliverAsset('STOCK')}
-            className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              deliverAsset === 'STOCK'
-                ? 'border-net bg-net/15 text-net'
-                : 'border-rule bg-paper text-ink hover:border-net/50'
-            }`}
-          >
-            {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker} Stock`}
-          </button>
-          <button
-            type="button"
-            onClick={() => setDeliverAsset('USDC')}
-            className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              deliverAsset === 'USDC'
-                ? 'border-net bg-net/15 text-net'
-                : 'border-rule bg-paper text-ink hover:border-net/50'
-            }`}
-          >
-            USDC Stablecoin
-          </button>
-        </div>
-      </div>
-
       {/* Destination Network */}
       <div>
         <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
@@ -849,9 +811,8 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
                 </div>
                 {q && (
                   <div className="mt-0.5 font-mono text-[11px] font-semibold text-net">
-                    {deliverAsset === 'USDC'
-                      ? `≈ $${q.netUsdcBridged.toFixed(2)} USDC`
-                      : `≈ ${q.estimatedRealShares.toFixed(4)} ${id === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker}`}
+                    ≈ {q.estimatedRealShares.toFixed(4)}{' '}
+                    {id === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker}
                   </div>
                 )}
               </button>
@@ -859,7 +820,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           })}
         </div>
         <div className="mt-2 flex items-center justify-between rounded-xl border border-rule/70 bg-paper-2 px-3 py-2 text-[11px]">
-          <span className="font-medium text-graphite">Stellar Native &amp; X Layer</span>
+          <span className="font-medium text-graphite">Stellar Native</span>
           <span className="rounded-full bg-session/20 px-2 py-0.5 font-semibold text-ink">Coming Soon</span>
         </div>
       </div>
@@ -966,24 +927,22 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </p>
       )}
 
-      {deliverAsset === 'STOCK' && (
-        <div>
-          <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
-            Min {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares
-          </label>
-          <input
-            type="number"
-            min="0.00001"
-            step="0.00001"
-            value={minSharesStr}
-            onChange={(e) => {
-              setMinSharesEdited(true);
-              setMinSharesStr(e.target.value);
-            }}
-            className="num w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
-          />
-        </div>
-      )}
+      <div>
+        <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
+          Min {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares
+        </label>
+        <input
+          type="number"
+          min="0.00001"
+          step="0.00001"
+          value={minSharesStr}
+          onChange={(e) => {
+            setMinSharesEdited(true);
+            setMinSharesStr(e.target.value);
+          }}
+          className="num w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
+        />
+      </div>
 
       {/* Live Quote Summary (instant 0ms update + live refresh indicator) */}
       <div className="rounded-xl border border-rule bg-paper p-3 space-y-1.5 text-xs">
@@ -996,21 +955,17 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
         <div className="flex items-center justify-between">
           <span className="text-graphite">
-            {deliverAsset === 'USDC'
-              ? 'Delivery Asset'
-              : `${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} price`}
+            {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} price
           </span>
           <span className="num font-mono text-ink">
-            {deliverAsset === 'USDC'
-              ? 'Native Circle USDC (1:1)'
-              : quoteData
-                ? `$${(networkId === 'base' && activeQuote && activeQuote.estimatedRealShares > 0
-                    ? activeQuote.netUsdcBridged / activeQuote.estimatedRealShares
-                    : quoteData.stockPriceUsd
-                  ).toFixed(2)}`
-                : quoteLoading
-                  ? 'Loading…'
-                  : '–'}
+            {quoteData
+              ? `$${(networkId === 'base' && activeQuote && activeQuote.estimatedRealShares > 0
+                  ? activeQuote.netUsdcBridged / activeQuote.estimatedRealShares
+                  : quoteData.stockPriceUsd
+                ).toFixed(2)}`
+              : quoteLoading
+                ? 'Loading…'
+                : '–'}
           </span>
         </div>
         <div className="flex items-center justify-between">
@@ -1021,17 +976,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
         <div className="flex items-center justify-between border-t border-rule pt-1.5 font-semibold text-net">
           <span className="inline-flex items-center gap-1.5">
-            {deliverAsset === 'USDC'
-              ? 'Est. Native USDC Delivered'
-              : `Est. ${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares`}
+            Est. {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares
             {quoteLoading && <Loader2 className="size-3 animate-spin text-graphite" />}
           </span>
           <span className="num font-mono">
-            {activeQuote
-              ? deliverAsset === 'USDC'
-                ? `$${activeQuote.netUsdcBridged.toFixed(4)} USDC`
-                : activeQuote.estimatedRealShares.toFixed(4)
-              : '–'}
+            {activeQuote ? activeQuote.estimatedRealShares.toFixed(4) : '–'}
           </span>
         </div>
       </div>
@@ -1070,9 +1019,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         ) : (
           <>
             <span>
-              {deliverAsset === 'USDC'
-                ? `Bridge ${payAsset} → USDC on ${NETWORK_NAMES[networkId]}`
-                : `Buy ${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} on ${NETWORK_NAMES[networkId]}`}
+              Buy {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} on {NETWORK_NAMES[networkId]}
             </span>
             <ArrowRight className="size-4" />
           </>
