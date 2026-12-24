@@ -53,6 +53,15 @@
       "deployTx": "be79864ec69e94b5a75b2b574400c249bfd5f3b2269b78edbec526504eb924e0",
       "verifyTx": "18990a640f3486ce5c7dc4998a51abb7d141910c3ea5df5dacce6347e7586058"
     },
+    "parallaxBatchRouter": {
+      "contractId": "CA2FUX2SCMZD4Z525WKAZB2SE3WGIBMO43UHHXHHNUORM2EZXX22RLET",
+      "wasmHash": "be980252f76c4755b46ff9ea10bff6207fccc8fc168b888eac0c260dfca630d0",
+      "protocol": "30-bell",
+      "sorobanSdk": "30.0.0",
+      "immutableZeroAdmin": true,
+      "maxBatchCctpBurns": 5,
+      "deployTx": "3c6315d2e4c21a97955623f2d9023e5bcaa04139f13566609960f2578b0d3e5e"
+    },
     "usdcSac": "CBA7KQWJZP4RDSWH72X7W7DOYF7Q22KIZFCCMICCFX4K3BIDVOAG24Q5",
     "circleTestnetUsdcSac": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
     "parallaxCctpEntry": {

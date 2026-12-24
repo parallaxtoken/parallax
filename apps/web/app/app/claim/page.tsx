@@ -4,6 +4,9 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { ShieldCheck, Search, ExternalLink, AlertTriangle, CheckCircle2, ArrowLeft, Loader2 } from 'lucide-react';
 import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
+import { TransactionBuilder, rpc } from '@stellar/stellar-sdk';
+import { signStellarTransactionXdr } from '@/lib/stellarWallet';
+import { useStellarWallet } from '@/components/StellarWalletProvider';
 import {
   executeSolanaJupiterSwap,
   getJupiterFallbackUrl,
@@ -34,10 +37,93 @@ interface StatusResponse {
 }
 
 export default function ClaimRecoveryPage() {
+  const { wallet: stellarWallet, connectFreighter } = useStellarWallet();
   const [txHash, setTxHash] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<StatusResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
+  // Xebra-style Base -> Stellar permissionless CCTP V2 claim state
+  const [baseBurnHash, setBaseBurnHash] = useState('');
+  const [stellarClaimBusy, setStellarClaimBusy] = useState(false);
+  const [stellarClaimErr, setStellarClaimErr] = useState<string | null>(null);
+  const [stellarClaimMsg, setStellarClaimMsg] = useState<string | null>(null);
+  const [stellarMintHash, setStellarMintHash] = useState<string | null>(null);
+
+  async function claimBaseBurnOnStellar() {
+    setStellarClaimErr(null);
+    setStellarClaimMsg(null);
+    setStellarMintHash(null);
+    const clean = baseBurnHash.trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(clean)) {
+      setStellarClaimErr('Paste a valid 0x Base Mainnet Circle CCTP V2 burn transaction hash.');
+      return;
+    }
+    if (!stellarWallet) {
+      await connectFreighter();
+      return;
+    }
+    setStellarClaimBusy(true);
+    try {
+      const postClaim = async (includeTrustline: boolean) => {
+        const r = await fetch('/api/cctp/stellar-claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            txHash: clean,
+            sourceDomain: 6,
+            callerStellarAddress: stellarWallet.publicKey,
+            includeTrustline,
+          }),
+        });
+        return {
+          status: r.status,
+          data: (await r.json()) as { ok?: boolean; step?: string; xdr?: string; amountUsdc?: number; error?: string },
+        };
+      };
+
+      const server = new rpc.Server('https://mainnet.sorobanrpc.com');
+      const passphrase = 'Public Global Stellar Network ; September 2015';
+
+      let resp = await postClaim(true);
+      if (resp.status === 202) {
+        setStellarClaimMsg(resp.data.error || 'Circle Iris attestation still pending — retry in ~20s.');
+        return;
+      }
+      if (!resp.data.ok || !resp.data.xdr) {
+        throw new Error(resp.data.error || 'Could not prepare Stellar receive_message.');
+      }
+
+      if (resp.data.step === 'TRUSTLINE_FIRST') {
+        setStellarClaimMsg('Sign in Freighter to add Circle USDC trustline…');
+        const signedTrust = await signStellarTransactionXdr(resp.data.xdr, stellarWallet);
+        const sentTrust = await server.sendTransaction(TransactionBuilder.fromXDR(signedTrust, passphrase));
+        if (sentTrust.status === 'ERROR') throw new Error('Circle USDC trustline failed.');
+        await server.pollTransaction(sentTrust.hash, { attempts: 18 });
+        resp = await postClaim(false);
+        if (!resp.data.ok || !resp.data.xdr) {
+          throw new Error(resp.data.error || 'Could not prepare receive_message.');
+        }
+      }
+
+      setStellarClaimMsg('Sign in Freighter to execute Circle MessageTransmitter::receive_message…');
+      const signedMint = await signStellarTransactionXdr(resp.data.xdr, stellarWallet);
+      const sentMint = await server.sendTransaction(TransactionBuilder.fromXDR(signedMint, passphrase));
+      if (sentMint.status === 'ERROR') throw new Error('Stellar receive_message rejected.');
+      const polled = await server.pollTransaction(sentMint.hash, { attempts: 20 });
+      if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+        throw new Error(`Stellar claim final status: ${polled.status}`);
+      }
+      setStellarMintHash(sentMint.hash);
+      setStellarClaimMsg(
+        `Minted ${resp.data.amountUsdc ? `${resp.data.amountUsdc.toFixed(4)} ` : ''}native USDC on Stellar Mainnet!`
+      );
+    } catch (e2) {
+      setStellarClaimErr(e2 instanceof Error ? e2.message : 'Stellar claim failed.');
+    } finally {
+      setStellarClaimBusy(false);
+    }
+  }
 
   const [settleBusy, setSettleBusy] = useState(false);
   const [settleErr, setSettleErr] = useState<string | null>(null);
@@ -301,6 +387,62 @@ export default function ClaimRecoveryPage() {
           )}
         </section>
       )}
+
+      {/* Xebra-Style Base -> Stellar Permissionless CCTP V2 Mint */}
+      <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
+        <div>
+          <h2 className="font-display text-lg font-semibold text-ink">
+            Finish Base → Stellar Transfer (Permissionless Mint)
+          </h2>
+          <p className="mt-1 text-xs text-graphite">
+            Circle’s Forwarding Service does not auto-relay into Stellar yet. Paste any Base Mainnet CCTP V2 burn hash (<code className="font-mono">0x…</code>) addressed to Stellar to execute <code className="font-mono">MessageTransmitter::receive_message</code> from your own Stellar wallet.
+          </p>
+        </div>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <input
+            value={baseBurnHash}
+            onChange={(e) => setBaseBurnHash(e.target.value)}
+            placeholder="0x... (Base Mainnet CCTP V2 burn tx hash)"
+            className="flex-1 rounded-xl border border-rule bg-paper px-4 py-3 font-mono text-sm text-ink outline-none focus:border-net"
+          />
+          <button
+            type="button"
+            disabled={stellarClaimBusy || baseBurnHash.trim().length < 66}
+            onClick={() => void claimBaseBurnOnStellar()}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-paper transition hover:opacity-90 disabled:opacity-50"
+          >
+            {stellarClaimBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+            <span>
+              {stellarClaimBusy
+                ? 'Minting…'
+                : stellarWallet
+                  ? 'Finish & Mint on Stellar'
+                  : 'Connect Freighter & Mint'}
+            </span>
+          </button>
+        </div>
+        {stellarClaimErr && (
+          <div className="flex items-start gap-2 rounded-xl border border-gross/30 bg-gross/10 p-3 text-xs text-gross">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <span>{stellarClaimErr}</span>
+          </div>
+        )}
+        {stellarClaimMsg && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-net/30 bg-net/10 px-4 py-3 text-xs text-ink">
+            <span className="font-medium">{stellarClaimMsg}</span>
+            {stellarMintHash && (
+              <a
+                href={`https://stellar.expert/explorer/public/tx/${stellarMintHash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-net underline"
+              >
+                View on StellarExpert <ExternalLink className="size-3.5" />
+              </a>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Solana Option B: Complete USDC -> xStock Swap via Jupiter */}
       <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">

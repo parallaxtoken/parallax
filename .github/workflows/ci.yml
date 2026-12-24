@@ -54,7 +54,7 @@ jobs:
         run: |
           cd contracts/soroban
           stellar contract build
-          for f in target/wasm32v1-none/release/parallax_oracle.wasm target/wasm32v1-none/release/parallax_registry.wasm target/wasm32v1-none/release/parallax_router.wasm target/wasm32v1-none/release/parallax_book.wasm target/wasm32v1-none/release/parallax_cctp_entry.wasm target/wasm32v1-none/release/parallax_mock_cctp.wasm target/wasm32v1-none/release/parallax_deposit_router.wasm target/wasm32v1-none/release/parallax_agent_policy.wasm; do
+          for f in target/wasm32v1-none/release/parallax_oracle.wasm target/wasm32v1-none/release/parallax_registry.wasm target/wasm32v1-none/release/parallax_router.wasm target/wasm32v1-none/release/parallax_book.wasm target/wasm32v1-none/release/parallax_cctp_entry.wasm target/wasm32v1-none/release/parallax_mock_cctp.wasm target/wasm32v1-none/release/parallax_deposit_router.wasm target/wasm32v1-none/release/parallax_agent_policy.wasm target/wasm32v1-none/release/parallax_batch_router.wasm; do
             size=$(wc -c < "$f")
             echo "$f: $size bytes"
             if [ "$size" -gt 131072 ]; then

@@ -1369,6 +1369,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "parallax-batch-router"
+version = "0.3.0"
+dependencies = [
+ "parallax-cctp-entry",
+ "parallax-mock-cctp",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "parallax-book"
 version = "0.3.0"
 dependencies = [

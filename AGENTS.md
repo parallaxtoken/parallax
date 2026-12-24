@@ -73,6 +73,16 @@ pnpm dev
   - Contract ID: `CBARYJ24ZC6JB3XZCOTA6TQ7H7LJPLZGEWGB5S74EMRMZJJKAIBVM5FL`
   - WASM Hash: `afa0e1b1e15eb1f0245b623287fef871bab5cd901a0160a9cc632467d258e08d` (`11.7 KB`)
   - Live Reverse Stock Burn (`burn_stock_to_xlm`, `0.10 pNVDA -> 100 XLM`): `18990a640f3486ce5c7dc4998a51abb7d141910c3ea5df5dacce6347e7586058`
+- **`ParallaxBatchRouter` (Immutable Zero-Admin 5-Tx Atomic CCTP Batch Router):**
+  - Contract ID: `CA2FUX2SCMZD4Z525WKAZB2SE3WGIBMO43UHHXHHNUORM2EZXX22RLET`
+  - WASM Hash: `be980252f76c4755b46ff9ea10bff6207fccc8fc168b888eac0c260dfca630d0` (`3.8 KB`)
+  - Deploy Tx: `3c6315d2e4c21a97955623f2d9023e5bcaa04139f13566609960f2578b0d3e5e`
+
+### AI Agent & Developer Discovery (Stateless, Zero-Auth, Non-Custodial)
+- **MCP Server (Streamable HTTP JSON-RPC 2.0):** `POST https://web-mu-rosy-80.vercel.app/mcp` (`list_markets`, `quote_stock_buy`, `quote_stock_sell`, `check_oracle_guard`, `plan_agent_batch`, `track_transfer`)
+- **Agent Manifest (`llms.txt`):** `GET https://web-mu-rosy-80.vercel.app/llms.txt`
+- **OpenAPI 3.1 Spec:** `GET https://web-mu-rosy-80.vercel.app/api/openapi.json`
+- **Permissionless Base → Stellar CCTP Claim:** `POST https://web-mu-rosy-80.vercel.app/api/cctp/stellar-claim` & `/app/claim`
 
 ---
 

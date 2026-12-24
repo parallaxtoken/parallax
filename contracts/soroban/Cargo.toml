@@ -10,6 +10,7 @@ members = [
     "crates/mock-cctp",
     "crates/deposit-router",
     "crates/agent-policy",
+    "crates/batch-router",
 ]
 
 [workspace.package]

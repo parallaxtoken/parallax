@@ -50,6 +50,7 @@ export async function GET(req: Request) {
         'Valid 32-byte Solana wallet address. Circle CCTP V2 will deliver to your Solana USDC token account for Jupiter xStocks settlement.';
       let hasUsdcAccount: 'exists' | 'missing' | 'unknown' = 'unknown';
 
+      let usdcTokenAccount: string | null = null;
       const solRpc = process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
       try {
         const rpcRes = await fetch(solRpc, {
@@ -68,13 +69,16 @@ export async function GET(req: Request) {
           signal: AbortSignal.timeout(4_500),
         });
         if (rpcRes.ok) {
-          const parsed = (await rpcRes.json()) as { result?: { value?: unknown[] } };
+          const parsed = (await rpcRes.json()) as {
+            result?: { value?: Array<{ pubkey?: string }> };
+          };
           if (Array.isArray(parsed.result?.value)) {
             hasUsdcAccount = parsed.result.value.length > 0 ? 'exists' : 'missing';
+            usdcTokenAccount = parsed.result.value[0]?.pubkey ?? null;
             solRpcNote =
               hasUsdcAccount === 'exists'
-                ? 'Verified Solana wallet with existing USDC token account (ATA ready — lowest forward fee).'
-                : 'Valid Solana wallet (first-time USDC recipient — Circle CCTP V2 account-creation hook applies).';
+                ? `Verified Solana wallet — USDC ATA ready (${usdcTokenAccount ? `${usdcTokenAccount.slice(0, 6)}…${usdcTokenAccount.slice(-4)}` : 'detected'}, lowest forward fee).`
+                : 'Valid Solana wallet (first-time USDC recipient — Circle CCTP V2 ATA account-creation hook applies).';
           }
         }
       } catch {
@@ -86,6 +90,7 @@ export async function GET(req: Request) {
         network: 'solana',
         kind: 'solana',
         address,
+        usdcTokenAccount,
         recipientState: hasUsdcAccount,
         note: solRpcNote,
       });

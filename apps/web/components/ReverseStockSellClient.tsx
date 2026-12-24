@@ -26,8 +26,9 @@ import {
   FLAGSHIP_STOCK_TICKERS,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { StrKey } from '@stellar/stellar-sdk';
+import { StrKey, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
 import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
+import { signStellarTransactionXdr } from '@/lib/stellarWallet';
 import { useStellarWallet } from './StellarWalletProvider';
 
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
@@ -102,7 +103,7 @@ export function ReverseStockSellClient({
   ticker: FlagshipStockTicker;
   compact?: boolean;
 }) {
-  const { wallet: headerStellarWallet } = useStellarWallet();
+  const { wallet: headerStellarWallet, connectFreighter } = useStellarWallet();
 
   // RainbowKit + Wagmi Base Mainnet wallet hooks
   const { openConnectModal } = useConnectModal();
@@ -133,6 +134,8 @@ export function ReverseStockSellClient({
   const [execStatus, setExecStatus] = useState<string | null>(null);
   const [swapTxHash, setSwapTxHash] = useState<string | null>(null);
   const [burnTxHash, setBurnTxHash] = useState<string | null>(null);
+  const [claimingStellar, setClaimingStellar] = useState(false);
+  const [stellarMintTxHash, setStellarMintTxHash] = useState<string | null>(null);
 
   // Auto-read Base ETH balance
   const { data: baseEthBalance, refetch: refetchEth } = useBalance({
@@ -507,6 +510,75 @@ export function ReverseStockSellClient({
     }
   }
 
+  async function finishMintOnStellar() {
+    if (!burnTxHash) return;
+    setError(null);
+    if (!headerStellarWallet) {
+      await connectFreighter();
+      return;
+    }
+    setClaimingStellar(true);
+    try {
+      const claimStep = async (includeTrustline: boolean) => {
+        const res = await fetch('/api/cctp/stellar-claim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            txHash: burnTxHash,
+            sourceDomain: 6,
+            callerStellarAddress: headerStellarWallet.publicKey,
+            includeTrustline,
+          }),
+        });
+        return {
+          status: res.status,
+          data: (await res.json()) as { ok?: boolean; step?: string; xdr?: string; error?: string },
+        };
+      };
+
+      const server = new rpc.Server('https://mainnet.sorobanrpc.com');
+      const passphrase = 'Public Global Stellar Network ; September 2015';
+
+      let resp = await claimStep(true);
+      if (resp.status === 202) {
+        setExecStatus(resp.data.error || 'Waiting ~30s for Circle Iris attestation… click Finish again shortly.');
+        return;
+      }
+      if (!resp.data.ok || !resp.data.xdr) {
+        throw new Error(resp.data.error || 'Could not prepare Stellar mint transaction.');
+      }
+
+      if (resp.data.step === 'TRUSTLINE_FIRST') {
+        setExecStatus('Sign in Freighter to add Circle USDC trustline on Stellar…');
+        const signedTrust = await signStellarTransactionXdr(resp.data.xdr, headerStellarWallet);
+        const sentTrust = await server.sendTransaction(TransactionBuilder.fromXDR(signedTrust, passphrase));
+        if (sentTrust.status === 'ERROR') throw new Error('Circle USDC trustline transaction failed.');
+        await server.pollTransaction(sentTrust.hash, { attempts: 18 });
+        resp = await claimStep(false);
+        if (!resp.data.ok || !resp.data.xdr) {
+          throw new Error(resp.data.error || 'Could not prepare Stellar receive_message transaction.');
+        }
+      }
+
+      setExecStatus('Sign in Freighter to run Circle receive_message & mint USDC on Stellar…');
+      const signedMint = await signStellarTransactionXdr(resp.data.xdr, headerStellarWallet);
+      const sentMint = await server.sendTransaction(TransactionBuilder.fromXDR(signedMint, passphrase));
+      if (sentMint.status === 'ERROR') {
+        throw new Error(`Stellar receive_message failed: ${JSON.stringify(sentMint.errorResult ?? sentMint)}`);
+      }
+      const polled = await server.pollTransaction(sentMint.hash, { attempts: 20 });
+      if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+        throw new Error(`Stellar mint status: ${polled.status}`);
+      }
+      setStellarMintTxHash(sentMint.hash);
+      setExecStatus('Minted native Circle USDC on Stellar Mainnet!');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Stellar mint failed.');
+    } finally {
+      setClaimingStellar(false);
+    }
+  }
+
   return (
     <div className={compact ? 'mt-4 space-y-4' : 'space-y-4'}>
       {/* Source Wallet Bar with Base / Solana Logo & Live Detected Stock Balance */}
@@ -862,7 +934,34 @@ export function ReverseStockSellClient({
                 Circle CCTP V2 Burn Tx <ExternalLink className="size-3" />
               </a>
             )}
+            {stellarMintTxHash && (
+              <a
+                href={`https://stellar.expert/explorer/public/tx/${stellarMintTxHash}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-net underline"
+              >
+                Stellar Mint Tx <ExternalLink className="size-3" />
+              </a>
+            )}
           </div>
+          {burnTxHash && !stellarMintTxHash && !executing && (
+            <button
+              type="button"
+              disabled={claimingStellar}
+              onClick={() => void finishMintOnStellar()}
+              className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-xs font-semibold text-paper transition hover:opacity-90 disabled:opacity-50"
+            >
+              {claimingStellar ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              <span>
+                {claimingStellar
+                  ? 'Finalizing on Stellar…'
+                  : headerStellarWallet
+                    ? 'Finish & Mint USDC on Stellar (Circle CCTP V2)'
+                    : 'Connect Freighter to Mint on Stellar'}
+              </span>
+            </button>
+          )}
         </div>
       )}
 

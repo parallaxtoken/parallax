@@ -39,7 +39,7 @@ async function main() {
     }
     const tnCount = Object.keys(testnet.contracts || {}).length;
     pass(`Testnet manifest loaded (${tnCount} contract entries)`);
-    for (const key of ['parallaxP30Oracle', 'parallaxDepositRouter', 'parallaxAgentPolicy', 'parallaxP30Router']) {
+    for (const key of ['parallaxP30Oracle', 'parallaxDepositRouter', 'parallaxAgentPolicy', 'parallaxP30Router', 'parallaxBatchRouter']) {
       const id = testnet.contracts?.[key]?.contractId;
       if (id?.startsWith('C')) {
         pass(`Testnet Protocol 30 ${key}: ${id}`);
@@ -169,6 +169,39 @@ async function main() {
     fail(`Live /api/agent/batch failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
+  // 5c. Verify Stateless MCP Server (/mcp), /llms.txt, and /api/openapi.json
+  try {
+    const mcpRes = await fetch(`${API_BASE}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const mcpJson = (await mcpRes.json()) as { result?: { tools?: unknown[] } };
+    const toolCount = mcpJson.result?.tools?.length ?? 0;
+    if (mcpRes.ok && toolCount >= 6) {
+      pass(`Live Stateless MCP Server (/mcp): ${toolCount} tools exposed (zero-auth, non-custodial)`);
+    } else {
+      fail(`MCP server tools/list failed: ${JSON.stringify(mcpJson)}`);
+    }
+  } catch (e) {
+    fail(`Live POST /mcp failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  try {
+    const [llmsRes, oaiRes] = await Promise.all([
+      fetch(`${API_BASE}/llms.txt`, { signal: AbortSignal.timeout(8_000) }),
+      fetch(`${API_BASE}/api/openapi.json`, { signal: AbortSignal.timeout(8_000) }),
+    ]);
+    if (llmsRes.ok && oaiRes.ok) {
+      pass('Live Agent Discovery (/llms.txt + /api/openapi.json): HTTP 200');
+    } else {
+      fail(`Discovery endpoints failed: llms=${llmsRes.status}, openapi=${oaiRes.status}`);
+    }
+  } catch (e) {
+    fail(`Discovery check failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
   // 6. Verify Compiled Protocol 30 WASM Size Gate (<= 128 KB) & SHA-256 Reproducibility
   const wasmDir = join(ROOT, 'contracts/soroban/target/wasm32v1-none/release');
   const expectedWasms = [
@@ -176,6 +209,7 @@ async function main() {
     'parallax_deposit_router.wasm',
     'parallax_agent_policy.wasm',
     'parallax_router.wasm',
+    'parallax_batch_router.wasm',
     'parallax_cctp_entry.wasm',
   ];
   for (const file of expectedWasms) {
