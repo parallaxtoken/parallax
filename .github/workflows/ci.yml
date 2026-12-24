@@ -42,18 +42,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32v1-none
-      - name: Stellar Smart Contracts Test Suite (soroban-sdk v30)
+      - name: Install stellar-cli v30.0.1 (Protocol 30 "Bell")
+        run: |
+          curl -fsSL https://github.com/stellar/stellar-cli/releases/download/v30.0.1/stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C /usr/local/bin stellar
+          stellar --version
+      - name: Stellar Smart Contracts Test Suite (Protocol 30 / soroban-sdk 30.0.0)
         run: |
           cd contracts/soroban
-          cargo test --lib -- --nocapture
-      - uses: stellar/stellar-cli@f2a7b74175c34585f3b30a1abf42a2d41cbcc390 # v30.0.1
-        with:
-          version: "30.0.1"
+          cargo test --workspace -- --nocapture
       - name: Stellar Smart Contracts wasm32v1-none Build & Size Gate (<= 128 KB)
         run: |
           cd contracts/soroban
-          stellar contract build --locked
-          for f in target/wasm32v1-none/release/parallax_oracle.wasm target/wasm32v1-none/release/parallax_registry.wasm target/wasm32v1-none/release/parallax_router.wasm target/wasm32v1-none/release/parallax_book.wasm target/wasm32v1-none/release/parallax_cctp_entry.wasm target/wasm32v1-none/release/parallax_mock_cctp.wasm; do
+          stellar contract build
+          for f in target/wasm32v1-none/release/parallax_oracle.wasm target/wasm32v1-none/release/parallax_registry.wasm target/wasm32v1-none/release/parallax_router.wasm target/wasm32v1-none/release/parallax_book.wasm target/wasm32v1-none/release/parallax_cctp_entry.wasm target/wasm32v1-none/release/parallax_mock_cctp.wasm target/wasm32v1-none/release/parallax_deposit_router.wasm target/wasm32v1-none/release/parallax_agent_policy.wasm; do
             size=$(wc -c < "$f")
             echo "$f: $size bytes"
             if [ "$size" -gt 131072 ]; then

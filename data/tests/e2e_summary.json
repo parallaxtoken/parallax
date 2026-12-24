@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-05T15:43:42.771Z",
+  "generatedAt": "2026-12-24T12:42:24.859Z",
   "total": 210,
   "passed": 210,
   "failed": 0,
-  "durationMs": 34,
+  "durationMs": 58,
   "tiers": {
     "tier1": {
       "name": "Feature Coverage",

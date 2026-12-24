@@ -30,8 +30,10 @@ pnpm --filter web typecheck
 pnpm test:hygiene
 pnpm exec tsx scripts/check_claims.ts
 
-# 3. Terminal CLI Checkout & Guard Inspector
+# 3. Terminal CLI Checkout, Reverse Stock->XLM, Multi-Account Agent Batch, & Guard Inspector
 pnpm parallax:cli quote --ticker NVDA --amount 5 --pay USDC
+pnpm parallax:cli reverse --ticker NVDA --shares 0.05 --source base
+pnpm parallax:cli batch --prompt "Send 5 USDC of NVDA to 0x7BA41Dd2041AC7eb115bBaF48184C8d35a06F4B1 and 10 XLM to GDRDVM5UVXUY4YFUHE66RAQNTUHEEG2F5DWV2Z2MKPZASFKBTS2RGO3X"
 pnpm parallax:cli guard --ticker NVDA
 pnpm parallax:cli verify
 
@@ -63,10 +65,14 @@ pnpm dev
   - Contract ID: `CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U`
   - WASM Hash: `768acb9e6c61fab5b022cd4a6e728de9fbe14d03a6787598a2db6d0496a32625` (`11.2 KB`)
   - Live Invocation (`register_route` #4242): `c7d97e8f135fc94b172fb432d09cf905a0f13b43b60169858cb7434c9db45445`
-- **`ParallaxAgentPolicy` (Delegated Stock-Buying Agent Policy Vault):**
-  - Contract ID: `CBQ66SLUL3Z64C4QKE2MHTFB7X3C5J66QUGXZ7LDTYZKOUZDHRMINAGM`
-  - WASM Hash: `994c348ca3b16ec617f6769c067d91d6ede5dc4941da943931d103cdb8bb91c6` (`12.2 KB`)
-  - Live Invocation (`grant_policy`): `3a30436470f584004b3cde687f2643f2136383068bb5bd9412765fb0eab70153`
+- **`ParallaxAgentPolicy` v2 (Delegated Multi-Recipient Batch Agent Policy Vault):**
+  - Contract ID: `CCFHQJU4FPVP4CRYPJIGTOXV25POOSPLUK7REXOX53JFLBTBBT4RR2ZU`
+  - WASM Hash: `a3ecae920112aaaebc543acbcb2134bb265a0b549f48e569193da36a5f52bc00` (`15.3 KB`)
+  - Live Atomic Multi-Recipient Payout (`execute_agent_batch_payout`, 2 accounts in 1 tx): `a6e4d0312350452dbd71251f540a36ff7d358a5efc149671d015ecfd2a246214`
+- **`ParallaxRouter` (Two-Way Stock ⇄ XLM Reverser):**
+  - Contract ID: `CBARYJ24ZC6JB3XZCOTA6TQ7H7LJPLZGEWGB5S74EMRMZJJKAIBVM5FL`
+  - WASM Hash: `afa0e1b1e15eb1f0245b623287fef871bab5cd901a0160a9cc632467d258e08d` (`11.7 KB`)
+  - Live Reverse Stock Burn (`burn_stock_to_xlm`, `0.10 pNVDA -> 100 XLM`): `18990a640f3486ce5c7dc4998a51abb7d141910c3ea5df5dacce6347e7586058`
 
 ---
 

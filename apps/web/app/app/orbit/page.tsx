@@ -40,6 +40,8 @@ export default function FullOrbitPage() {
             process.env.NEXT_PUBLIC_STELLAR_DEPOSIT_ROUTER_ID || STELLAR_TESTNET.parallaxDepositRouterContractId!,
           agentPolicyId:
             process.env.NEXT_PUBLIC_STELLAR_AGENT_POLICY_ID || STELLAR_TESTNET.parallaxAgentPolicyContractId!,
+          routerId:
+            process.env.NEXT_PUBLIC_STELLAR_P30_ROUTER_ID || STELLAR_TESTNET.parallaxRouterContractId!,
           cctpEntryMainnetId: 'CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3',
         }}
       />
