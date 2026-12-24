@@ -28,7 +28,7 @@ import {
 } from '@parallax/registry';
 import { StrKey, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
 import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
-import { signStellarTransactionXdr } from '@/lib/stellarWallet';
+import { signStellarTransactionXdr, swapMainnetUsdcToXlmViaSdex } from '@/lib/stellarWallet';
 import { useStellarWallet } from './StellarWalletProvider';
 
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
@@ -532,7 +532,7 @@ export function ReverseStockSellClient({
         });
         return {
           status: res.status,
-          data: (await res.json()) as { ok?: boolean; step?: string; xdr?: string; error?: string },
+          data: (await res.json()) as { ok?: boolean; step?: string; xdr?: string; amountUsdc?: number; error?: string },
         };
       };
 
@@ -560,18 +560,29 @@ export function ReverseStockSellClient({
         }
       }
 
-      setExecStatus('Sign in Freighter to run Circle receive_message & mint USDC on Stellar…');
+      setExecStatus('Sign in Freighter to run Circle CctpForwarder::mint_and_forward & receive USDC on Stellar…');
       const signedMint = await signStellarTransactionXdr(resp.data.xdr, headerStellarWallet);
       const sentMint = await server.sendTransaction(TransactionBuilder.fromXDR(signedMint, passphrase));
       if (sentMint.status === 'ERROR') {
-        throw new Error(`Stellar receive_message failed: ${JSON.stringify(sentMint.errorResult ?? sentMint)}`);
+        throw new Error(`Stellar mint_and_forward failed: ${JSON.stringify(sentMint.errorResult ?? sentMint)}`);
       }
       const polled = await server.pollTransaction(sentMint.hash, { attempts: 20 });
       if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
         throw new Error(`Stellar mint status: ${polled.status}`);
       }
       setStellarMintTxHash(sentMint.hash);
-      setExecStatus('Minted native Circle USDC on Stellar Mainnet!');
+
+      if (receiveAsset === 'XLM' && resp.data.amountUsdc && resp.data.amountUsdc > 0.05) {
+        setExecStatus('USDC landed in your Stellar wallet! Sign in Freighter to convert USDC → native XLM via Stellar SDEX…');
+        const swapped = await swapMainnetUsdcToXlmViaSdex(
+          headerStellarWallet,
+          Number((resp.data.amountUsdc * 0.998).toFixed(6))
+        );
+        setStellarMintTxHash(swapped.hash);
+        setExecStatus(`Done! Received ~${swapped.receivedXlm.toFixed(2)} native XLM in your Stellar wallet!`);
+      } else {
+        setExecStatus('Done! Minted native Circle USDC directly into your Stellar wallet!');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Stellar mint failed.');
     } finally {

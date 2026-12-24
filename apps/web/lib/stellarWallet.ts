@@ -411,6 +411,83 @@ export async function swapXlmToMainnetUsdcViaSdex(
   };
 }
 
+/**
+ * Reverse native SDEX swap: converts Circle Mainnet USDC -> native XLM inside the user's
+ * own Stellar account (`pathPaymentStrictSend`, 0 custody, live Stellar SDEX/AMM path).
+ */
+export async function swapMainnetUsdcToXlmViaSdex(
+  wallet: ActiveStellarWallet,
+  usdcAmount: number
+): Promise<{ hash: string; receivedXlm: number }> {
+  const horizon = 'https://horizon.stellar.org';
+  const usdcStr = usdcAmount.toFixed(7);
+  const mainnetUsdc = new Asset('USDC', MAINNET_USDC_ISSUER);
+
+  const acctRes = await fetch(`${horizon}/accounts/${wallet.publicKey}`, { cache: 'no-store' });
+  if (!acctRes.ok) {
+    throw new Error('Could not load your Stellar Mainnet account from Horizon.');
+  }
+  const acctJson = (await acctRes.json()) as { sequence: string };
+
+  const pathUrl =
+    `${horizon}/paths/strict-send?source_asset_type=credit_alphanum4` +
+    `&source_asset_code=USDC&source_asset_issuer=${MAINNET_USDC_ISSUER}` +
+    `&source_amount=${encodeURIComponent(usdcStr)}` +
+    `&destination_assets=native`;
+  const pathRes = await fetch(pathUrl, { cache: 'no-store' });
+  if (!pathRes.ok) {
+    throw new Error('Could not fetch live Stellar SDEX USDC → XLM route.');
+  }
+  const pathJson = (await pathRes.json()) as {
+    _embedded?: {
+      records?: Array<{
+        destination_amount: string;
+        path: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string }>;
+      }>;
+    };
+  };
+  const best = pathJson._embedded?.records?.[0];
+  if (!best || Number(best.destination_amount) <= 0) {
+    throw new Error('No Stellar SDEX liquidity path found for USDC → XLM.');
+  }
+
+  const expectedXlm = Number(best.destination_amount);
+  const minXlm = (expectedXlm * 0.98).toFixed(7);
+  const intermediatePath = (best.path ?? []).map((p) =>
+    p.asset_type === 'native' ? Asset.native() : new Asset(p.asset_code!, p.asset_issuer!)
+  );
+
+  const account = new Account(wallet.publicKey, acctJson.sequence);
+  const tx = new TransactionBuilder(account, {
+    fee: '10000',
+    networkPassphrase: 'Public Global Stellar Network ; September 2015',
+  })
+    .addOperation(
+      Operation.pathPaymentStrictSend({
+        sendAsset: mainnetUsdc,
+        sendAmount: usdcStr,
+        destination: wallet.publicKey,
+        destAsset: Asset.native(),
+        destMin: minXlm,
+        path: intermediatePath,
+      })
+    )
+    .setTimeout(180)
+    .build();
+
+  const signedXdr = await signStellarTransactionXdr(tx.toXDR(), wallet);
+  const submitRes = await fetch(`${horizon}/transactions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ tx: signedXdr }),
+  });
+  const submitJson = (await submitRes.json()) as { hash?: string; title?: string; detail?: string };
+  if (!submitRes.ok || !submitJson.hash) {
+    throw new Error(submitJson.detail || submitJson.title || 'Stellar SDEX USDC → XLM swap failed.');
+  }
+  return { hash: submitJson.hash, receivedXlm: expectedXlm };
+}
+
 export interface StellarAssetHolding {
   code: string;
   issuer: string | null;

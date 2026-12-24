@@ -18,6 +18,8 @@ export const dynamic = 'force-dynamic';
 const STELLAR_MAINNET_RPC = 'https://mainnet.sorobanrpc.com';
 const STELLAR_MAINNET_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
 const STELLAR_CIRCLE_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+const STELLAR_CCTP_FORWARDER = 'CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T';
+const STELLAR_CCTP_FORWARDER_HEX = Buffer.from(StrKey.decodeContract(STELLAR_CCTP_FORWARDER)).toString('hex');
 
 interface IrisMessageRecord {
   status?: string;
@@ -248,18 +250,29 @@ export async function POST(req: Request) {
     const msgBytes = Buffer.from(iris.messageHex.replace(/^0x/i, ''), 'hex');
     const attBytes = Buffer.from(iris.attestationHex.replace(/^0x/i, ''), 'hex');
 
-    const rawTx = new TransactionBuilder(sourceAccount, {
-      fee: '200000',
-      networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
-    })
-      .addOperation(
-        new Contract(STELLAR_MAINNET_CCTP.messageTransmitter).call(
+    // Inspect destinationCaller (bytes 108..140 of CCTP V2 message) to route through Circle's
+    // CctpForwarder::mint_and_forward (for G... account delivery) vs direct MessageTransmitter::receive_message.
+    const destCallerHex = msgBytes.length >= 140 ? msgBytes.subarray(108, 140).toString('hex') : '';
+    const usesForwarder = destCallerHex.toLowerCase() === STELLAR_CCTP_FORWARDER_HEX.toLowerCase();
+
+    const op = usesForwarder
+      ? new Contract(STELLAR_CCTP_FORWARDER).call(
+          'mint_and_forward',
+          nativeToScVal(msgBytes, { type: 'bytes' }),
+          nativeToScVal(attBytes, { type: 'bytes' })
+        )
+      : new Contract(STELLAR_MAINNET_CCTP.messageTransmitter).call(
           'receive_message',
           new Address(caller).toScVal(),
           nativeToScVal(msgBytes, { type: 'bytes' }),
           nativeToScVal(attBytes, { type: 'bytes' })
-        )
-      )
+        );
+
+    const rawTx = new TransactionBuilder(sourceAccount, {
+      fee: '200000',
+      networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
+    })
+      .addOperation(op)
       .setTimeout(180)
       .build();
 
@@ -268,14 +281,17 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       step: 'RECEIVE_MESSAGE',
+      method: usesForwarder ? 'mint_and_forward' : 'receive_message',
       amountUsdc: iris.amountUsdc,
       xdr: prepared.toXDR(),
-      stellarMessageTransmitter: STELLAR_MAINNET_CCTP.messageTransmitter,
-      note: 'Sign in Varial / Freighter to execute Circle MessageTransmitter::receive_message and mint native USDC on Stellar.',
+      stellarContract: usesForwarder ? STELLAR_CCTP_FORWARDER : STELLAR_MAINNET_CCTP.messageTransmitter,
+      note: usesForwarder
+        ? 'Sign in Varial / Freighter to execute Circle CctpForwarder::mint_and_forward and deliver native USDC directly to your Stellar G… account.'
+        : 'Sign in Varial / Freighter to execute Circle MessageTransmitter::receive_message on Stellar.',
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Failed to prepare Stellar claim transaction.';
-    const alreadyMinted = /nonce.*already|already.*used|Error\(Contract,\s*#(7|10)\)/i.test(msg);
+    const alreadyMinted = /nonce.*already|already.*used|Error\(Contract,\s*#(7|10|6908)\)/i.test(msg);
     return NextResponse.json(
       {
         ok: false,

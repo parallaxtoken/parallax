@@ -24,11 +24,23 @@ export const dynamic = 'force-dynamic';
 const BASE_MAINNET_RPC = process.env.BASE_MAINNET_RPC_URL || 'https://mainnet.base.org';
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
 const BASE_CCTP_V2_TOKEN_MESSENGER = '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d' as Address;
-const ZERO_BYTES32 = '0x0000000000000000000000000000000000000000000000000000000000000000' as Hex;
+// Circle's official Stellar Mainnet CctpForwarder contract (required for G... account delivery!)
+// Raw 32-byte mintRecipient on Stellar is treated by Circle as a C... contract ID; G... accounts
+// MUST route through CctpForwarder with the G... StrKey encoded in hookData.
+const STELLAR_CCTP_FORWARDER = 'CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T';
 
 const TOKEN_MESSENGER_V2_ABI = parseAbi([
-  'function depositForBurn(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold) external',
+  'function depositForBurnWithHook(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold, bytes hookData) external',
 ]);
+
+function encodeStellarForwardHook(recipient: string): Hex {
+  const body = Buffer.from(recipient, 'utf8');
+  const hook = Buffer.alloc(32 + body.length);
+  hook.writeUInt32BE(0, 24); // version = 0
+  hook.writeUInt32BE(body.length, 28); // StrKey byte length (56 for G...)
+  body.copy(hook, 32);
+  return `0x${hook.toString('hex')}` as Hex;
+}
 
 /**
  * Non-custodial Base Mainnet (Chain 8453) Reverse Transaction Builder.
@@ -68,8 +80,9 @@ export async function POST(req: Request) {
     const ticker = rawTicker as FlagshipStockTicker;
     const spec = BASE_VERIFIED_STOCKS[ticker];
     const baseClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });
-    const stellarMintRecipient =
-      `0x${Buffer.from(StrKey.decodeEd25519PublicKey(stellarRecipient)).toString('hex')}` as Hex;
+    const stellarForwarderBytes32 =
+      `0x${Buffer.from(StrKey.decodeContract(STELLAR_CCTP_FORWARDER)).toString('hex')}` as Hex;
+    const stellarHookData = encodeStellarForwardHook(stellarRecipient);
 
     // PHASE: BURN ONLY (called right after Step 1 swap confirms, using exact post-swap USDC balance)
     if (phase === 'burn') {
@@ -118,15 +131,16 @@ export async function POST(req: Request) {
         to: BASE_CCTP_V2_TOKEN_MESSENGER,
         data: encodeFunctionData({
           abi: TOKEN_MESSENGER_V2_ABI,
-          functionName: 'depositForBurn',
+          functionName: 'depositForBurnWithHook',
           args: [
             burnAmountUsdcRaw,
             CCTP_DOMAIN.stellar,
-            stellarMintRecipient,
+            stellarForwarderBytes32,
             BASE_USDC,
-            ZERO_BYTES32,
+            stellarForwarderBytes32,
             maxFeeRaw,
             1000,
+            stellarHookData,
           ],
         }),
       });
@@ -137,7 +151,8 @@ export async function POST(req: Request) {
         chainId: 8453,
         burnUsdc: Number(burnAmountUsdcRaw) / 1e6,
         stellarRecipient,
-        stellarMintRecipient,
+        stellarForwarder: STELLAR_CCTP_FORWARDER,
+        stellarMintRecipient: stellarForwarderBytes32,
         transactions: txs,
       });
     }
@@ -283,15 +298,16 @@ export async function POST(req: Request) {
         to: BASE_CCTP_V2_TOKEN_MESSENGER,
         data: encodeFunctionData({
           abi: TOKEN_MESSENGER_V2_ABI,
-          functionName: 'depositForBurn',
+          functionName: 'depositForBurnWithHook',
           args: [
             burnAmountUsdcRaw,
             CCTP_DOMAIN.stellar,
-            stellarMintRecipient,
+            stellarForwarderBytes32,
             BASE_USDC,
-            ZERO_BYTES32,
+            stellarForwarderBytes32,
             maxFeeRaw,
             1000,
+            stellarHookData,
           ],
         }),
       });
@@ -307,7 +323,8 @@ export async function POST(req: Request) {
       expectedUsdcRaw: expectedUsdcRaw.toString(),
       expectedUsdc: Number(expectedUsdcRaw) / 1e6,
       stellarRecipient,
-      stellarMintRecipient,
+      stellarForwarder: STELLAR_CCTP_FORWARDER,
+      stellarMintRecipient: stellarForwarderBytes32,
       transactions,
     });
   } catch (err) {
