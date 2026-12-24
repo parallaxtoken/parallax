@@ -1,0 +1,236 @@
+import { NextResponse } from 'next/server';
+import {
+  BASE_VERIFIED_STOCKS,
+  CCTP_DOMAIN,
+  FLAGSHIP_STOCK_TICKERS,
+  SOLANA_VERIFIED_XSTOCKS,
+  STELLAR_MAINNET_CCTP,
+  encodeEvmRecipient32,
+  encodeSolanaRecipient32,
+  type FlagshipStockTicker,
+} from '@parallax/registry';
+import { StrKey } from '@stellar/stellar-sdk';
+
+export const preferredRegion = ['sin1', 'hkg1'];
+export const dynamic = 'force-dynamic';
+
+type BridgeChainId = 'base' | 'solana' | 'arbitrum' | 'bsc' | 'xlayer' | 'stellar';
+
+const CHAIN_META: Record<
+  BridgeChainId,
+  {
+    label: string;
+    addressKind: 'evm' | 'solana' | 'stellar';
+    cctpDomain: number;
+    forwardFeeUsd: number;
+    estSeconds: number;
+    rail: string;
+  }
+> = {
+  base: {
+    label: 'Base Mainnet (8453)',
+    addressKind: 'evm',
+    cctpDomain: CCTP_DOMAIN.base,
+    forwardFeeUsd: 0.05,
+    estSeconds: 90,
+    rail: 'Stellar ParallaxCctpEntry -> Circle CCTP V2 (Domain 6) -> Base Wallet',
+  },
+  solana: {
+    label: 'Solana Mainnet',
+    addressKind: 'solana',
+    cctpDomain: CCTP_DOMAIN.solana,
+    forwardFeeUsd: 0.15,
+    estSeconds: 110,
+    rail: 'Stellar ParallaxCctpEntry -> Circle CCTP V2 (Domain 5) -> Solana Wallet',
+  },
+  arbitrum: {
+    label: 'Arbitrum One (42161)',
+    addressKind: 'evm',
+    cctpDomain: CCTP_DOMAIN.arbitrum,
+    forwardFeeUsd: 0.06,
+    estSeconds: 90,
+    rail: 'Stellar ParallaxCctpEntry -> Circle CCTP V2 (Domain 3) -> Arbitrum Wallet',
+  },
+  xlayer: {
+    label: 'X Layer (196)',
+    addressKind: 'evm',
+    cctpDomain: CCTP_DOMAIN.xlayer,
+    forwardFeeUsd: 0.05,
+    estSeconds: 90,
+    rail: 'Stellar ParallaxCctpEntry -> Circle CCTP V2 (Domain 37) -> X Layer Wallet',
+  },
+  bsc: {
+    label: 'BNB Smart Chain (56)',
+    addressKind: 'evm',
+    cctpDomain: CCTP_DOMAIN.base,
+    forwardFeeUsd: 0.12,
+    estSeconds: 140,
+    rail: 'Stellar ParallaxCctpEntry -> Circle CCTP V2 -> Base-to-BSC Intent Rail',
+  },
+  stellar: {
+    label: 'Stellar Mainnet (Direct SDEX)',
+    addressKind: 'stellar',
+    cctpDomain: CCTP_DOMAIN.stellar,
+    forwardFeeUsd: 0,
+    estSeconds: 6,
+    rail: 'Stellar Native SDEX / Payment (0-hop instant finality)',
+  },
+};
+
+const PYTH_XLM_FEED_ID = 'b7a8eba68a997cd0210c2e1e4ee811ad2d174b3611c22d9ebf16f4cb7e9ba850';
+
+async function fetchLiveXlmUsd(): Promise<number> {
+  try {
+    const res = await fetch(
+      `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_FEED_ID}`,
+      { signal: AbortSignal.timeout(5_000), cache: 'no-store' }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        parsed?: Array<{ price?: { price?: string; expo?: number } }>;
+      };
+      const p = json.parsed?.[0]?.price;
+      if (p?.price && typeof p.expo === 'number') {
+        const val = Number(p.price) * 10 ** p.expo;
+        if (Number.isFinite(val) && val > 0) return val;
+      }
+    }
+  } catch {
+    /* fallback below */
+  }
+  return 0.12;
+}
+
+async function fetchStockUsd(ticker: FlagshipStockTicker): Promise<number | null> {
+  const spec = BASE_VERIFIED_STOCKS[ticker];
+  try {
+    const res = await fetch(
+      `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&tokenOut=${spec.address}&amountIn=100000000`,
+      { signal: AbortSignal.timeout(6_000), cache: 'no-store' }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as { code?: number; data?: { routeSummary?: { amountOut?: string } } };
+      const outRaw = Number(json.data?.routeSummary?.amountOut ?? 0);
+      if (json.code === 0 && outRaw > 0) {
+        const shares = outRaw / 10 ** spec.decimals;
+        if (shares > 0) return 100 / shares;
+      }
+    }
+  } catch {
+    /* fallback */
+  }
+  try {
+    const sol = SOLANA_VERIFIED_XSTOCKS[ticker];
+    const res = await fetch(`https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(sol.mint)}`, {
+      signal: AbortSignal.timeout(6_000),
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const arr = (await res.json()) as Array<{ id?: string; usdPrice?: number }>;
+      const match = arr.find((x) => x.id === sol.mint) ?? arr[0];
+      if (typeof match?.usdPrice === 'number' && match.usdPrice > 0) return match.usdPrice;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function validateRecipient(chain: BridgeChainId, recipient: string): { valid: boolean; encoded32Hex?: string; error?: string } {
+  const trimmed = recipient.trim();
+  if (!trimmed) return { valid: false, error: 'Destination wallet address is required.' };
+  const kind = CHAIN_META[chain].addressKind;
+  if (kind === 'evm') {
+    try {
+      const bytes = encodeEvmRecipient32(trimmed);
+      return { valid: true, encoded32Hex: `0x${Buffer.from(bytes).toString('hex')}` };
+    } catch (e) {
+      return { valid: false, error: e instanceof Error ? e.message : 'Invalid EVM 0x address.' };
+    }
+  }
+  if (kind === 'solana') {
+    try {
+      const bytes = encodeSolanaRecipient32(trimmed);
+      return { valid: true, encoded32Hex: `0x${Buffer.from(bytes).toString('hex')}` };
+    } catch (e) {
+      return { valid: false, error: e instanceof Error ? e.message : 'Invalid Solana Base58 address.' };
+    }
+  }
+  if (StrKey.isValidEd25519PublicKey(trimmed)) {
+    const bytes = StrKey.decodeEd25519PublicKey(trimmed);
+    return { valid: true, encoded32Hex: `0x${Buffer.from(bytes).toString('hex')}` };
+  }
+  return { valid: false, error: 'Invalid Stellar G... public key.' };
+}
+
+/**
+ * Zebra-Style Stellar-to-Any-Wallet Cross-Chain Exchange Quoter.
+ * Lets a Stellar wallet (XLM or USDC) bridge & exchange value to ANY wallet on
+ * Base, Solana, Arbitrum, BNB Chain, X Layer, or Stellar — delivering USDC, XLM, or tokenized stocks.
+ */
+export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const payAsset = (searchParams.get('payAsset') || 'XLM').toUpperCase() === 'USDC' ? 'USDC' : 'XLM';
+  const amount = Number(searchParams.get('amount') || '25');
+  const destChainRaw = (searchParams.get('destChain') || 'base').toLowerCase() as BridgeChainId;
+  const destAssetRaw = (searchParams.get('destAsset') || 'USDC').toUpperCase();
+  const recipient = (searchParams.get('recipient') || '').trim();
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return NextResponse.json({ ok: false, error: 'amount must be a positive number.' }, { status: 400 });
+  }
+  if (!(destChainRaw in CHAIN_META)) {
+    return NextResponse.json({ ok: false, error: `Unsupported destination chain "${destChainRaw}".` }, { status: 400 });
+  }
+
+  const meta = CHAIN_META[destChainRaw];
+  const isStock = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(destAssetRaw);
+  const xlmPriceUsd = await fetchLiveXlmUsd();
+  const stockPriceUsd = isStock ? await fetchStockUsd(destAssetRaw as FlagshipStockTicker) : null;
+
+  const grossUsd = payAsset === 'XLM' ? amount * xlmPriceUsd : amount;
+  const pctFee = destChainRaw === 'stellar' ? 0 : grossUsd * 0.0025;
+  const totalFeeUsd = destChainRaw === 'stellar' ? 0 : Math.max(pctFee, 0.3, meta.forwardFeeUsd);
+  const netUsdc = Math.max(0, Math.floor((grossUsd - totalFeeUsd) * 1_000_000) / 1_000_000);
+
+  let estimatedReceiveAmount = netUsdc;
+  let receiveSymbol = destAssetRaw;
+
+  if (destAssetRaw === 'XLM') {
+    estimatedReceiveAmount = xlmPriceUsd > 0 ? netUsdc / xlmPriceUsd : 0;
+  } else if (isStock && stockPriceUsd && stockPriceUsd > 0) {
+    estimatedReceiveAmount = netUsdc / stockPriceUsd;
+    receiveSymbol =
+      destChainRaw === 'base'
+        ? BASE_VERIFIED_STOCKS[destAssetRaw as FlagshipStockTicker].symbol
+        : destChainRaw === 'solana'
+          ? SOLANA_VERIFIED_XSTOCKS[destAssetRaw as FlagshipStockTicker].symbol
+          : destAssetRaw;
+  }
+
+  const recipientCheck = recipient ? validateRecipient(destChainRaw, recipient) : null;
+
+  return NextResponse.json({
+    ok: true,
+    payAsset,
+    payAmount: amount,
+    xlmPriceUsd: Number(xlmPriceUsd.toFixed(5)),
+    grossUsd: Number(grossUsd.toFixed(4)),
+    totalFeeUsd: Number(totalFeeUsd.toFixed(4)),
+    forwardFeeUsd: meta.forwardFeeUsd,
+    netUsdcBridged: netUsdc,
+    destChain: destChainRaw,
+    destChainLabel: meta.label,
+    destDomain: meta.cctpDomain,
+    destAsset: destAssetRaw,
+    receiveSymbol,
+    estimatedReceiveAmount: Number(estimatedReceiveAmount.toFixed(6)),
+    stockPriceUsd: stockPriceUsd ? Number(stockPriceUsd.toFixed(4)) : null,
+    estimatedSeconds: meta.estSeconds,
+    rail: meta.rail,
+    stellarCctpEntry: 'CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3',
+    circleTokenMessenger: STELLAR_MAINNET_CCTP.tokenMessengerMinter,
+    recipientCheck,
+    quotedAt: new Date().toISOString(),
+  });
+}

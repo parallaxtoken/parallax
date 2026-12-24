@@ -623,12 +623,37 @@ export async function settleCrossChainStockTx(
     return { status: 200, body: remote };
   }
 
-  // 1. Inspect on-chain Stellar Mainnet transaction
+  // 1. Inspect on-chain Stellar Mainnet transaction (Soroban RPC with Horizon archival fallback)
   const rpcUrl = process.env.NEXT_PUBLIC_STELLAR_RPC_URL || STELLAR_MAINNET_RPC;
   const server = new rpc.Server(rpcUrl);
   const stellarTx = await server.getTransaction(cleanHash);
 
-  if (stellarTx.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+  let envelopeB64: string | null = null;
+  if (stellarTx.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+    if ('envelopeXdr' in stellarTx && stellarTx.envelopeXdr) {
+      envelopeB64 =
+        typeof stellarTx.envelopeXdr === 'string'
+          ? stellarTx.envelopeXdr
+          : Buffer.from(stellarTx.envelopeXdr.toXDR()).toString('base64');
+    }
+  } else if (stellarTx.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
+    try {
+      const hRes = await fetch(`https://horizon.stellar.org/transactions/${cleanHash}`, {
+        signal: AbortSignal.timeout(8_000),
+        cache: 'no-store',
+      });
+      if (hRes.ok) {
+        const hTx = (await hRes.json()) as { successful?: boolean; envelope_xdr?: string };
+        if (hTx.successful === true && typeof hTx.envelope_xdr === 'string') {
+          envelopeB64 = hTx.envelope_xdr;
+        }
+      }
+    } catch {
+      /* fallback failed; handled below */
+    }
+  }
+
+  if (!envelopeB64) {
     return {
       status: 202,
       body: {
@@ -639,18 +664,6 @@ export async function settleCrossChainStockTx(
       },
     };
   }
-
-  if (!('envelopeXdr' in stellarTx) || !stellarTx.envelopeXdr) {
-    return {
-      status: 400,
-      body: { ok: false, state: 'ERROR', txHash: cleanHash, error: 'Stellar envelopeXdr unavailable.' },
-    };
-  }
-
-  const envelopeB64 =
-    typeof stellarTx.envelopeXdr === 'string'
-      ? stellarTx.envelopeXdr
-      : Buffer.from(stellarTx.envelopeXdr.toXDR()).toString('base64');
 
   const intent = extractBuyIntentFromStellarEnvelope(envelopeB64);
   if (

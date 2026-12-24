@@ -14,15 +14,19 @@ import {
 import { STELLAR_TESTNET } from '@parallax/registry';
 import { explainSorobanError } from '@/lib/errors';
 import { CrossChainBuyClient } from './CrossChainBuyClient';
+import { ReverseStockSellClient } from './ReverseStockSellClient';
+import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
 
 type Mode = 'instant-buy' | 'standing-buy' | 'standing-sell';
 
 export function TradePanel({ ticker }: { ticker: string; bookDeployed?: boolean }) {
   const [stellarAddress, setStellarAddress] = useState<string | null>(null);
+  const [panelTab, setPanelTab] = useState<'buy' | 'reverse'>('buy');
   const [mode] = useState<Mode>('instant-buy');
   const [amount] = useState('100');
   const [tol] = useState(50);
   const [floor] = useState('0.50');
+  const isFlagship = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(ticker.toUpperCase());
 
   const stellarBookId =
     process.env.NEXT_PUBLIC_STELLAR_BOOK_ID || STELLAR_TESTNET.parallaxBookContractId;
@@ -85,16 +89,43 @@ export function TradePanel({ ticker }: { ticker: string; bookDeployed?: boolean 
       aria-labelledby="trade"
       className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]"
     >
-      <div className="flex items-center justify-between border-b border-rule pb-3">
+      <div className="flex items-center justify-between gap-2 border-b border-rule pb-3">
         <h2 id="trade" className="font-display text-xl font-semibold text-ink">
-          Buy {ticker}
+          {panelTab === 'buy' ? `Buy ${ticker}` : `Sell ${ticker} → XLM`}
         </h2>
-        <span className="rounded-full bg-net/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-net">
-          Stellar
-        </span>
+        {isFlagship ? (
+          <div className="inline-flex rounded-full border border-rule bg-paper p-0.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setPanelTab('buy')}
+              className={`rounded-full px-2.5 py-0.5 transition ${
+                panelTab === 'buy' ? 'bg-net text-white' : 'text-graphite hover:text-ink'
+              }`}
+            >
+              Buy
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelTab('reverse')}
+              className={`rounded-full px-2.5 py-0.5 transition ${
+                panelTab === 'reverse' ? 'bg-ink text-paper' : 'text-graphite hover:text-ink'
+              }`}
+            >
+              Sell → XLM
+            </button>
+          </div>
+        ) : (
+          <span className="rounded-full bg-net/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-net">
+            Stellar
+          </span>
+        )}
       </div>
 
-      <CrossChainBuyClient embeddedTicker={ticker} />
+      {panelTab === 'buy' || !isFlagship ? (
+        <CrossChainBuyClient embeddedTicker={ticker} />
+      ) : (
+        <ReverseStockSellClient ticker={ticker.toUpperCase() as FlagshipStockTicker} compact />
+      )}
 
       {false && (
         <button type="button" onClick={() => void _prepareStandingOrder()}>

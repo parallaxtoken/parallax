@@ -10,6 +10,7 @@ use soroban_sdk::{
 
 const SECONDS_PER_DAY: u64 = 86_400;
 const MAX_ALLOWED_TICKERS: u32 = 20;
+const MAX_BATCH_RECIPIENTS: u32 = 10;
 
 #[contracttype]
 #[derive(Clone)]
@@ -52,6 +53,25 @@ pub struct AgentOrderReceipt {
     pub remaining_daily_cap_usdc: i128,
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AgentBatchLeg {
+    pub recipient: Address,
+    pub ticker: Symbol,
+    pub amount_usdc: i128,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AgentBatchReceipt {
+    pub batch_id: u64,
+    pub owner: Address,
+    pub agent: Address,
+    pub leg_count: u32,
+    pub total_usdc: i128,
+    pub remaining_daily_cap_usdc: i128,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgentPolicyGranted {
@@ -87,6 +107,19 @@ pub struct AgentStockOrderExecuted {
     pub min_shares_wad: i128,
     pub destination_domain: u32,
     pub destination_recipient: BytesN<32>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AgentBatchPayoutExecuted {
+    #[topic]
+    pub batch_id: u64,
+    #[topic]
+    pub owner: Address,
+    #[topic]
+    pub agent: Address,
+    pub leg_count: u32,
+    pub total_usdc: i128,
 }
 
 #[contract]
@@ -393,6 +426,143 @@ impl ParallaxAgentPolicy {
         })
     }
 
+    /// Delegated agent executes an atomic multi-recipient batch payout (up to 10 accounts in one tx),
+    /// strictly enforcing the owner's ticker allowlist, per-tx cap across the batch total, and rolling 24h daily cap.
+    pub fn execute_agent_batch_payout(
+        env: Env,
+        owner: Address,
+        agent: Address,
+        legs: Vec<AgentBatchLeg>,
+    ) -> Result<AgentBatchReceipt, ParallaxError> {
+        agent.require_auth();
+        Self::extend_instance(&env);
+
+        let leg_count = legs.len();
+        if leg_count == 0 || leg_count > MAX_BATCH_RECIPIENTS {
+            return Err(ParallaxError::InvalidParams);
+        }
+
+        let policy_key = AgentKey::Policy(owner.clone(), agent.clone());
+        let mut policy: AgentPolicy = env
+            .storage()
+            .persistent()
+            .get(&policy_key)
+            .ok_or(ParallaxError::AgentNotAuthorized)?;
+
+        let now = env.ledger().timestamp();
+        if policy.revoked || now > policy.expires_at {
+            return Err(ParallaxError::AgentNotAuthorized);
+        }
+
+        let mut total_usdc: i128 = 0;
+        let mut canonical_amounts: Vec<i128> = Vec::new(&env);
+        for leg in legs.iter() {
+            if leg.amount_usdc <= 0 {
+                return Err(ParallaxError::InvalidParams);
+            }
+            let canon = (leg.amount_usdc / 10) * 10;
+            if canon <= 0 {
+                return Err(ParallaxError::InvalidParams);
+            }
+            let mut ticker_ok = false;
+            for allowed in policy.allowed_tickers.iter() {
+                if allowed == leg.ticker {
+                    ticker_ok = true;
+                    break;
+                }
+            }
+            if !ticker_ok {
+                return Err(ParallaxError::TickerNotAllowed);
+            }
+            total_usdc = total_usdc
+                .checked_add(canon)
+                .ok_or(ParallaxError::MathOverflow)?;
+            canonical_amounts.push_back(canon);
+        }
+
+        if total_usdc > policy.max_per_tx_usdc {
+            return Err(ParallaxError::TxCapExceeded);
+        }
+
+        let current_day = now / SECONDS_PER_DAY;
+        if current_day > policy.last_spend_day {
+            policy.spent_today_usdc = 0;
+            policy.last_spend_day = current_day;
+        }
+        let new_daily_spent = policy
+            .spent_today_usdc
+            .checked_add(total_usdc)
+            .ok_or(ParallaxError::MathOverflow)?;
+        if new_daily_spent > policy.daily_cap_usdc {
+            return Err(ParallaxError::DailyCapExceeded);
+        }
+
+        let bal_key = AgentKey::VaultBalance(owner.clone());
+        let vault_bal: i128 = env.storage().persistent().get(&bal_key).unwrap_or(0);
+        if vault_bal < total_usdc {
+            return Err(ParallaxError::InvalidParams);
+        }
+
+        // Checks-effects-interactions: commit state before dispatching transfers
+        policy.spent_today_usdc = new_daily_spent;
+        env.storage().persistent().set(&policy_key, &policy);
+        env.storage().persistent().extend_ttl(
+            &policy_key,
+            PERSISTENT_TTL_THRESHOLD,
+            PERSISTENT_TTL_EXTEND_TO,
+        );
+        env.storage()
+            .persistent()
+            .set(&bal_key, &(vault_bal - total_usdc));
+        env.storage().persistent().extend_ttl(
+            &bal_key,
+            PERSISTENT_TTL_THRESHOLD,
+            PERSISTENT_TTL_EXTEND_TO,
+        );
+
+        let batch_id: u64 = env
+            .storage()
+            .instance()
+            .get(&AgentKey::OrderSeq)
+            .unwrap_or(0)
+            + 1;
+        env.storage()
+            .instance()
+            .set(&AgentKey::OrderSeq, &batch_id);
+
+        let usdc: Address = env
+            .storage()
+            .instance()
+            .get(&AgentKey::UsdcToken)
+            .ok_or(ParallaxError::InvalidParams)?;
+        let token_client = token::Client::new(&env, &usdc);
+        let me = env.current_contract_address();
+
+        for i in 0..leg_count {
+            let leg = legs.get(i).unwrap();
+            let amt = canonical_amounts.get(i).unwrap();
+            token_client.transfer(&me, &leg.recipient, &amt);
+        }
+
+        AgentBatchPayoutExecuted {
+            batch_id,
+            owner: owner.clone(),
+            agent: agent.clone(),
+            leg_count,
+            total_usdc,
+        }
+        .publish(&env);
+
+        Ok(AgentBatchReceipt {
+            batch_id,
+            owner,
+            agent,
+            leg_count,
+            total_usdc,
+            remaining_daily_cap_usdc: policy.daily_cap_usdc - new_daily_spent,
+        })
+    }
+
     pub fn get_policy(env: Env, owner: Address, agent: Address) -> Option<AgentPolicy> {
         env.storage()
             .persistent()
@@ -535,5 +705,90 @@ mod test {
         let remaining_after = client.withdraw_vault(&owner, &160_000_000);
         assert_eq!(remaining_after, 0);
         assert_eq!(TokenClient::new(&env, &usdc_id).balance(&sink), 140_000_000);
+    }
+
+    #[test]
+    fn agent_batch_payout_sends_to_multiple_accounts_atomically_within_caps() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_797_100_000);
+
+        let admin = Address::generate(&env);
+        let sink = Address::generate(&env);
+        let owner = Address::generate(&env);
+        let agent = Address::generate(&env);
+        let alice = Address::generate(&env);
+        let bob = Address::generate(&env);
+        let charlie = Address::generate(&env);
+        let token_admin = Address::generate(&env);
+
+        let usdc_id = env
+            .register_stellar_asset_contract_v2(token_admin.clone())
+            .address();
+        StellarAssetClient::new(&env, &usdc_id).mint(&owner, &500_000_000); // $50
+
+        let contract_id = env.register(ParallaxAgentPolicy, (&admin, &usdc_id, &sink));
+        let client = ParallaxAgentPolicyClient::new(&env, &contract_id);
+
+        client.fund_vault(&owner, &400_000_000); // $40
+        let dest = BytesN::from_array(&env, &[0x22; 32]);
+        let allowed = vec![&env, symbol_short!("NVDA"), symbol_short!("AAPL"), symbol_short!("USDC")];
+        client.grant_policy(
+            &owner,
+            &agent,
+            &150_000_000, // $15 max per batch tx
+            &200_000_000, // $20 daily cap
+            &allowed,
+            &6u32,
+            &dest,
+            &(1_797_100_000 + 86_400 * 7),
+        );
+
+        // Atomic 3-recipient payout ($5 to Alice, $4 to Bob, $3 to Charlie = $12 total)
+        let legs = vec![
+            &env,
+            AgentBatchLeg {
+                recipient: alice.clone(),
+                ticker: symbol_short!("NVDA"),
+                amount_usdc: 50_000_000,
+            },
+            AgentBatchLeg {
+                recipient: bob.clone(),
+                ticker: symbol_short!("AAPL"),
+                amount_usdc: 40_000_000,
+            },
+            AgentBatchLeg {
+                recipient: charlie.clone(),
+                ticker: symbol_short!("USDC"),
+                amount_usdc: 30_000_000,
+            },
+        ];
+
+        let receipt = client.execute_agent_batch_payout(&owner, &agent, &legs);
+        assert_eq!(receipt.leg_count, 3);
+        assert_eq!(receipt.total_usdc, 120_000_000);
+        assert_eq!(receipt.remaining_daily_cap_usdc, 80_000_000);
+
+        let usdc = TokenClient::new(&env, &usdc_id);
+        assert_eq!(usdc.balance(&alice), 50_000_000);
+        assert_eq!(usdc.balance(&bob), 40_000_000);
+        assert_eq!(usdc.balance(&charlie), 30_000_000);
+        assert_eq!(client.vault_balance(&owner), 280_000_000);
+
+        // Batch exceeding remaining daily cap ($9 > $8 left) fails closed atomically
+        let over_legs = vec![
+            &env,
+            AgentBatchLeg {
+                recipient: alice.clone(),
+                ticker: symbol_short!("NVDA"),
+                amount_usdc: 90_000_000,
+            },
+        ];
+        assert_eq!(
+            client.try_execute_agent_batch_payout(&owner, &agent, &over_legs),
+            Err(Ok(ParallaxError::DailyCapExceeded))
+        );
+        // Balances unchanged on failed batch
+        assert_eq!(usdc.balance(&alice), 50_000_000);
     }
 }

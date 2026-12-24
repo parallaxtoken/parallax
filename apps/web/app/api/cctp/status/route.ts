@@ -23,12 +23,45 @@ export async function GET(req: Request) {
 
   const isMainnet = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet';
   const rpcUrl = process.env.NEXT_PUBLIC_STELLAR_RPC_URL || STELLAR_TESTNET.rpcUrl;
+  const horizonUrl = isMainnet
+    ? 'https://horizon.stellar.org'
+    : 'https://horizon-testnet.stellar.org';
   const server = new rpc.Server(rpcUrl);
 
   try {
     const tx = await server.getTransaction(txHash);
-    const stellarConfirmed = tx.status === rpc.Api.GetTransactionStatus.SUCCESS;
-    const ledger = 'ledger' in tx ? tx.ledger : null;
+    let stellarStatus: string = tx.status;
+    let stellarConfirmed = tx.status === rpc.Api.GetTransactionStatus.SUCCESS;
+    let ledger: number | null = 'ledger' in tx ? tx.ledger : null;
+
+    // Soroban RPC retains ~7 days of transaction history; fall back to Stellar Horizon for archival burns.
+    if (tx.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
+      try {
+        const hRes = await fetch(`${horizonUrl}/transactions/${txHash}`, {
+          signal: AbortSignal.timeout(8_000),
+          cache: 'no-store',
+        });
+        if (hRes.ok) {
+          const hTx = (await hRes.json()) as {
+            successful?: boolean;
+            ledger?: number;
+            ledger_attr?: number;
+          };
+          if (hTx.successful === true) {
+            stellarConfirmed = true;
+            stellarStatus = 'SUCCESS';
+            ledger = hTx.ledger ?? hTx.ledger_attr ?? null;
+          } else if (hTx.successful === false) {
+            stellarConfirmed = false;
+            stellarStatus = 'FAILED';
+            ledger = hTx.ledger ?? hTx.ledger_attr ?? null;
+          }
+        }
+      } catch {
+        /* keep RPC NOT_FOUND if Horizon is unreachable */
+      }
+    }
+
     const explorerUrl = isMainnet
       ? `https://stellar.expert/explorer/public/tx/${txHash}`
       : `https://stellar.expert/explorer/testnet/tx/${txHash}`;
@@ -141,7 +174,7 @@ export async function GET(req: Request) {
       ok: true,
       network: isMainnet ? 'mainnet' : 'testnet',
       txHash,
-      stellarStatus: tx.status,
+      stellarStatus,
       stellarConfirmed,
       ledger,
       explorerUrl,
@@ -150,7 +183,7 @@ export async function GET(req: Request) {
         {
           id: 'stellar_burn',
           label: 'Stellar Burn & Share-Floor Intent Confirmed On-Chain',
-          status: stellarConfirmed ? 'done' : tx.status === rpc.Api.GetTransactionStatus.FAILED ? 'failed' : 'pending',
+          status: stellarConfirmed ? 'done' : stellarStatus === 'FAILED' ? 'failed' : 'pending',
         },
         {
           id: 'circle_attest',

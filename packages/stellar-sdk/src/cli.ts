@@ -33,9 +33,11 @@ Parallax Protocol CLI (@parallaxtoken/stellar-sdk)
 Non-custodial tokenized US stocks from Stellar Mainnet (USDC & XLM)
 
 Commands:
-  parallax quote  --ticker NVDA --amount 5 [--pay USDC|XLM]   Live cross-chain stock quote + fees
-  parallax guard  --ticker NVDA                               3-source Multi-Oracle Median Price Guard
-  parallax status --tx <64-char-stellar-hash>                 Track Stellar burn -> Circle CCTP V2 -> Base mint
+  parallax quote   --ticker NVDA --amount 5 [--pay USDC|XLM]  Live cross-chain stock quote + fees
+  parallax reverse --ticker NVDA --shares 0.05 [--source base|solana]  Reverse Stock -> Native Stellar XLM quote
+  parallax batch   --prompt "Send 5 USDC of NVDA to 0x... and 10 XLM to G..."  Agentic multi-account payout planner
+  parallax guard   --ticker NVDA                              3-source Multi-Oracle Median Price Guard
+  parallax status  --tx <64-char-stellar-hash>                Track Stellar burn -> Circle CCTP V2 -> Base mint
   parallax verify                                             Verify live Mainnet contracts & NVDAc delivery receipt
 `);
 }
@@ -91,6 +93,62 @@ async function main(): Promise<void> {
       );
     }
     console.log(`\nExecute in browser: ${DEFAULT_BASE_URL}/app/t/${ticker}\n`);
+    return;
+  }
+
+  if (cmd === 'reverse') {
+    const ticker = (getArg(args, '--ticker', 'NVDA') || 'NVDA').toUpperCase();
+    const shares = getArg(args, '--shares', '0.05') || '0.05';
+    const source = (getArg(args, '--source', 'base') || 'base').toLowerCase();
+    const data = await fetchJson<{
+      ticker: string;
+      shares: number;
+      stockSymbol: string;
+      sourceChain: string;
+      usdcOutGross: number;
+      cctpBridgeFeeUsd: number;
+      netUsdcOnStellar: number;
+      estimatedXlmOut: number;
+      recommendedMinXlmOut: number;
+      steps: string[];
+    }>(
+      `${DEFAULT_BASE_URL}/api/cctp/reverse-quote?ticker=${encodeURIComponent(ticker)}&shares=${encodeURIComponent(shares)}&sourceChain=${encodeURIComponent(source)}`
+    );
+    console.log(`\nParallax Reverse Off-Ramp — ${data.shares} ${data.stockSymbol} (${data.sourceChain.toUpperCase()}) -> Native XLM`);
+    console.log(`Gross Exit: $${data.usdcOutGross.toFixed(4)} USDC | CCTP Fee: $${data.cctpBridgeFeeUsd.toFixed(2)} | Net Stellar USDC: $${data.netUsdcOnStellar.toFixed(4)}`);
+    console.log(`Estimated Native XLM Received: ${data.estimatedXlmOut.toFixed(2)} XLM (2% min floor: ${data.recommendedMinXlmOut.toFixed(2)} XLM)`);
+    for (const s of data.steps) console.log(`  ${s}`);
+    console.log('');
+    return;
+  }
+
+  if (cmd === 'batch') {
+    const prompt = getArg(args, '--prompt');
+    if (!prompt) {
+      throw new Error('Provide a multi-recipient instruction via --prompt "Send 5 USDC of NVDA to 0x... and 10 XLM to G..."');
+    }
+    const res = await fetch(`${DEFAULT_BASE_URL}/api/agent/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ prompt }),
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      policyVerdict?: string;
+      totalUsdc?: number;
+      legCount?: number;
+      violations?: string[];
+      legs?: Array<{ index: number; chain: string; recipient: string; amount: number; payAsset: string; ticker: string; usdcValue: number }>;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    console.log(`\nParallax Agentic Multi-Account Batch Plan`);
+    console.log(`Verdict: ${data.policyVerdict} | Recipients: ${data.legCount} | Total: $${data.totalUsdc?.toFixed(2)} USDC`);
+    for (const l of data.legs ?? []) {
+      console.log(`  #${l.index} [${l.chain.toUpperCase().padEnd(7)}] ${l.recipient.slice(0, 12)}... <- ${l.amount} ${l.payAsset} (${l.ticker}, $${l.usdcValue.toFixed(2)})`);
+    }
+    for (const v of data.violations ?? []) console.log(`  [VIOLATION] ${v}`);
+    console.log('');
     return;
   }
 

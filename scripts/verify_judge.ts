@@ -39,7 +39,7 @@ async function main() {
     }
     const tnCount = Object.keys(testnet.contracts || {}).length;
     pass(`Testnet manifest loaded (${tnCount} contract entries)`);
-    for (const key of ['parallaxP30Oracle', 'parallaxDepositRouter', 'parallaxAgentPolicy']) {
+    for (const key of ['parallaxP30Oracle', 'parallaxDepositRouter', 'parallaxAgentPolicy', 'parallaxP30Router']) {
       const id = testnet.contracts?.[key]?.contractId;
       if (id?.startsWith('C')) {
         pass(`Testnet Protocol 30 ${key}: ${id}`);
@@ -122,12 +122,60 @@ async function main() {
     fail(`Live /api/oracle/guard failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
+  // 5b. Verify Zebra-Style Bridge, Reverse Stock -> XLM, and Agent Multi-Account Batch APIs
+  try {
+    const bq = await checkJson<{ ok: boolean; estimatedReceiveAmount: number; receiveSymbol: string }>(
+      `${API_BASE}/api/orbit/bridge-quote?payAsset=XLM&amount=40&destChain=base&destAsset=NVDA`
+    );
+    if (bq.ok && bq.estimatedReceiveAmount > 0) {
+      pass(`Live Zebra Bridge Quote (40 XLM -> Base ${bq.receiveSymbol}): ${bq.estimatedReceiveAmount.toFixed(5)} ${bq.receiveSymbol}`);
+    } else {
+      fail('Zebra bridge quote failed');
+    }
+  } catch (e) {
+    fail(`Live /api/orbit/bridge-quote failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  try {
+    const rq = await checkJson<{ ok: boolean; estimatedXlmOut: number; stockSymbol: string }>(
+      `${API_BASE}/api/cctp/reverse-quote?ticker=NVDA&shares=0.05&sourceChain=base`
+    );
+    if (rq.ok && rq.estimatedXlmOut > 0) {
+      pass(`Live Reverse Off-Ramp (0.05 ${rq.stockSymbol} -> XLM): ${rq.estimatedXlmOut.toFixed(2)} XLM`);
+    } else {
+      fail('Reverse stock-to-XLM quote failed');
+    }
+  } catch (e) {
+    fail(`Live /api/cctp/reverse-quote failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/api/agent/batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt:
+          'Send 5 USDC of NVDA to 0x7BA41Dd2041AC7eb115bBaF48184C8d35a06F4B1 and 4 USDC to GAUE4N72VRMLJQ6Q2UVM3WO3NG7RUUIJQP66BHGTERQG2M6W2OZAYANK and 10 XLM to GDRDVM5UVXUY4YFUHE66RAQNTUHEEG2F5DWV2Z2MKPZASFKBTS2RGO3X',
+      }),
+      signal: AbortSignal.timeout(12_000),
+    });
+    const bp = (await res.json()) as { ok: boolean; policyVerdict: string; legCount: number; totalUsdc: number };
+    if (res.ok && bp.ok && bp.policyVerdict === 'APPROVED' && bp.legCount === 3) {
+      pass(`Live Agent Multi-Account Batch (${bp.legCount} accounts, $${bp.totalUsdc.toFixed(2)} USDC): ${bp.policyVerdict}`);
+    } else {
+      fail(`Agent batch check failed: ${JSON.stringify(bp)}`);
+    }
+  } catch (e) {
+    fail(`Live /api/agent/batch failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
   // 6. Verify Compiled Protocol 30 WASM Size Gate (<= 128 KB) & SHA-256 Reproducibility
   const wasmDir = join(ROOT, 'contracts/soroban/target/wasm32v1-none/release');
   const expectedWasms = [
     'parallax_oracle.wasm',
     'parallax_deposit_router.wasm',
     'parallax_agent_policy.wasm',
+    'parallax_router.wasm',
     'parallax_cctp_entry.wasm',
   ];
   for (const file of expectedWasms) {
