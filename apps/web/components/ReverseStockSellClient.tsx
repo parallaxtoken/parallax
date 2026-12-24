@@ -7,15 +7,14 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
-  RefreshCw,
-  Sparkles,
   Wallet,
 } from 'lucide-react';
 import {
   BASE_VERIFIED_STOCKS,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { isMainnetMode } from '@/lib/stellarWallet';
+import { StrKey } from '@stellar/stellar-sdk';
+import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
 import { useStellarWallet } from './StellarWalletProvider';
 
 interface ReverseQuoteResponse {
@@ -48,20 +47,15 @@ export function ReverseStockSellClient({
   ticker: FlagshipStockTicker;
   compact?: boolean;
 }) {
-  const {
-    wallet,
-    balances,
-    busy: walletBusy,
-    statusMsg: walletStatusMsg,
-    error: walletError,
-    clearError: clearWalletError,
-    connectFreighter,
-    connectInstantWallet,
-    disconnect,
-    refreshBalances,
-  } = useStellarWallet();
+  // Optional convenience: if Stellar wallet is already connected in header, pre-fill recipient
+  const { wallet: headerStellarWallet } = useStellarWallet();
 
   const [sourceChain, setSourceChain] = useState<'base' | 'solana'>('base');
+  const [evmAddress, setEvmAddress] = useState<string | null>(null);
+  const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
+  const [connectingWallet, setConnectingWallet] = useState(false);
+
+  const [stellarRecipient, setStellarRecipient] = useState('');
   const [receiveAsset, setReceiveAsset] = useState<'USDC' | 'XLM'>('USDC');
   const [shares, setShares] = useState('0.05');
   const [minReceiveStr, setMinReceiveStr] = useState('');
@@ -71,13 +65,24 @@ export function ReverseStockSellClient({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [evmAddress, setEvmAddress] = useState<string | null>(null);
   const [executing, setExecuting] = useState(false);
   const [execStatus, setExecStatus] = useState<string | null>(null);
   const [burnTxHash, setBurnTxHash] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (headerStellarWallet?.publicKey && !stellarRecipient) {
+      setStellarRecipient(headerStellarWallet.publicKey);
+    }
+  }, [headerStellarWallet?.publicKey, stellarRecipient]);
+
+  const trimmedRecipient = stellarRecipient.trim();
+  const recipientValid =
+    trimmedRecipient.length === 0 ? null : StrKey.isValidEd25519PublicKey(trimmedRecipient);
+
   const validShares = Number(shares);
   const stockLabel = sourceChain === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker}x`;
+  const activeSourceAddress = sourceChain === 'base' ? evmAddress : solanaAddress;
+
   const estimatedReceive = quote
     ? receiveAsset === 'USDC'
       ? quote.netUsdcOnStellar
@@ -105,7 +110,7 @@ export function ReverseStockSellClient({
         shares: String(validShares),
         sourceChain,
       });
-      if (wallet?.publicKey) qs.set('stellarRecipient', wallet.publicKey);
+      if (trimmedRecipient) qs.set('stellarRecipient', trimmedRecipient);
       const res = await fetch(`/api/cctp/reverse-quote?${qs.toString()}`, { cache: 'no-store' });
       const data = (await res.json()) as ReverseQuoteResponse;
       if (!data.ok) {
@@ -126,21 +131,34 @@ export function ReverseStockSellClient({
     }, 250);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticker, shares, sourceChain, wallet?.publicKey]);
+  }, [ticker, shares, sourceChain, trimmedRecipient]);
 
-  async function handleConnectBaseWallet() {
+  async function handleConnectSourceWallet() {
     setError(null);
-    const eth = (window as unknown as { ethereum?: Eip1193Provider }).ethereum;
-    if (!eth) {
-      setError('Install MetaMask, Rabby, or Coinbase Wallet on Base Mainnet to sell.');
-      return;
-    }
+    setConnectingWallet(true);
     try {
-      const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[];
-      if (accounts?.[0]) setEvmAddress(accounts[0]);
+      if (sourceChain === 'base') {
+        const eth = (window as unknown as { ethereum?: Eip1193Provider }).ethereum;
+        if (!eth) {
+          throw new Error('Install MetaMask, Rabby, or Coinbase Wallet to connect on Base.');
+        }
+        const accounts = (await eth.request({ method: 'eth_requestAccounts' })) as string[];
+        if (!accounts?.[0]) throw new Error('No Base wallet account selected.');
+        setEvmAddress(accounts[0]);
+      } else {
+        const pub = await connectSolanaWalletAddress();
+        setSolanaAddress(pub);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not connect Base wallet.');
+      setError(e instanceof Error ? e.message : 'Could not connect wallet.');
+    } finally {
+      setConnectingWallet(false);
     }
+  }
+
+  function handleDisconnectSourceWallet() {
+    if (sourceChain === 'base') setEvmAddress(null);
+    else setSolanaAddress(null);
   }
 
   async function executeBaseSell() {
@@ -148,8 +166,8 @@ export function ReverseStockSellClient({
     setExecStatus(null);
     setBurnTxHash(null);
 
-    if (!wallet) {
-      setError('Connect your Stellar wallet above to receive your proceeds.');
+    if (!recipientValid) {
+      setError('Enter a valid Stellar recipient wallet address (starts with G…).');
       return;
     }
 
@@ -183,7 +201,7 @@ export function ReverseStockSellClient({
           ticker,
           shares: validShares,
           senderEvmAddress: sender,
-          stellarRecipient: wallet.publicKey,
+          stellarRecipient: trimmedRecipient,
         }),
       });
       const built = (await buildRes.json()) as {
@@ -208,8 +226,8 @@ export function ReverseStockSellClient({
       setBurnTxHash(lastHash);
       setExecStatus(
         receiveAsset === 'XLM'
-          ? `Burn submitted! Circle CCTP V2 delivers USDC to ${wallet.publicKey.slice(0, 6)}… for SDEX → XLM conversion.`
-          : `Burn submitted! Circle CCTP V2 delivers native USDC directly to ${wallet.publicKey.slice(0, 6)}….`
+          ? `Burn submitted! Circle CCTP V2 delivers USDC to ${trimmedRecipient.slice(0, 6)}… for SDEX → XLM conversion.`
+          : `Burn submitted! Circle CCTP V2 delivers native USDC directly to ${trimmedRecipient.slice(0, 6)}….`
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Sell failed or was cancelled.');
@@ -220,92 +238,40 @@ export function ReverseStockSellClient({
 
   return (
     <div className={compact ? 'mt-4 space-y-4' : 'space-y-4'}>
-      {/* Stellar Wallet Bar — exact match to Buy section */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          {wallet ? (
-            <>
-              <span className="flex-1 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
-                {wallet.publicKey.slice(0, 5)}…{wallet.publicKey.slice(-4)} · {balances.xlm.toFixed(0)} XLM ·{' '}
-                {balances.usdc.toFixed(1)} USDC
-              </span>
-              <button
-                type="button"
-                onClick={() => void refreshBalances(wallet.publicKey)}
-                className="grid size-8 shrink-0 place-items-center rounded-xl border border-rule bg-paper text-graphite hover:text-ink"
-                title="Refresh balances"
-              >
-                <RefreshCw className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={disconnect}
-                className="text-[11px] text-graphite hover:text-gross"
-              >
-                Disconnect
-              </button>
-            </>
-          ) : (
-            <div className="grid w-full grid-cols-2 gap-2">
-              {!isMainnetMode() && (
-                <button
-                  type="button"
-                  disabled={walletBusy}
-                  onClick={() => {
-                    clearWalletError();
-                    void connectInstantWallet();
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-net px-3 py-2.5 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
-                >
-                  {walletBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                  <span>{walletBusy ? 'Setting up…' : 'Instant Wallet'}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={walletBusy}
-                onClick={() => {
-                  clearWalletError();
-                  void connectFreighter();
-                }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink hover:border-net disabled:opacity-50 ${
-                  isMainnetMode() ? 'col-span-2' : ''
-                }`}
-              >
-                <Wallet className="size-3.5" />
-                <span>Connect Freighter</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {walletBusy && walletStatusMsg && (
-          <p className="text-[11px] text-net">{walletStatusMsg}</p>
-        )}
-
-        {walletError && (
-          <div className="rounded-xl border border-gross/30 bg-gross/10 p-2.5 text-[11px] text-gross">
-            {walletError}
-          </div>
+      {/* Source Wallet Bar (Base EVM / Solana Phantom) — mirrors Buy's top wallet bar */}
+      <div className="flex flex-wrap items-center gap-2">
+        {activeSourceAddress ? (
+          <>
+            <span className="flex-1 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
+              {sourceChain === 'base' ? 'Base' : 'Solana'} · {activeSourceAddress.slice(0, 6)}…
+              {activeSourceAddress.slice(-4)}
+            </span>
+            <button
+              type="button"
+              onClick={handleDisconnectSourceWallet}
+              className="text-[11px] text-graphite hover:text-gross"
+            >
+              Disconnect
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            disabled={connectingWallet}
+            onClick={() => void handleConnectSourceWallet()}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink hover:border-net disabled:opacity-50"
+          >
+            {connectingWallet ? <Loader2 className="size-3.5 animate-spin" /> : <Wallet className="size-3.5" />}
+            <span>{sourceChain === 'base' ? 'Connect Base Wallet' : 'Connect Solana Wallet'}</span>
+          </button>
         )}
       </div>
 
-      {/* Source Network — mirrors Destination Network cards in Buy */}
+      {/* Source Network — Base / Solana */}
       <div>
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <label className="block text-xs font-semibold uppercase tracking-wider text-graphite">
-            Source Network
-          </label>
-          {sourceChain === 'base' && (
-            <button
-              type="button"
-              onClick={() => void handleConnectBaseWallet()}
-              className="text-[11px] font-semibold text-net hover:underline"
-            >
-              {evmAddress ? `Base: ${evmAddress.slice(0, 6)}…${evmAddress.slice(-4)}` : 'Connect Base Wallet'}
-            </button>
-          )}
-        </div>
+        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
+          Source Network
+        </label>
         <div className="grid grid-cols-2 gap-2">
           {(
             [
@@ -341,7 +307,39 @@ export function ReverseStockSellClient({
         </div>
       </div>
 
-      {/* Receive on Stellar (USDC | XLM) + Sell Amount — exact mirror of Buy */}
+      {/* Recipient Stellar Wallet Address */}
+      <div>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label className="block text-xs font-semibold uppercase tracking-wider text-graphite">
+            Recipient Wallet Address (Stellar G…)
+          </label>
+          {headerStellarWallet?.publicKey && trimmedRecipient !== headerStellarWallet.publicKey && (
+            <button
+              type="button"
+              onClick={() => setStellarRecipient(headerStellarWallet.publicKey)}
+              className="text-[11px] font-semibold text-net hover:underline"
+            >
+              Use connected
+            </button>
+          )}
+        </div>
+        <input
+          type="text"
+          value={stellarRecipient}
+          onChange={(e) => setStellarRecipient(e.target.value)}
+          placeholder="G... (Stellar address to receive USDC or XLM)"
+          className="w-full rounded-xl border border-rule bg-paper px-3 py-2.5 font-mono text-xs text-ink outline-none focus:border-net"
+        />
+        {recipientValid !== null && (
+          <p className={`mt-1 text-[11px] ${recipientValid ? 'text-net' : 'text-gross'}`}>
+            {recipientValid
+              ? `✓ Valid Stellar address (${trimmedRecipient.slice(0, 6)}…${trimmedRecipient.slice(-4)})`
+              : '✗ Invalid Stellar address — expected a G… public key (56 chars)'}
+          </p>
+        )}
+      </div>
+
+      {/* Receive Asset (USDC | XLM) + Sell Amount */}
       <div className="grid grid-cols-2 gap-2">
         <div>
           <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
@@ -392,7 +390,7 @@ export function ReverseStockSellClient({
         </p>
       )}
 
-      {/* Min Receive Slippage Floor — mirrors Min Shares in Buy */}
+      {/* Min Receive Slippage Floor */}
       <div>
         <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
           Min {receiveAsset} Received
@@ -410,19 +408,13 @@ export function ReverseStockSellClient({
         />
       </div>
 
-      {/* Live Quote Summary — exact mirror of Buy summary box */}
+      {/* Live Quote Summary */}
       <div className="rounded-xl border border-rule bg-paper p-3 space-y-1.5 text-xs">
         <div className="flex items-center justify-between">
           <span className="text-graphite">You sell</span>
           <span className="num font-mono font-medium text-ink">
             {validShares > 0 ? `${validShares} ${stockLabel}` : '–'}
             {quote ? ` (≈ $${quote.usdcOutGross.toFixed(2)})` : ''}
-          </span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-graphite">Receiving wallet</span>
-          <span className="font-mono text-ink">
-            {wallet ? `${wallet.publicKey.slice(0, 5)}…${wallet.publicKey.slice(-4)}` : 'Connect Stellar'}
           </span>
         </div>
         <div className="flex items-center justify-between">
@@ -473,7 +465,7 @@ export function ReverseStockSellClient({
       {sourceChain === 'base' ? (
         <button
           type="button"
-          disabled={executing || !wallet || !Number.isFinite(validShares) || validShares <= 0}
+          disabled={executing || !recipientValid || !Number.isFinite(validShares) || validShares <= 0}
           onClick={() => void executeBaseSell()}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
         >
