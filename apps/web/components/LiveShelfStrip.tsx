@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { getShelf, type ShelfView } from '@/lib/server/shelf';
-import { SessionBadge } from './SessionBadge';
 import { ShelfTable } from './ShelfTable';
 
 async function safe(t: string): Promise<ShelfView | null> {
@@ -21,7 +20,6 @@ export async function LiveShelfStrip() {
           <article key={s.ticker} className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]">
             <header className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-2xl font-semibold">{s.ticker}</h3>
-              <SessionBadge session={s.session.session} ageSec={s.session.referenceAgeSec} />
             </header>
             <ShelfTable shelf={s} compact />
             <Link href={`/app/t/${s.ticker}`} className="mt-3 inline-block text-sm underline underline-offset-4">Open {s.ticker}</Link>

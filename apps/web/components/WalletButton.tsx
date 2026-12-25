@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ExternalLink, Globe, Loader2, Power, RefreshCw, Sparkles, Wallet } from 'lucide-react';
+import { Bot, ExternalLink, Loader2, Power, RefreshCw, Sparkles, Wallet } from 'lucide-react';
 import { useStellarWallet } from './StellarWalletProvider';
 import { isMainnetMode } from '@/lib/stellarWallet';
 
@@ -125,8 +125,8 @@ export function WalletButton() {
               onClick={() => setMenuOpen(false)}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-net/30 bg-net/10 px-3 py-2 text-xs font-semibold text-net transition hover:bg-net/15"
             >
-              <Globe className="size-3.5" />
-              <span>Orbit Hub (Stocks, USDC &amp; Agents)</span>
+              <Bot className="size-3.5" />
+              <span>Parallax Agent</span>
             </Link>
 
             <p className="text-[11px] leading-snug text-graphite">

@@ -13,7 +13,7 @@ const NAV_ITEMS: Array<{ label: string; href: string; external?: boolean }> = [
   { label: 'Home', href: '/' },
   { label: 'Shelf', href: '/app' },
   { label: 'Swap', href: '/app/swap' },
-  { label: 'Orbit Hub', href: '/app/orbit' },
+  { label: 'Agent', href: '/app/orbit' },
   { label: 'Docs', href: '/docs' },
 ];
 
