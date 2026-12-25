@@ -125,6 +125,8 @@ interface BridgeQuote {
   xlmPriceUsd: number;
   grossUsd: number;
   totalFeeUsd: number;
+  forwardFeeUsd?: number;
+  minUsdcRequired?: number;
   netUsdcBridged: number;
   estimatedReceiveAmount: number;
   estimatedSeconds: number;
@@ -736,8 +738,12 @@ export function StablecoinSwapClient() {
         usdcStroopsToSpend = (rawStroops / 10n) * 10n;
       }
 
-      if (usdcStroopsToSpend < 10_000_000n) {
-        throw new Error('Minimum cross-chain USDC swap is $1.00 USDC.');
+      const minRequiredUsd = toChain === 'solana' ? 1.7 : 1.0;
+      const minRequiredStroops = BigInt(Math.round(minRequiredUsd * 1e7));
+      if (usdcStroopsToSpend < minRequiredStroops) {
+        throw new Error(
+          `Minimum Stellar → ${CHAIN_LABELS[toChain]} USDC swap is $${minRequiredUsd.toFixed(2)} USDC (covers Circle CCTP V2 forward fee).`
+        );
       }
 
       const spec = DESTINATION_NETWORKS[toChain];
@@ -783,7 +789,12 @@ export function StablecoinSwapClient() {
             : encodeEvmRecipient32(recipient.trim());
 
       const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
-      const forwardFeeStroops = BigInt(Math.round((spec.estimatedForwardFeeUsd || 0.05) * 1e7));
+      // Use live Circle Iris forwardFee with safe headroom ($0.08 Base/BSC, $0.14 Solana) so forwarding never stalls!
+      const liveForwardUsd = Math.max(
+        toChain === 'solana' ? 0.14 : 0.08,
+        quote?.forwardFeeUsd ?? (toChain === 'solana' ? 0.14 : 0.08)
+      );
+      const forwardFeeStroops = BigInt(Math.round(liveForwardUsd * 1e7));
       const maxWrapperFeeStroops = BigInt(Math.max(5_000_000, Math.round(((quote?.totalFeeUsd ?? 0.5) + 0.5) * 1e7)));
 
       setStatusMsg(`Confirm USDC bridge to ${CHAIN_LABELS[toChain]} in Freighter…`);

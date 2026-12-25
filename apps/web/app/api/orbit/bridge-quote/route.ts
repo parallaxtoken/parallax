@@ -77,9 +77,32 @@ const CHAIN_META: Record<
   },
 };
 
-const PYTH_XLM_FEED_ID = 'b7a8eba68a997cd0210c2e1e4ee811ad2d174b3611c22d9ebf16f4cb7e9ba850';
+const STELLAR_IRIS_BASE = STELLAR_MAINNET_CCTP.irisApiBase;
+
+async function fetchLiveIrisForwardFeeUsd(destDomain: number, fallbackUsd: number): Promise<number> {
+  if (destDomain === CCTP_DOMAIN.stellar) return 0;
+  try {
+    const res = await fetch(
+      `${STELLAR_IRIS_BASE}/v2/burn/USDC/fees/${CCTP_DOMAIN.stellar}/${destDomain}?forward=true`,
+      { signal: AbortSignal.timeout(5_000), cache: 'no-store' }
+    );
+    if (res.ok) {
+      const rows = (await res.json()) as Array<{ forwardFee?: { high?: number } }>;
+      const high = rows?.[0]?.forwardFee?.high;
+      if (typeof high === 'number' && high > 0) {
+        // Add +20% headroom on Circle maxFee (Circle only deducts actual executed gas fee, never unused cap)
+        const buffered = Math.ceil((high / 1_000_000) * 1.2 * 1000) / 1000;
+        return Math.max(fallbackUsd, buffered);
+      }
+    }
+  } catch {
+    /* use safe fallback */
+  }
+  return fallbackUsd;
+}
 
 async function fetchLiveXlmUsd(): Promise<number> {
+  const PYTH_XLM_FEED_ID = 'b7a8eba68a997cd0210c2e1e4ee811ad2d174b3611c22d9ebf16f4cb7e9ba850';
   // 1. Primary: Stellar Mainnet Horizon SDEX live orderbook rate (100 XLM -> Circle USDC)
   try {
     const res = await fetch(
@@ -201,12 +224,16 @@ export async function GET(req: Request) {
 
   const meta = CHAIN_META[destChainRaw];
   const isStock = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(destAssetRaw);
-  const xlmPriceUsd = await fetchLiveXlmUsd();
-  const stockPriceUsd = isStock ? await fetchStockUsd(destAssetRaw as FlagshipStockTicker) : null;
+  const safeBaseFeeFallback = destChainRaw === 'solana' ? 0.14 : destChainRaw === 'stellar' ? 0 : 0.08;
+  const [xlmPriceUsd, stockPriceUsd, liveForwardFeeUsd] = await Promise.all([
+    fetchLiveXlmUsd(),
+    isStock ? fetchStockUsd(destAssetRaw as FlagshipStockTicker) : Promise.resolve(null),
+    fetchLiveIrisForwardFeeUsd(meta.cctpDomain, safeBaseFeeFallback),
+  ]);
 
   const grossUsd = payAsset === 'XLM' ? amount * xlmPriceUsd : amount;
   const pctFee = destChainRaw === 'stellar' ? 0 : grossUsd * 0.001;
-  const totalFeeUsd = destChainRaw === 'stellar' ? 0 : Math.max(pctFee, 0.1, meta.forwardFeeUsd);
+  const totalFeeUsd = destChainRaw === 'stellar' ? 0 : Math.max(pctFee, 0.1, liveForwardFeeUsd);
   const netUsdc = Math.max(0, Math.floor((grossUsd - totalFeeUsd) * 1_000_000) / 1_000_000);
 
   let estimatedReceiveAmount = netUsdc;
@@ -248,7 +275,8 @@ export async function GET(req: Request) {
     xlmPriceUsd: Number(xlmPriceUsd.toFixed(5)),
     grossUsd: Number(grossUsd.toFixed(4)),
     totalFeeUsd: Number(totalFeeUsd.toFixed(4)),
-    forwardFeeUsd: meta.forwardFeeUsd,
+    forwardFeeUsd: liveForwardFeeUsd,
+    minUsdcRequired: destChainRaw === 'solana' ? 1.7 : destChainRaw === 'stellar' ? 0.1 : 1.0,
     netUsdcBridged: netUsdc,
     destChain: destChainRaw,
     destChainLabel: meta.label,

@@ -250,7 +250,8 @@ async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | 
     const rows = (await res.json()) as Array<{ forwardFee?: { high?: number } }>;
     const high = rows?.[0]?.forwardFee?.high;
     if (typeof high === 'number' && high > 0) {
-      return high / 1_000_000;
+      // +20% maxFee headroom so Circle gas spikes never stall forwarding (unused cap is refunded automatically)
+      return Math.ceil((high / 1_000_000) * 1.2 * 1000) / 1000;
     }
   } catch {
     return null;
