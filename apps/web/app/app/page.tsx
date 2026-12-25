@@ -1,6 +1,7 @@
 import { PublicRwaClient } from '@parallax/binance';
 import { CORE_TICKERS, TICKERS, wrappersFor } from '@parallax/registry';
 import { ShelfBrowser, type ShelfRowData } from '@/components/ShelfBrowser';
+import { ScrollReveal } from '@/components/Motion';
 import { getShelf } from '@/lib/server/shelf';
 
 export const revalidate = 30;
@@ -60,24 +61,26 @@ export default async function ShelfPage() {
 
   return (
     <div className="mx-auto w-[min(1180px,calc(100%-24px))] py-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="font-mono text-xs uppercase tracking-widest text-graphite">{rows.length} stocks</p>
-          <h1 className="h2 mt-1">The Shelf</h1>
+      <ScrollReveal immediate y={14}>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="font-mono text-xs uppercase tracking-widest text-graphite">{rows.length} stocks</p>
+            <h1 className="h2 mt-1">The Shelf</h1>
+          </div>
+          <div
+            aria-label="Stock wrapper issuer colors"
+            className="flex flex-wrap items-center gap-3 rounded-xl border border-rule bg-paper-3 px-3.5 py-2 text-xs text-graphite"
+          >
+            <span className="font-mono text-[11px] uppercase tracking-wider text-graphite">Issuers:</span>
+            {ISSUER_LEGEND.map((item) => (
+              <span key={item.key} className="inline-flex items-center gap-1.5 font-medium text-ink">
+                <span className={`size-2.5 rounded-[3px] ${item.chip}`} />
+                <span>{item.label}</span>
+              </span>
+            ))}
+          </div>
         </div>
-        <div
-          aria-label="Stock wrapper issuer colors"
-          className="flex flex-wrap items-center gap-3 rounded-xl border border-rule bg-paper-3 px-3.5 py-2 text-xs text-graphite"
-        >
-          <span className="font-mono text-[11px] uppercase tracking-wider text-graphite">Issuers:</span>
-          {ISSUER_LEGEND.map((item) => (
-            <span key={item.key} className="inline-flex items-center gap-1.5 font-medium text-ink">
-              <span className={`size-2.5 rounded-[3px] ${item.chip}`} />
-              <span>{item.label}</span>
-            </span>
-          ))}
-        </div>
-      </div>
+      </ScrollReveal>
       <div className="mt-6"><ShelfBrowser rows={rows} concepts={concepts} /></div>
     </div>
   );

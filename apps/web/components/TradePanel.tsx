@@ -1,6 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import gsap from 'gsap';
+import { useGSAP } from '@gsap/react';
+
+if (typeof window !== 'undefined') {
+  gsap.registerPlugin(useGSAP);
+}
 import { requestAccess, signTransaction } from '@stellar/freighter-api';
 import {
   Address,
@@ -27,6 +33,27 @@ export function TradePanel({ ticker }: { ticker: string; bookDeployed?: boolean 
   const [tol] = useState(50);
   const [floor] = useState('0.50');
   const isFlagship = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(ticker.toUpperCase());
+  const panelBodyRef = useRef<HTMLDivElement>(null);
+  const hasMountedRef = useRef(false);
+
+  useGSAP(
+    () => {
+      if (!hasMountedRef.current) {
+        hasMountedRef.current = true;
+        return;
+      }
+      if (!panelBodyRef.current) return;
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.fromTo(
+          panelBodyRef.current,
+          { opacity: 0, y: 8 },
+          { opacity: 1, y: 0, duration: 0.28, ease: 'power2.out', clearProps: 'transform,opacity' },
+        );
+      });
+    },
+    { scope: panelBodyRef, dependencies: [panelTab] },
+  );
 
   const stellarBookId =
     process.env.NEXT_PUBLIC_STELLAR_BOOK_ID || STELLAR_TESTNET.parallaxBookContractId;
@@ -121,11 +148,13 @@ export function TradePanel({ ticker }: { ticker: string; bookDeployed?: boolean 
         )}
       </div>
 
-      {panelTab === 'buy' || !isFlagship ? (
-        <CrossChainBuyClient embeddedTicker={ticker} />
-      ) : (
-        <ReverseStockSellClient ticker={ticker.toUpperCase() as FlagshipStockTicker} compact />
-      )}
+      <div ref={panelBodyRef}>
+        {panelTab === 'buy' || !isFlagship ? (
+          <CrossChainBuyClient embeddedTicker={ticker} />
+        ) : (
+          <ReverseStockSellClient ticker={ticker.toUpperCase() as FlagshipStockTicker} compact />
+        )}
+      </div>
 
       {false && (
         <button type="button" onClick={() => void _prepareStandingOrder()}>

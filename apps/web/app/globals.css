@@ -38,6 +38,7 @@ body {
   font-size: 17px;
   line-height: 28px;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 220ms ease, color 220ms ease;
 }
 body::after {
   content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .06; mix-blend-mode: multiply;
@@ -74,4 +75,26 @@ html[data-edition="night"] body::after { mix-blend-mode: screen; opacity: .04; }
 .skeleton { background: linear-gradient(90deg, var(--color-paper-2), var(--color-paper-3), var(--color-paper-2)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; border-radius: 12px; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+@keyframes live-beacon {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(0 176 122 / 0.55); }
+  65% { box-shadow: 0 0 0 6px rgb(0 176 122 / 0); }
+}
+.live-beacon {
+  animation: live-beacon 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.card-interactive {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 220ms ease;
+}
+.card-interactive:hover {
+  transform: translateY(-2px);
+}
+
+button:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  button:not(:disabled):active, .card-interactive:hover { transform: none !important; }
+}

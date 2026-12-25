@@ -1,7 +1,13 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import gsap from 'gsap';
+import { useGSAP } from '@gsap/react';
+
+if (typeof window !== 'undefined') {
+  gsap.registerPlugin(useGSAP);
+}
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import {
   useAccount,
@@ -178,6 +184,45 @@ export function StablecoinSwapClient() {
   const [toAsset, setToAsset] = useState<SwapAsset>('USDC');
   const [amountStr, setAmountStr] = useState('25');
   const [exactBaseUsdcRaw, setExactBaseUsdcRaw] = useState<string | null>(null);
+  const swapRef = useRef<HTMLDivElement>(null);
+  const flipIconRef = useRef<HTMLSpanElement>(null);
+
+  const { contextSafe } = useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.from('[data-swap="card"]', {
+          y: 16,
+          opacity: 0,
+          duration: 0.5,
+          ease: 'power3.out',
+          clearProps: 'transform,opacity',
+        });
+      });
+    },
+    { scope: swapRef },
+  );
+
+  const animateFlip = contextSafe(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (flipIconRef.current) {
+      gsap.fromTo(
+        flipIconRef.current,
+        { rotation: 0 },
+        { rotation: 180, duration: 0.36, ease: 'power3.out', clearProps: 'transform' },
+      );
+    }
+    gsap.fromTo(
+      '[data-swap="from-box"]',
+      { y: 6 },
+      { y: 0, duration: 0.3, ease: 'power2.out', clearProps: 'transform' },
+    );
+    gsap.fromTo(
+      '[data-swap="to-box"]',
+      { y: -6 },
+      { y: 0, duration: 0.3, ease: 'power2.out', clearProps: 'transform' },
+    );
+  });
   const [recipient, setRecipient] = useState('');
   const [recipientCheck, setRecipientCheck] = useState<RecipientCheck | null>(null);
   const [checkingRecipient, setCheckingRecipient] = useState(false);
@@ -947,8 +992,8 @@ export function StablecoinSwapClient() {
       : `Swap ${fromAsset} → ${CHAIN_LABELS[toChain]} ${toAsset}`;
 
   return (
-    <div className="mx-auto w-[min(480px,calc(100%-24px))] py-12">
-      <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)] space-y-4">
+    <div ref={swapRef} className="mx-auto w-[min(480px,calc(100%-24px))] py-12">
+      <section data-swap="card" className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)] space-y-4">
         {/* Clean Xebra-style Header */}
         <div className="flex items-center justify-between gap-2">
           <h1 className="font-display text-2xl font-semibold tracking-tight text-ink">Swap</h1>
@@ -1034,7 +1079,7 @@ export function StablecoinSwapClient() {
         </div>
 
         {/* FROM CARD */}
-        <div className="rounded-2xl border border-rule bg-paper p-4 space-y-3">
+        <div data-swap="from-box" className="rounded-2xl border border-rule bg-paper p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-graphite">From</span>
             <div className="inline-flex rounded-lg border border-rule bg-paper-3 p-0.5 text-[11px] font-semibold">
@@ -1130,16 +1175,21 @@ export function StablecoinSwapClient() {
         <div className="-my-2 flex justify-center relative z-10">
           <button
             type="button"
-            onClick={handleFlip}
+            onClick={() => {
+              animateFlip();
+              handleFlip();
+            }}
             title="Flip swap direction"
             className="grid size-9 place-items-center rounded-full border border-rule bg-paper-3 text-ink shadow-sm transition hover:border-net hover:text-net"
           >
-            <ArrowDownUp className="size-4" />
+            <span ref={flipIconRef} className="inline-flex">
+              <ArrowDownUp className="size-4" />
+            </span>
           </button>
         </div>
 
         {/* TO CARD */}
-        <div className="rounded-2xl border border-rule bg-paper p-4 space-y-3">
+        <div data-swap="to-box" className="rounded-2xl border border-rule bg-paper p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-graphite">To</span>
             <div className="flex flex-wrap gap-1">

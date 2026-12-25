@@ -5,6 +5,7 @@ import { ShelfTable } from '@/components/ShelfTable';
 import { TradePanel } from '@/components/TradePanel';
 import { WeighingChart } from '@/components/WeighingChart';
 import { TickerIcon } from '@/components/TickerIcon';
+import { ScrollReveal } from '@/components/Motion';
 import { getShelf } from '@/lib/server/shelf';
 
 export const revalidate = 20;
@@ -27,31 +28,39 @@ export default async function TickerPage({ params }: { params: Promise<{ ticker:
 
   return (
     <div className="mx-auto w-[min(1180px,calc(100%-24px))] py-10">
-      <header className="flex flex-wrap items-center gap-4">
-        <TickerIcon src={m?.iconUrl ?? null} ticker={ticker} size={56} />
-        <div>
-          <h1 className="h2">{ticker}</h1>
-          <p className="text-graphite">{m?.companyName ?? 'Tokenized equity'}{m?.industry ? `, ${m.industry}` : ''}</p>
-        </div>
-      </header>
+      <ScrollReveal immediate y={14}>
+        <header className="flex flex-wrap items-center gap-4">
+          <TickerIcon src={m?.iconUrl ?? null} ticker={ticker} size={56} />
+          <div>
+            <h1 className="h2">{ticker}</h1>
+            <p className="text-graphite">{m?.companyName ?? 'Tokenized equity'}{m?.industry ? `, ${m.industry}` : ''}</p>
+          </div>
+        </header>
+      </ScrollReveal>
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[1.5fr_1fr]">
         <div>
-          <section aria-labelledby="shelf" className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]">
-            <h2 id="shelf" className="font-display text-xl font-semibold">Weighed in shares</h2>
-            {shelf ? <ShelfTable shelf={shelf} /> : <p className="mt-3 rounded-[14px] bg-gross/10 p-3 text-sm" role="alert">The shelf could not be read. A data source is unreachable; this is not an empty market.</p>}
-          </section>
+          <ScrollReveal immediate delay={0.06} y={18}>
+            <section aria-labelledby="shelf" className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]">
+              <h2 id="shelf" className="font-display text-xl font-semibold">Weighed in shares</h2>
+              {shelf ? <ShelfTable shelf={shelf} /> : <p className="mt-3 rounded-[14px] bg-gross/10 p-3 text-sm" role="alert">The shelf could not be read. A data source is unreachable; this is not an empty market.</p>}
+            </section>
+          </ScrollReveal>
         </div>
         <aside className="lg:sticky lg:top-24 lg:self-start">
-          <TradePanel ticker={ticker} bookDeployed={Boolean(process.env.NEXT_PUBLIC_PARALLAXBOOK)} />
+          <ScrollReveal immediate delay={0.12} y={18}>
+            <TradePanel ticker={ticker} bookDeployed={Boolean(process.env.NEXT_PUBLIC_PARALLAXBOOK)} />
+          </ScrollReveal>
         </aside>
       </div>
 
-      <section aria-labelledby="chart" className="mt-8 rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]">
-        <h2 id="chart" className="font-display text-xl font-semibold">The weighing chart</h2>
-        <p className="mb-3 text-sm text-graphite">USD per share for each wrapper, last 7 days, hourly.</p>
-        <WeighingChart ticker={ticker} />
-      </section>
+      <ScrollReveal y={22}>
+        <section aria-labelledby="chart" className="mt-8 rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]">
+          <h2 id="chart" className="font-display text-xl font-semibold">The weighing chart</h2>
+          <p className="mb-3 text-sm text-graphite">USD per share for each wrapper, last 7 days, hourly.</p>
+          <WeighingChart ticker={ticker} />
+        </section>
+      </ScrollReveal>
     </div>
   );
 }

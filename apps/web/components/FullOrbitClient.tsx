@@ -1,6 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { useGSAP } from '@gsap/react';
+
+if (typeof window !== 'undefined') {
+  gsap.registerPlugin(useGSAP);
+}
 import {
   Bot,
   ExternalLink,
@@ -48,6 +54,8 @@ interface AgentBatchResponse {
 export function FullOrbitClient() {
   const { wallet, connectFreighter } = useStellarWallet();
   const connectedStellar = wallet?.publicKey ?? null;
+  const scopeRef = useRef<HTMLElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   const [maxPerTx, setMaxPerTx] = useState('25');
   const [dailyCap, setDailyCap] = useState('100');
@@ -159,6 +167,40 @@ export function FullOrbitClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connectedStellar]);
 
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.from(scopeRef.current, {
+          y: 16,
+          opacity: 0,
+          duration: 0.5,
+          ease: 'power3.out',
+          clearProps: 'transform,opacity',
+        });
+      });
+    },
+    { scope: scopeRef },
+  );
+
+  useGSAP(
+    () => {
+      if (!batchPlan || !resultsRef.current) return;
+      const mm = gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        gsap.from('[data-agent-reveal]', {
+          y: 10,
+          opacity: 0,
+          duration: 0.36,
+          stagger: 0.05,
+          ease: 'power3.out',
+          clearProps: 'transform,opacity',
+        });
+      });
+    },
+    { scope: resultsRef, dependencies: [batchPlan] },
+  );
+
   function toggleAllowed(t: string) {
     setAllowedTickers((prev) =>
       prev.includes(t) ? (prev.length > 1 ? prev.filter((x) => x !== t) : prev) : [...prev, t]
@@ -166,7 +208,7 @@ export function FullOrbitClient() {
   }
 
   return (
-    <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
+    <section ref={scopeRef} className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
       <h2 className="font-display text-2xl font-semibold text-ink">
         Tell the Agent to Send to Multiple Accounts at Once
       </h2>
@@ -259,8 +301,9 @@ export function FullOrbitClient() {
       </div>
 
       {batchPlan && (
-        <div className="space-y-3">
+        <div ref={resultsRef} className="space-y-3">
           <div
+            data-agent-reveal
             className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${
               batchPlan.policyVerdict === 'APPROVED'
                 ? 'border-net/40 bg-net/10 text-ink'
@@ -304,7 +347,7 @@ export function FullOrbitClient() {
                 </thead>
                 <tbody className="divide-y divide-rule font-mono">
                   {batchPlan.legs.map((l) => (
-                    <tr key={`${l.index}-${l.recipient}`}>
+                    <tr key={`${l.index}-${l.recipient}`} data-agent-reveal>
                       <td className="px-3 py-2 text-graphite">{l.index}</td>
                       <td className="px-3 py-2 uppercase font-semibold text-net">{l.chain}</td>
                       <td className="px-3 py-2 text-ink">
