@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, Moon, Sun, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { WalletButton } from './WalletButton';
 import { EditionBanner } from './EditionBanner';
 
 const THEME_KEY = 'parallax_theme_v1';
@@ -117,7 +116,6 @@ export function Nav() {
             >
               {theme === 'day' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
-            <WalletButton />
             <button
               type="button"
               className="grid size-9 place-items-center rounded-[12px] bg-white/10 md:hidden"
