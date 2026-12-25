@@ -1,8 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
-import { Bot, ExternalLink, Loader2, Power, RefreshCw, Sparkles, Wallet } from 'lucide-react';
+import { ExternalLink, Loader2, Power, RefreshCw, Sparkles, Wallet } from 'lucide-react';
 import { useStellarWallet } from './StellarWalletProvider';
 import { isMainnetMode } from '@/lib/stellarWallet';
 
@@ -119,15 +118,6 @@ export function WalletButton() {
               <Wallet className="size-3.5" />
               <span>Connect Varial / Freighter</span>
             </button>
-
-            <Link
-              href="/app/orbit"
-              onClick={() => setMenuOpen(false)}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-net/30 bg-net/10 px-3 py-2 text-xs font-semibold text-net transition hover:bg-net/15"
-            >
-              <Bot className="size-3.5" />
-              <span>Parallax Agent</span>
-            </Link>
 
             <p className="text-[11px] leading-snug text-graphite">
               Supports Varial (formerly Freighter) on Stellar Mainnet for stocks, stablecoins, and multi-account payouts.
