@@ -47,12 +47,21 @@ pnpm dev
 
 ### Stellar Mainnet (Production)
 - **Live App:** `https://web-mu-rosy-80.vercel.app`
-- **Protocol 30 Lab UI:** `https://web-mu-rosy-80.vercel.app/app/orbit`
+- **Dedicated USDC/XLM Swap UI:** `https://web-mu-rosy-80.vercel.app/app/swap`
+- **Protocol 30 Orbit Hub UI:** `https://web-mu-rosy-80.vercel.app/app/orbit`
 - **`ParallaxCctpEntry`:** `CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`
 - **`ParallaxRouter`:** `CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`
 - **Base Mainnet `ParallaxCctpReceiver` (`8453`):** `0x341C73CbD8703F57394c62882F490265392d55eF`
 - **Base Mainnet `ParallaxBaseReverseRouter` v2 (`8453`, 1-Click Atomic Stock → Stellar CCTP V2 Router, Immutable / Pinned KyberSwap Router):** `0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`
-- **Verified End-to-End Real Stock (`NVDAc`) Mainnet Proof:**
+- **Verified End-to-End Two-Way Mainnet Round-Trip Proof (`20 XLM → 0.01623505 NVDAc → 2.287046 USDC → 19.0812 XLM`, 3m 45s):**
+  - Forward 1 — Stellar SDEX (`20.00 XLM → 2.3939 USDC`): `236c6e90d91b20f22bc2e9a39c8850abe55fcb856b58b0e7d9e0349b889a3a76` (Ledger `66173260`)
+  - Forward 2 — Stellar Burn (`2.3413 USDC`): `aa4645d675b81736871a3d8ba1f2e4d6faf55c390eb46a6dc666122b67889d56` (Ledger `66173264`)
+  - Forward 3 — Circle CCTP V2 Base Mint (`2.288629 USDC`): `0xf3fc5a7597f4b5a3739166313adb613aa579c6cea17f89baeeec2ce3674e276c`
+  - Forward 4 — Base Real Stock Auto-Delivery (`0.01623505 NVDAc` → `0x7BA4…F4B1`): `0x08e0486d631a522c3e3fcb1630bc60cb7b714132e50952cbdd98e38debe0d716`
+  - Reverse 5 — 1-Click `ParallaxBaseReverseRouter` v2 (`0.01623505 NVDAc → 2.287343 USDC` burned to `CctpForwarder`): `0x26b4d19d040b43c63a9d206e933331d7ae518935bc636053997dfa850672ffea`
+  - Reverse 6 — Zero-Popup Stellar `CctpForwarder::mint_and_forward` (`2.287046 USDC` → `GAUHMVC…IKH`): `19fb9e26606b0127a1608f94b52ae8cb4e9c9942988c7523dcbb955c77aa743d` (Ledger `66173299`)
+  - Reverse 7 — Stellar SDEX (`2.2848 USDC → 19.0812 XLM`): `9191caedad4438ff8b420f8c051824721a5e0397586d873c5f1d9396a507ab73` (Ledger `66173305`)
+- **Earlier Mainnet Stock Proof (`NVDAc`):**
   - Stellar Burn + SEP-53 Intent: `b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51` (Ledger `65855878`)
   - Circle CCTP V2 Base Mint: `0xc329c244b3c8f7c1008c477eb7b4f6d143f79ec16f3e931b09cd9d3706cd96be`
   - Base Mainnet Real Stock Auto-Swap (`0.00659544 NVDAc`): `0x5325df23e4a8867470c9f26b1c7c3bbf84b05142a88c1401b6d05c6d009dc5e5`

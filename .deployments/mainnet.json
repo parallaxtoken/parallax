@@ -74,6 +74,24 @@
       "status": "option_b_active_anchor_program_optional_later"
     }
   },
+  "verifiedMainnetRoundTrip": {
+    "recordedAt": "2026-12-25T00:19:18Z",
+    "elapsedSeconds": 225,
+    "ticker": "NVDA",
+    "baseSymbol": "NVDAc",
+    "sharesRoundTripped": "0.01623505",
+    "forward": {
+      "stellarSdexXlmToUsdcTx": "236c6e90d91b20f22bc2e9a39c8850abe55fcb856b58b0e7d9e0349b889a3a76",
+      "stellarCctpBurnTx": "aa4645d675b81736871a3d8ba1f2e4d6faf55c390eb46a6dc666122b67889d56",
+      "baseCircleMintTx": "0xf3fc5a7597f4b5a3739166313adb613aa579c6cea17f89baeeec2ce3674e276c",
+      "baseStockDeliveryTx": "0x08e0486d631a522c3e3fcb1630bc60cb7b714132e50952cbdd98e38debe0d716"
+    },
+    "reverse": {
+      "baseOneClickReverseRouterV2Tx": "0x26b4d19d040b43c63a9d206e933331d7ae518935bc636053997dfa850672ffea",
+      "stellarAutoRelayedCctpForwarderTx": "19fb9e26606b0127a1608f94b52ae8cb4e9c9942988c7523dcbb955c77aa743d",
+      "stellarSdexUsdcToXlmTx": "9191caedad4438ff8b420f8c051824721a5e0397586d873c5f1d9396a507ab73"
+    }
+  },
   "deployedAt": "2026-12-05T15:01:12.399Z",
   "deployer": "GBJ2MKWKWAJHFINAKUBH2NMV4YAM4KOIC2ZF7U22DDSEXQYRIA2X5AVQ"
 }

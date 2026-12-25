@@ -56,22 +56,60 @@ async function main() {
     fail(`Manifest check failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  // 2. Verify Live Mainnet End-to-End NVDAc Burn & Circle Attestation
+  // 2. Verify Live Mainnet End-to-End Two-Way Round-Trip (Forward Burn + Reverse 1-Click Auto-Delivery)
+  for (const [label, burnHash] of [
+    ['Historical Buy Burn', 'b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51'],
+    ['Round-Trip Buy Burn', 'aa4645d675b81736871a3d8ba1f2e4d6faf55c390eb46a6dc666122b67889d56'],
+  ] as const) {
+    try {
+      const status = await checkJson<{
+        ok: boolean;
+        stellarStatus: string;
+        ledger: number;
+        iris: { state: string; destinationMintTxHash?: string };
+      }>(`${API_BASE}/api/cctp/status?txHash=${burnHash}`);
+      if (status.ok && status.stellarStatus === 'SUCCESS' && status.iris.state === 'FORWARDED') {
+        pass(`Live Mainnet ${label} ${burnHash.slice(0, 10)}… (Ledger ${status.ledger}) -> Circle ${status.iris.state}`);
+      } else {
+        fail(`Unexpected status response for ${label}: ${JSON.stringify(status)}`);
+      }
+    } catch (e) {
+      fail(`Live /api/cctp/status (${label}) failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // 2b. Verify Live Mainnet Reverse 1-Click Sell (0x26b4d1…) + Funded Stellar Auto-Relayer + /app/swap
   try {
-    const burnHash = 'b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51';
-    const status = await checkJson<{
+    const revClaim = await checkJson<{
       ok: boolean;
-      stellarStatus: string;
-      ledger: number;
-      iris: { state: string; destinationMintTxHash?: string };
-    }>(`${API_BASE}/api/cctp/status?txHash=${burnHash}`);
-    if (status.ok && status.stellarStatus === 'SUCCESS' && status.iris.state === 'FORWARDED') {
-      pass(`Live Mainnet Burn ${burnHash.slice(0, 10)}… (Ledger ${status.ledger}) -> Circle ${status.iris.state}`);
+      autoRelayerReady: boolean;
+      relayerXlmBalance: number;
+      readyToClaimOnStellar: boolean;
+      recipientStellarAddress: string;
+      amountUsdc: number;
+    }>(
+      `${API_BASE}/api/cctp/stellar-claim?txHash=0x26b4d19d040b43c63a9d206e933331d7ae518935bc636053997dfa850672ffea&sourceDomain=6`
+    );
+    if (revClaim.ok && revClaim.autoRelayerReady && revClaim.readyToClaimOnStellar && revClaim.recipientStellarAddress?.startsWith('G')) {
+      pass(
+        `Live Round-Trip 1-Click Sell 0x26b4d19d… -> CctpForwarder ${revClaim.recipientStellarAddress.slice(0, 8)}… ($${revClaim.amountUsdc?.toFixed(4)} USDC) | Relayer READY (${revClaim.relayerXlmBalance?.toFixed(2)} XLM)`
+      );
     } else {
-      fail(`Unexpected status response for live Mainnet burn: ${JSON.stringify(status)}`);
+      fail(`Live reverse round-trip check failed: ${JSON.stringify(revClaim)}`);
     }
   } catch (e) {
-    fail(`Live /api/cctp/status failed: ${e instanceof Error ? e.message : String(e)}`);
+    fail(`Live /api/cctp/stellar-claim round-trip check failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  try {
+    const swapRes = await fetch(`${API_BASE}/app/swap`, { signal: AbortSignal.timeout(8_000) });
+    if (swapRes.ok) {
+      pass('Live Dedicated USDC/XLM Swap UI (/app/swap): HTTP 200');
+    } else {
+      fail(`/app/swap returned HTTP ${swapRes.status}`);
+    }
+  } catch (e) {
+    fail(`/app/swap check failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
   // 3. Verify Live Base Mainnet Auto-Settler Readiness
