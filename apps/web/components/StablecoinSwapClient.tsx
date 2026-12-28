@@ -129,6 +129,7 @@ interface RecipientCheck {
 interface BridgeQuote {
   ok: boolean;
   xlmPriceUsd: number;
+  xlmPriceSource?: string;
   grossUsd: number;
   totalFeeUsd: number;
   forwardFeeUsd?: number;
@@ -807,7 +808,7 @@ export function StablecoinSwapClient() {
       if (mainnet) {
         if (fromAsset === 'XLM') {
           const xlmStroops = BigInt(Math.round(validAmt * 1e7));
-          let estimatedUsdcStroops: bigint;
+          let estimatedUsdcStroops = 0n;
           try {
             estimatedUsdcStroops = await estimateAquariusXlmToUsdc({
               rpcUrl,
@@ -816,7 +817,22 @@ export function StablecoinSwapClient() {
               sourceAccount: stellarWallet.publicKey,
             });
           } catch {
-            estimatedUsdcStroops = BigInt(Math.floor(validAmt * (quote?.xlmPriceUsd ?? 0.1) * 1e7));
+            estimatedUsdcStroops = 0n;
+          }
+          if (estimatedUsdcStroops <= 0n) {
+            if (
+              typeof quote?.xlmPriceUsd === 'number' &&
+              Number.isFinite(quote.xlmPriceUsd) &&
+              quote.xlmPriceUsd > 0 &&
+              quote.xlmPriceSource !== 'fallback'
+            ) {
+              estimatedUsdcStroops = BigInt(Math.floor(validAmt * quote.xlmPriceUsd * 1e7));
+            }
+          }
+          if (estimatedUsdcStroops <= 0n) {
+            throw new Error(
+              'Unable to fetch live Aquarius XLM/USDC quote right now — please wait a moment and retry.'
+            );
           }
           const minUsdcOutStroops = (estimatedUsdcStroops * 98n) / 100n;
           if (minUsdcOutStroops < minRequiredStroops) {

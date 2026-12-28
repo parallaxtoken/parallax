@@ -75,6 +75,7 @@ interface QuoteApiResponse {
   payAsset: 'XLM' | 'USDC';
   payAmount: number;
   xlmPriceUsd: number;
+  xlmPriceSource?: string;
   stockPriceUsd: number;
   liveSolanaMarket?: {
     usdPrice: number;
@@ -516,7 +517,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
         if (payAsset === 'XLM') {
           const xlmStroops = BigInt(Math.round(payNum * 1e7));
-          let estimatedUsdcStroops: bigint;
+          let estimatedUsdcStroops = 0n;
           try {
             estimatedUsdcStroops = await estimateAquariusXlmToUsdc({
               rpcUrl,
@@ -525,8 +526,21 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               sourceAccount: wallet.publicKey,
             });
           } catch {
-            estimatedUsdcStroops = BigInt(
-              Math.floor(payNum * (quoteData?.xlmPriceUsd ?? 0.1) * 1e7)
+            estimatedUsdcStroops = 0n;
+          }
+          if (estimatedUsdcStroops <= 0n) {
+            if (
+              typeof quoteData?.xlmPriceUsd === 'number' &&
+              Number.isFinite(quoteData.xlmPriceUsd) &&
+              quoteData.xlmPriceUsd > 0 &&
+              quoteData.xlmPriceSource !== 'fallback'
+            ) {
+              estimatedUsdcStroops = BigInt(Math.floor(payNum * quoteData.xlmPriceUsd * 1e7));
+            }
+          }
+          if (estimatedUsdcStroops <= 0n) {
+            throw new Error(
+              'Unable to fetch live Aquarius XLM/USDC quote right now — please wait a moment and retry.'
             );
           }
 

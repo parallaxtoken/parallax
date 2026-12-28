@@ -15,7 +15,7 @@ const abi = parseAbi([
   'error TokenIsUsdt()',
 ]);
 
-/** Typed CctpEntryError codes from contracts/soroban/crates/cctp-entry/src/lib.rs (#1..#19). */
+/** Typed CctpEntryError codes from contracts/soroban/crates/cctp-entry/src/lib.rs (#1..#25). */
 export const SOROBAN_CCTP_ENTRY_ERRORS: Record<number, string> = {
   1: 'NotAuthorized: caller is not authorized for this contract action.',
   2: 'ParallaxCctpEntry is currently paused by governance.',
@@ -36,6 +36,12 @@ export const SOROBAN_CCTP_ENTRY_ERRORS: Record<number, string> = {
   17: 'ApprovalExpiryInvalid: USDC approval expiration ledger is out of range; retry.',
   18: 'SelfDomain: destination domain cannot equal Stellar (27).',
   19: 'InsufficientAccruedFees: insufficient protocol fees for withdrawal.',
+  20: 'XlmSwapNotConfigured: XLM-to-USDC Soroban swap pool is not configured on this contract yet.',
+  21: 'SwapPoolInvalid: configured XLM/USDC swap pool is invalid.',
+  22: 'DeliveryRecipientZero: destination delivery wallet address cannot be zero.',
+  23: 'DeliveryRecipientShape: destination delivery wallet address format does not match the selected network.',
+  24: 'SwapOutputTooLow: XLM → USDC swap output fell below your 2% slippage protection floor; please retry for a fresh quote.',
+  25: 'XlmAmountInvalid: invalid XLM swap amount or minimum USDC floor.',
 };
 
 /** Typed ParallaxError codes from contracts/soroban/crates/types/src/lib.rs (#1..#23). */
@@ -75,6 +81,9 @@ export function explainSorobanError(raw: unknown, context: 'book' | 'cctp' = 'bo
     if (table[code]) {
       return `Contract #${code} — ${table[code]}`;
     }
+  }
+  if (/InvalidAction|slippage exceeded/i.test(text)) {
+    return 'XLM → USDC price moved beyond your 2% slippage protection floor — no XLM was spent. Please retry for a fresh quote.';
   }
   if (/op_no_trust|trustline/i.test(text)) {
     return 'Missing Stellar trustline (op_no_trust): add a Circle USDC trustline in your Stellar wallet first.';
