@@ -32,13 +32,13 @@
 
 <p align="center">
   <a href="docs/media/parallax-demo-1080p.mp4">
-    <img src="docs/media/parallax-demo-poster.jpg" width="88%" alt="Watch Parallax 1080p Product Walkthrough — Click to Play" />
+    <img src="docs/media/parallax-demo.webp" width="100%" alt="Parallax Product Walkthrough — Autoplaying Animation (Click for Full 1080p HD Video with Audio)" />
   </a>
 </p>
 
 <p align="center">
-  <a href="docs/media/parallax-demo-1080p.mp4"><b>▶ Watch / Download 1080p Demo Video (<code>docs/media/parallax-demo-1080p.mp4</code>)</b></a><br />
-  <sub>48s · 1920×1080 @ 30fps · H.264 + Stereo Audio — Covers <b>The Shelf</b> (51 tokenized stocks), <b>1-Signature XLM → NVDAc Buy</b>, <b>1-Click Sell &amp; Zero-Popup Direct XLM Return</b>, <b>Swap</b>, and <b>Parallax Agent</b>.</sub>
+  <a href="docs/media/parallax-demo-1080p.mp4"><b>▶ Watch Full 1080p HD Video with Stereo Audio (<code>docs/media/parallax-demo-1080p.mp4</code>)</b></a><br />
+  <sub>48s · 1920×1080 @ 30fps · H.264 + Stereo Audio — Autoplays inline above; covers <b>The Shelf</b> (51 tokenized stocks), <b>1-Signature XLM → NVDAc Buy</b>, <b>1-Click Sell &amp; Zero-Popup Direct XLM Return</b>, <b>Swap</b>, and <b>Parallax Agent</b>.</sub>
 </p>
 
 ---
