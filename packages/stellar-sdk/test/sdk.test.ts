@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   Account,
+  Address,
   Keypair,
   Networks,
+  Transaction,
   TransactionBuilder,
   WebAuth,
   nativeToScVal,
@@ -11,6 +13,7 @@ import {
   xdr,
 } from '@stellar/stellar-sdk';
 import {
+  AQUARIUS_SIMULATION_SOURCE,
   CIRCUIT_BREAKER_DIVERGENCE_BPS,
   DEFAULT_PARALLAX_DOMAIN,
   DEFAULT_SOROBAN_TESTNET_RPC,
@@ -25,6 +28,7 @@ import {
   STELLAR_EQUITY_CATALOG,
   STELLAR_EQUITY_TICKERS,
   STELLAR_MAINNET_AQUARIUS_XLM_USDC_POOL,
+  STELLAR_MAINNET_PASSPHRASE,
   STELLAR_TESTNET_PASSPHRASE,
   STROOP,
   Sep10Client,
@@ -934,22 +938,56 @@ describe('@parallax/stellar-sdk', () => {
       ).toThrow(/minUsdcOutStroops/);
     });
 
-    it('estimateAquariusXlmToUsdc returns u128 bigint quote and handles invalid inputs / simulation errors', async () => {
+    it('estimateAquariusXlmToUsdc returns u128 bigint quote, constructs exact simulation tx, and handles invalid inputs / simulation errors', async () => {
+      let capturedTx: Transaction | undefined;
       const mockServer = {
-        simulateTransaction: async () => ({
-          transactionData: {},
-          result: {
-            retval: nativeToScVal(12_3456789n, { type: 'u128' }),
-          },
-          latestLedger: 5625000,
-        }),
+        simulateTransaction: async (tx: Transaction) => {
+          capturedTx = tx;
+          return {
+            transactionData: {},
+            result: {
+              retval: nativeToScVal(12_3456789n, { type: 'u128' }),
+            },
+            latestLedger: 5625000,
+          };
+        },
       } as unknown as rpc.Server;
 
+      const xlmStroops = 100_0000000n;
       const quote = await estimateAquariusXlmToUsdc({
-        xlmStroops: 100_0000000n,
+        xlmStroops,
         server: mockServer,
       });
       expect(quote).toBe(12_3456789n);
+
+      expect(capturedTx).toBeDefined();
+      expect(capturedTx!.source).toBe(AQUARIUS_SIMULATION_SOURCE);
+      expect(capturedTx!.networkPassphrase).toBe(STELLAR_MAINNET_PASSPHRASE);
+      expect(capturedTx!.operations).toHaveLength(1);
+
+      const op = capturedTx!.operations[0] as {
+        type: string;
+        func: {
+          invokeContract: {
+            contractAddress: xdr.ScAddress;
+            functionName: { toString(): string };
+            args: xdr.ScVal[];
+          };
+        };
+      };
+      expect(op.type).toBe('invokeHostFunction');
+      const invoke = op.func.invokeContract;
+      expect(Address.fromScAddress(invoke.contractAddress).toString()).toBe(
+        STELLAR_MAINNET_AQUARIUS_XLM_USDC_POOL
+      );
+      expect(invoke.functionName.toString()).toBe('estimate_swap');
+      expect(invoke.args).toHaveLength(3);
+      expect(invoke.args[0]!.type).toBe('scvU32');
+      expect(invoke.args[0]!.u32).toBe(0);
+      expect(invoke.args[1]!.type).toBe('scvU32');
+      expect(invoke.args[1]!.u32).toBe(1);
+      expect(invoke.args[2]!.type).toBe('scvU128');
+      expect(scValToNative(invoke.args[2]!)).toBe(xlmStroops);
 
       await expect(
         estimateAquariusXlmToUsdc({
@@ -971,6 +1009,83 @@ describe('@parallax/stellar-sdk', () => {
           server: errorServer,
         })
       ).rejects.toThrow(/Aquarius pool simulation failed/);
+    });
+
+    it('prepareBuyStockCrossChainV2Tx, prepareBuyStockCrossChainWithXlmTx, and prepareBuyStockCrossChainTx build expected fees and invoke prepareTransaction', async () => {
+      const testClient = new ParallaxCctpClient({
+        contractId: cctpContractId,
+        networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+      });
+
+      const preparedTxs: Transaction[] = [];
+      (testClient as unknown as { server: rpc.Server }).server = {
+        getAccount: async (accountId: string) => new Account(accountId, '42'),
+        prepareTransaction: async (tx: Transaction) => {
+          preparedTxs.push(tx);
+          return tx;
+        },
+      } as unknown as rpc.Server;
+
+      const extractPreparedFnName = (tx: Transaction): string => {
+        const op = tx.operations[0] as {
+          func: { invokeContract: { functionName: { toString(): string } } };
+        };
+        return op.func.invokeContract.functionName.toString();
+      };
+
+      const v2Tx = await testClient.prepareBuyStockCrossChainV2Tx({
+        user: userKp.publicKey(),
+        amountStroops: 100_0000000n,
+        destinationDomain: 6,
+        routeMode: 0,
+        mintRecipient32,
+        deliveryRecipient32,
+        ticker: 'NVDA',
+        minSharesWad: 500_000000000000000000n,
+        maxFeeStroops: 500000n,
+        maxWrapperFeeStroops: 1_0000000n,
+        approvalExpirationLedger: 5700000,
+        deadlineSec: 1750000000n,
+      });
+      expect(v2Tx.fee).toBe('500000');
+      expect(extractPreparedFnName(v2Tx)).toBe('buy_stock_cross_chain_v2');
+
+      const xlmTx = await testClient.prepareBuyStockCrossChainWithXlmTx({
+        user: userKp.publicKey(),
+        xlmAmountStroops: 250_0000000n,
+        minUsdcOutStroops: 24_0000000n,
+        destinationDomain: 37,
+        routeMode: 4,
+        mintRecipient32,
+        deliveryRecipient32,
+        ticker: 'AAPL',
+        minSharesWad: 100_000000000000000000n,
+        maxFeeStroops: 500000n,
+        maxWrapperFeeStroops: 1_0000000n,
+        approvalExpirationLedger: 5700100,
+        deadlineSec: 1750001000n,
+        useContractSwap: true,
+      });
+      expect(xlmTx.fee).toBe('500000');
+      expect(extractPreparedFnName(xlmTx)).toBe('buy_stock_cross_chain_with_xlm');
+
+      const legacyTx = await testClient.prepareBuyStockCrossChainTx({
+        user: userKp.publicKey(),
+        amountStroops: 50_0000000n,
+        destinationDomain: 6,
+        routeMode: 0,
+        mintRecipient32,
+        ticker: 'TSLA',
+        minSharesWad: 10_000000000000000000n,
+        maxFeeStroops: 500000n,
+        maxWrapperFeeStroops: 1_0000000n,
+        approvalExpirationLedger: 5700000,
+        deadlineSec: 1750000000n,
+      });
+      expect(legacyTx.fee).toBe('200000');
+      expect(extractPreparedFnName(legacyTx)).toBe('buy_stock_cross_chain');
+
+      expect(preparedTxs).toEqual([v2Tx, xlmTx, legacyTx]);
     });
 
     it('legacy buildBuyStockCrossChainOp remains unchanged', () => {
