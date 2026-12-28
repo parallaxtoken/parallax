@@ -249,10 +249,14 @@ export function ReverseStockSellClient({
         let data: {
           ok?: boolean;
           relayed?: boolean;
+          autoXlmDelivered?: boolean;
           txHash?: string;
+          mintTxHash?: string;
           amountUsdc?: number;
+          deliveredXlm?: number;
           alreadyMinted?: boolean;
           fallbackToWallet?: boolean;
+          needsTrustline?: boolean;
           note?: string;
           error?: string;
         } = {};
@@ -261,7 +265,7 @@ export function ReverseStockSellClient({
         } catch {
           // Non-JSON response (e.g. 504 gateway timeout) — retry or show manual claim button
           if (!cancelled) {
-            if (attempts < 24) {
+            if (attempts < 30) {
               setTimeout(() => void pollAutoRelay(), 6_000);
             } else {
               setNeedsManualClaim(true);
@@ -273,38 +277,52 @@ export function ReverseStockSellClient({
         if (cancelled) return;
 
         if (data.ok && data.relayed && data.txHash) {
-          setStellarMintTxHash(data.txHash);
           if (typeof data.amountUsdc === 'number') setRelayedUsdcAmt(data.amountUsdc);
-          setExecStatus(
-            receiveAsset === 'XLM'
-              ? `USDC landed automatically in your Stellar wallet! Click below to convert ${data.amountUsdc?.toFixed(4) ?? ''} USDC → native XLM.`
-              : data.note || 'Delivered native USDC directly into your Stellar wallet!'
-          );
+          if (data.autoXlmDelivered) {
+            setStellarMintTxHash(data.mintTxHash ?? data.txHash);
+            setXlmSwapTxHash(data.txHash);
+            setExecStatus(
+              data.note ||
+                `Deposited ~${data.deliveredXlm?.toFixed(2) ?? ''} native XLM directly into your Stellar wallet (0 Stellar popups)!`
+            );
+          } else {
+            setStellarMintTxHash(data.txHash);
+            setExecStatus(
+              receiveAsset === 'XLM'
+                ? `USDC landed automatically in your Stellar wallet! Click below to convert ${data.amountUsdc?.toFixed(4) ?? ''} USDC → native XLM.`
+                : data.note || 'Delivered native USDC directly into your Stellar wallet!'
+            );
+          }
           return;
         }
         if (data.alreadyMinted) {
-          setExecStatus('Native USDC has already been delivered to your Stellar wallet!');
+          setExecStatus(
+            receiveAsset === 'XLM'
+              ? 'Funds have already been delivered to your Stellar wallet!'
+              : 'Native USDC has already been delivered to your Stellar wallet!'
+          );
           return;
         }
-        if (res.status === 202 && attempts < 24) {
-          setExecStatus(`Waiting for Circle Iris attestation (~20–45s)… auto-delivering to your Stellar wallet (${attempts}/24)`);
+        if ((res.status === 202 || res.status === 429 || res.status >= 500) && attempts < 30) {
+          setExecStatus(
+            `Waiting for Circle attestation (~20–45s)… depositing ${receiveAsset} directly into your Stellar wallet (${attempts}/30)`
+          );
           setTimeout(() => void pollAutoRelay(), 5_000);
           return;
         }
-        // Any fallbackToWallet, unexpected error, or 24-attempt timeout (e.g. Standard finality 15m):
-        // ALWAYS surface the manual claim fallback so the user is never stranded!
+        // Only show manual fallback if truly needed (e.g. missing USDC trustline or 30-attempt timeout)
         setNeedsManualClaim(true);
         setExecStatus(
           data.error ||
-            'Circle attestation is taking longer than usual (Standard finality) or auto-relay paused — your funds are safe. Click below to finish claim or open /app/claim.'
+            'Circle attestation is taking longer than usual — your funds are safe. Click below to finish or open /app/claim.'
         );
       } catch {
         if (!cancelled) {
-          if (attempts < 24) {
+          if (attempts < 30) {
             setTimeout(() => void pollAutoRelay(), 6_000);
           } else {
             setNeedsManualClaim(true);
-            setExecStatus('Network interrupted during auto-relay — your funds are safe. Click below to finish claim on Stellar.');
+            setExecStatus('Network interrupted during auto-delivery — your funds are safe. Click below to finish.');
           }
         }
       }
@@ -493,6 +511,7 @@ export function ReverseStockSellClient({
           stockAmountRaw: exactMaxRaw ?? undefined,
           senderEvmAddress: evmAddress,
           stellarRecipient: trimmedRecipient,
+          receiveAsset,
         }),
       });
       const built = (await buildRes.json()) as {
@@ -558,7 +577,7 @@ export function ReverseStockSellClient({
 
       setBurnTxHash(atomicTxHash);
       setExecStatus(
-        `Sold ${stockLabel} & burned on Base! Waiting ~20–45s for Circle Iris attestation to auto-deliver USDC to your Stellar wallet…`
+        `Sold ${stockLabel} on Base! Waiting ~20–45s for Circle attestation to deposit ${receiveAsset} directly into your Stellar wallet (no Stellar click needed)…`
       );
 
       await Promise.all([refetchBaseBalances(), refetchEth()]);
@@ -966,7 +985,7 @@ export function ReverseStockSellClient({
           <span className="text-graphite">Execution</span>
           <span className="font-mono text-net">
             {sourceChain === 'base'
-              ? '1-Click Hardened Router v2 + Auto Stellar Mint'
+              ? `1-Click Atomic Sell + Direct Stellar ${receiveAsset} Deposit`
               : 'Jupiter Verified Mint Swap (External)'}
           </span>
         </div>

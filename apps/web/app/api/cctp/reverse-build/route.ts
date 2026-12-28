@@ -4,7 +4,7 @@ import {
   FLAGSHIP_STOCK_TICKERS,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { StrKey } from '@stellar/stellar-sdk';
+import { Keypair, StrKey } from '@stellar/stellar-sdk';
 import {
   createPublicClient,
   encodeFunctionData,
@@ -39,6 +39,31 @@ const TOKEN_MESSENGER_V2_ABI = parseAbi([
   'function depositForBurnWithHook(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold, bytes hookData) external',
 ]);
 
+function getStellarRelayerPublicKey(): string | null {
+  for (const raw of [process.env.STELLAR_MAINNET_RELAYER_SECRET, process.env.STELLAR_SIGNING_SECRET]) {
+    const s = (raw ?? '').trim();
+    if (s && StrKey.isValidEd25519SecretSeed(s)) {
+      try {
+        return Keypair.fromSecret(s).publicKey();
+      } catch {
+        /* continue */
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Encodes a trailing user-signed recipient tag appended to Base calldata when auto-converting
+ * delivered Stellar USDC -> native XLM (`PXLM` magic + 1-byte length + UTF-8 Stellar StrKey).
+ * Solidity's ABI decoder ignores trailing bytes after dynamic calldata, while the Base tx input
+ * cryptographically commits the user's exact final Stellar destination without any extra signature.
+ */
+function encodePxlmRecipientSuffixHex(recipient: string): string {
+  const body = Buffer.from(recipient, 'utf8');
+  return Buffer.concat([Buffer.from('PXLM', 'utf8'), Buffer.from([body.length]), body]).toString('hex');
+}
+
 function encodeStellarForwardHook(recipient: string): Hex {
   const body = Buffer.from(recipient, 'utf8');
   const hook = Buffer.alloc(32 + body.length);
@@ -66,12 +91,14 @@ export async function POST(req: Request) {
       minUsdcOut?: number;
       senderEvmAddress?: string;
       stellarRecipient?: string;
+      receiveAsset?: 'USDC' | 'XLM';
     };
 
     const rawTicker = (body.ticker ?? 'NVDA').trim().toUpperCase();
     const isStablecoinUsdc = rawTicker === 'USDC';
     const senderEvm = (body.senderEvmAddress ?? '').trim() as Address;
     const stellarRecipient = (body.stellarRecipient ?? '').trim();
+    const receiveAsset: 'USDC' | 'XLM' = body.receiveAsset === 'XLM' ? 'XLM' : 'USDC';
 
     if (!isStablecoinUsdc && !(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
       return NextResponse.json({ ok: false, error: `Unsupported ticker "${rawTicker}".` }, { status: 400 });
@@ -90,7 +117,11 @@ export async function POST(req: Request) {
     }
 
     const baseClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });
-    const stellarHookData = encodeStellarForwardHook(stellarRecipient);
+    const relayerPubKey = receiveAsset === 'XLM' ? getStellarRelayerPublicKey() : null;
+    const autoXlmDelivery = Boolean(receiveAsset === 'XLM' && relayerPubKey);
+    const hookTarget = autoXlmDelivery && relayerPubKey ? relayerPubKey : stellarRecipient;
+    const stellarHookData = encodeStellarForwardHook(hookTarget);
+    const pxlmSuffixHex = autoXlmDelivery ? encodePxlmRecipientSuffixHex(stellarRecipient) : '';
 
     // PATH A: Direct Base Native USDC Stablecoin -> Stellar USDC / XLM via Circle TokenMessengerV2
     if (isStablecoinUsdc) {
@@ -147,7 +178,7 @@ export async function POST(req: Request) {
         (usdcAmountRaw * 25n) / 10_000n > 1_000n ? (usdcAmountRaw * 25n) / 10_000n : 1_000n;
       const maxFeeRaw = desiredMaxFee < usdcAmountRaw ? desiredMaxFee : usdcAmountRaw - 1n;
 
-      const burnData = encodeFunctionData({
+      const rawBurnData = encodeFunctionData({
         abi: TOKEN_MESSENGER_V2_ABI,
         functionName: 'depositForBurnWithHook',
         args: [
@@ -161,6 +192,7 @@ export async function POST(req: Request) {
           stellarHookData,
         ],
       });
+      const burnData = (pxlmSuffixHex ? `${rawBurnData}${pxlmSuffixHex}` : rawBurnData) as Hex;
 
       const transactions: Array<{
         step: number;
@@ -205,6 +237,7 @@ export async function POST(req: Request) {
         expectedUsdc: Number(usdcAmountRaw) / 1e6,
         needsApproval: currentAllowance < usdcAmountRaw,
         exactApprovalOnly: true,
+        autoXlmDelivery,
         stellarRecipient,
         transactions,
       });
@@ -339,7 +372,7 @@ export async function POST(req: Request) {
       (expectedUsdcRaw * 25n) / 10_000n > 1_000n ? (expectedUsdcRaw * 25n) / 10_000n : 1_000n;
     const maxFeeRaw = desiredMaxFee < minUsdcOutRaw ? desiredMaxFee : minUsdcOutRaw - 1n;
 
-    const sellCallData = encodeFunctionData({
+    const rawSellCallData = encodeFunctionData({
       abi: REVERSE_ROUTER_V2_ABI,
       functionName: 'sellStockToStellar',
       args: [
@@ -352,6 +385,7 @@ export async function POST(req: Request) {
         stellarHookData,
       ],
     });
+    const sellCallData = (pxlmSuffixHex ? `${rawSellCallData}${pxlmSuffixHex}` : rawSellCallData) as Hex;
 
     const transactions: Array<{
       step: number;
@@ -398,6 +432,7 @@ export async function POST(req: Request) {
       minUsdcOut: Number(minUsdcOutRaw) / 1e6,
       needsApproval: currentAllowance < stockAmountRaw,
       exactApprovalOnly: true,
+      autoXlmDelivery,
       stellarRecipient,
       transactions,
     });

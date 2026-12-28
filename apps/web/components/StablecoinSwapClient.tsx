@@ -401,8 +401,11 @@ export function StablecoinSwapClient() {
         let data: {
           ok?: boolean;
           relayed?: boolean;
+          autoXlmDelivered?: boolean;
           txHash?: string;
+          mintTxHash?: string;
           amountUsdc?: number;
+          deliveredXlm?: number;
           alreadyMinted?: boolean;
           note?: string;
           error?: string;
@@ -410,11 +413,11 @@ export function StablecoinSwapClient() {
         try {
           data = JSON.parse(raw);
         } catch {
-          if (!cancelled && attempts < 24) {
+          if (!cancelled && attempts < 30) {
             setTimeout(() => void poll(), 6_000);
           } else if (!cancelled) {
             setNeedsManualStellarClaim(true);
-            setStatusMsg('Auto-relay timed out — your USDC is safe. Click below to finish claim.');
+            setStatusMsg('Auto-delivery timed out — your funds are safe. Click below to finish claim.');
           }
           return;
         }
@@ -424,30 +427,38 @@ export function StablecoinSwapClient() {
           setDestTxHash(data.txHash);
           setDestTxUrl(`https://stellar.expert/explorer/public/tx/${data.txHash}`);
           if (typeof data.amountUsdc === 'number') setRelayedUsdcAmt(data.amountUsdc);
-          setStatusMsg(
-            toAsset === 'XLM'
-              ? `USDC landed on Stellar! Click below to convert ${data.amountUsdc?.toFixed(4) ?? ''} USDC → XLM.`
-              : `Delivered ${data.amountUsdc?.toFixed(4) ?? ''} native USDC directly to your Stellar wallet!`
-          );
+          if (data.autoXlmDelivered) {
+            setXlmSwapUrl(`https://stellar.expert/explorer/public/tx/${data.txHash}`);
+            setStatusMsg(
+              data.note ||
+                `Deposited ~${data.deliveredXlm?.toFixed(2) ?? ''} native XLM directly into your Stellar wallet (0 Stellar popups)!`
+            );
+          } else {
+            setStatusMsg(
+              toAsset === 'XLM'
+                ? `USDC landed on Stellar! Click below to convert ${data.amountUsdc?.toFixed(4) ?? ''} USDC → XLM.`
+                : `Delivered ${data.amountUsdc?.toFixed(4) ?? ''} native USDC directly to your Stellar wallet!`
+            );
+          }
           if (stellarWallet) void refreshStellarBalances(stellarWallet.publicKey);
           return;
         }
         if (data.alreadyMinted) {
-          setStatusMsg('Native USDC has already been delivered to your Stellar wallet!');
+          setStatusMsg('Funds have already been delivered to your Stellar wallet!');
           return;
         }
-        if (res.status === 202 && attempts < 24) {
-          setStatusMsg(`Waiting for Circle attestation (~20–45s)… auto-delivering to Stellar (${attempts}/24)`);
+        if ((res.status === 202 || res.status === 429 || res.status >= 500) && attempts < 30) {
+          setStatusMsg(`Waiting for Circle attestation (~20–45s)… depositing ${toAsset} directly to Stellar (${attempts}/30)`);
           setTimeout(() => void poll(), 5_000);
           return;
         }
         setNeedsManualStellarClaim(true);
         setStatusMsg(data.error || 'Click below to finish minting on Stellar.');
       } catch {
-        if (!cancelled && attempts < 24) setTimeout(() => void poll(), 6_000);
+        if (!cancelled && attempts < 30) setTimeout(() => void poll(), 6_000);
         else if (!cancelled) {
           setNeedsManualStellarClaim(true);
-          setStatusMsg('Auto-relay interrupted — click below to finish minting on Stellar.');
+          setStatusMsg('Auto-delivery interrupted — click below to finish on Stellar.');
         }
       }
     };
@@ -593,6 +604,7 @@ export function StablecoinSwapClient() {
             stockAmountRaw: exactBaseUsdcRaw ?? undefined,
             senderEvmAddress: evmAddress,
             stellarRecipient: recipient.trim(),
+            receiveAsset: toAsset === 'XLM' ? 'XLM' : 'USDC',
           }),
         });
         const built = (await buildRes.json()) as {
