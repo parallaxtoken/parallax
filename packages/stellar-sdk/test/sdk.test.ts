@@ -7,6 +7,7 @@ import {
   WebAuth,
   nativeToScVal,
   rpc,
+  scValToNative,
   xdr,
 } from '@stellar/stellar-sdk';
 import {
@@ -19,9 +20,11 @@ import {
   OrderStatus,
   PARALLAX_BOOK_TESTNET,
   ParallaxBookClient,
+  ParallaxCctpClient,
   SCALE_STROOP_TO_WAD,
   STELLAR_EQUITY_CATALOG,
   STELLAR_EQUITY_TICKERS,
+  STELLAR_MAINNET_AQUARIUS_XLM_USDC_POOL,
   STELLAR_TESTNET_PASSPHRASE,
   STROOP,
   Sep10Client,
@@ -37,6 +40,7 @@ import {
   deserializeFillArgsVec,
   deserializeOrder,
   deserializeWrapper,
+  estimateAquariusXlmToUsdc,
   i128ToScVal,
   scValToAddress,
   serializeFillArgs,
@@ -647,6 +651,359 @@ describe('@parallax/stellar-sdk', () => {
       expect(quote.isPegged).toBe(true);
       expect(quote.action).toBe('HOLD');
       expect(quote.estimatedSharesWad).toBe(100n * WAD);
+    });
+  });
+
+  describe('ParallaxCctpClient v2 & XLM 1-Signature Builders', () => {
+    const userKp = Keypair.random();
+    const cctpContractId = PARALLAX_BOOK_TESTNET;
+    const client = new ParallaxCctpClient({
+      contractId: cctpContractId,
+      networkPassphrase: STELLAR_TESTNET_PASSPHRASE,
+    });
+    const mintRecipient32 = new Uint8Array(32).fill(0x11);
+    const deliveryRecipient32 = new Uint8Array(32).fill(0x22);
+
+    const extractInvokeArgs = (op: xdr.Operation) => {
+      const invokeOp = op.body.invokeHostFunctionOp;
+      const invokeContract = invokeOp.hostFunction.invokeContract;
+      const fnName = invokeContract.functionName.toString();
+      const args = invokeContract.args;
+      return { fnName, args };
+    };
+
+    const extractScMapKeys = (scMapVal: xdr.ScVal): string[] => {
+      const entries = scMapVal.map ?? [];
+      return entries.map((entry) => entry.key.sym.toString());
+    };
+
+    const extractScMapDict = (scMapVal: xdr.ScVal): Record<string, xdr.ScVal> => {
+      const dict: Record<string, xdr.ScVal> = {};
+      for (const entry of scMapVal.map ?? []) {
+        dict[entry.key.sym.toString()] = entry.val;
+      }
+      return dict;
+    };
+
+    it('exports STELLAR_MAINNET_AQUARIUS_XLM_USDC_POOL constant', () => {
+      expect(STELLAR_MAINNET_AQUARIUS_XLM_USDC_POOL).toBe(
+        'CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE'
+      );
+    });
+
+    it('buildBuyStockCrossChainV2Op emits 13 lexicographically sorted ScMap keys with expected values', () => {
+      const op = client.buildBuyStockCrossChainV2Op({
+        user: userKp.publicKey(),
+        amountStroops: 100_0000000n,
+        destinationDomain: 6,
+        routeMode: 0,
+        mintRecipient32,
+        deliveryRecipient32,
+        ticker: 'nvda',
+        minSharesWad: 500_000000000000000000n,
+        maxFeeStroops: 500000n,
+        maxWrapperFeeStroops: 1_0000000n,
+        minFinalityThreshold: 1000,
+        approvalExpirationLedger: 5700000,
+        deadlineSec: 1750000000n,
+      });
+
+      const { fnName, args } = extractInvokeArgs(op);
+      expect(fnName).toBe('buy_stock_cross_chain_v2');
+      expect(args).toHaveLength(1);
+
+      const keys = extractScMapKeys(args[0]!);
+      expect(keys).toEqual([
+        'amount',
+        'approval_expiration_ledger',
+        'deadline',
+        'delivery_recipient',
+        'destination_domain',
+        'max_fee',
+        'max_wrapper_fee',
+        'min_finality_threshold',
+        'min_shares_wad',
+        'mint_recipient',
+        'route_mode',
+        'ticker',
+        'user',
+      ]);
+
+      const sorted = [...keys].sort();
+      expect(keys).toEqual(sorted);
+
+      const dict = extractScMapDict(args[0]!);
+      expect(scValToNative(dict['amount']!)).toBe(100_0000000n);
+      expect(dict['approval_expiration_ledger']?.u32).toBe(5700000);
+      expect(scValToNative(dict['deadline']!)).toBe(1750000000n);
+      expect(Buffer.from(scValToNative(dict['delivery_recipient']!) as Uint8Array)).toEqual(
+        Buffer.from(deliveryRecipient32)
+      );
+      expect(dict['destination_domain']?.u32).toBe(6);
+      expect(scValToNative(dict['max_fee']!)).toBe(500000n);
+      expect(scValToNative(dict['max_wrapper_fee']!)).toBe(1_0000000n);
+      expect(dict['min_finality_threshold']?.u32).toBe(1000);
+      expect(scValToNative(dict['min_shares_wad']!)).toBe(500_000000000000000000n);
+      expect(Buffer.from(scValToNative(dict['mint_recipient']!) as Uint8Array)).toEqual(
+        Buffer.from(mintRecipient32)
+      );
+      expect(dict['route_mode']?.u32).toBe(0);
+      expect(dict['ticker']?.sym.toString()).toBe('NVDA');
+      expect(scValToAddress(dict['user']!)).toBe(userKp.publicKey());
+    });
+
+    it('buildBuyStockCrossChainWithXlmOp emits 15 lexicographically sorted ScMap keys for both useContractSwap modes', () => {
+      for (const useContractSwap of [false, true]) {
+        const op = client.buildBuyStockCrossChainWithXlmOp({
+          user: userKp.publicKey(),
+          xlmAmountStroops: 250_0000000n,
+          minUsdcOutStroops: 24_0000000n,
+          destinationDomain: 37,
+          routeMode: 4,
+          mintRecipient32,
+          deliveryRecipient32,
+          ticker: 'aapl',
+          minSharesWad: 100_000000000000000000n,
+          maxFeeStroops: 500000n,
+          maxWrapperFeeStroops: 1_0000000n,
+          approvalExpirationLedger: 5700100,
+          deadlineSec: 1750001000n,
+          useContractSwap,
+        });
+
+        const { fnName, args } = extractInvokeArgs(op);
+        expect(fnName).toBe('buy_stock_cross_chain_with_xlm');
+        expect(args).toHaveLength(1);
+
+        const keys = extractScMapKeys(args[0]!);
+        expect(keys).toEqual([
+          'approval_expiration_ledger',
+          'deadline',
+          'delivery_recipient',
+          'destination_domain',
+          'max_fee',
+          'max_wrapper_fee',
+          'min_finality_threshold',
+          'min_shares_wad',
+          'min_usdc_out',
+          'mint_recipient',
+          'route_mode',
+          'ticker',
+          'use_contract_swap',
+          'user',
+          'xlm_amount',
+        ]);
+
+        const sorted = [...keys].sort();
+        expect(keys).toEqual(sorted);
+
+        const dict = extractScMapDict(args[0]!);
+        expect(dict['approval_expiration_ledger']?.u32).toBe(5700100);
+        expect(scValToNative(dict['deadline']!)).toBe(1750001000n);
+        expect(Buffer.from(scValToNative(dict['delivery_recipient']!) as Uint8Array)).toEqual(
+          Buffer.from(deliveryRecipient32)
+        );
+        expect(dict['destination_domain']?.u32).toBe(37);
+        expect(scValToNative(dict['max_fee']!)).toBe(500000n);
+        expect(scValToNative(dict['max_wrapper_fee']!)).toBe(1_0000000n);
+        expect(dict['min_finality_threshold']?.u32).toBe(1000);
+        expect(scValToNative(dict['min_shares_wad']!)).toBe(100_000000000000000000n);
+        expect(scValToNative(dict['min_usdc_out']!)).toBe(24_0000000n);
+        expect(Buffer.from(scValToNative(dict['mint_recipient']!) as Uint8Array)).toEqual(
+          Buffer.from(mintRecipient32)
+        );
+        expect(dict['route_mode']?.u32).toBe(4);
+        expect(dict['ticker']?.sym.toString()).toBe('AAPL');
+        expect(dict['use_contract_swap']?.b).toBe(useContractSwap);
+        expect(scValToAddress(dict['user']!)).toBe(userKp.publicKey());
+        expect(scValToNative(dict['xlm_amount']!)).toBe(250_0000000n);
+      }
+    });
+
+    it('validates 32-byte recipients and positive XLM/USDC amounts', () => {
+      const bad31 = new Uint8Array(31);
+
+      expect(() =>
+        client.buildBuyStockCrossChainV2Op({
+          user: userKp.publicKey(),
+          amountStroops: 100_0000000n,
+          destinationDomain: 6,
+          routeMode: 0,
+          mintRecipient32: bad31,
+          deliveryRecipient32,
+          ticker: 'NVDA',
+          minSharesWad: 1n,
+          maxFeeStroops: 0n,
+          maxWrapperFeeStroops: 1000n,
+          approvalExpirationLedger: 5700000,
+          deadlineSec: 1750000000n,
+        })
+      ).toThrow(/32 bytes/);
+
+      expect(() =>
+        client.buildBuyStockCrossChainV2Op({
+          user: userKp.publicKey(),
+          amountStroops: 100_0000000n,
+          destinationDomain: 6,
+          routeMode: 0,
+          mintRecipient32,
+          deliveryRecipient32: bad31,
+          ticker: 'NVDA',
+          minSharesWad: 1n,
+          maxFeeStroops: 0n,
+          maxWrapperFeeStroops: 1000n,
+          approvalExpirationLedger: 5700000,
+          deadlineSec: 1750000000n,
+        })
+      ).toThrow(/32 bytes/);
+
+      expect(() =>
+        client.buildBuyStockCrossChainWithXlmOp({
+          user: userKp.publicKey(),
+          xlmAmountStroops: 100_0000000n,
+          minUsdcOutStroops: 10_0000000n,
+          destinationDomain: 6,
+          routeMode: 0,
+          mintRecipient32: bad31,
+          deliveryRecipient32,
+          ticker: 'NVDA',
+          minSharesWad: 1n,
+          maxFeeStroops: 0n,
+          maxWrapperFeeStroops: 1000n,
+          approvalExpirationLedger: 5700000,
+          deadlineSec: 1750000000n,
+          useContractSwap: false,
+        })
+      ).toThrow(/32 bytes/);
+
+      expect(() =>
+        client.buildBuyStockCrossChainWithXlmOp({
+          user: userKp.publicKey(),
+          xlmAmountStroops: 100_0000000n,
+          minUsdcOutStroops: 10_0000000n,
+          destinationDomain: 6,
+          routeMode: 0,
+          mintRecipient32,
+          deliveryRecipient32: bad31,
+          ticker: 'NVDA',
+          minSharesWad: 1n,
+          maxFeeStroops: 0n,
+          maxWrapperFeeStroops: 1000n,
+          approvalExpirationLedger: 5700000,
+          deadlineSec: 1750000000n,
+          useContractSwap: true,
+        })
+      ).toThrow(/32 bytes/);
+
+      expect(() =>
+        client.buildBuyStockCrossChainWithXlmOp({
+          user: userKp.publicKey(),
+          xlmAmountStroops: 0n,
+          minUsdcOutStroops: 10_0000000n,
+          destinationDomain: 6,
+          routeMode: 0,
+          mintRecipient32,
+          deliveryRecipient32,
+          ticker: 'NVDA',
+          minSharesWad: 1n,
+          maxFeeStroops: 0n,
+          maxWrapperFeeStroops: 1000n,
+          approvalExpirationLedger: 5700000,
+          deadlineSec: 1750000000n,
+          useContractSwap: false,
+        })
+      ).toThrow(/xlmAmountStroops/);
+
+      expect(() =>
+        client.buildBuyStockCrossChainWithXlmOp({
+          user: userKp.publicKey(),
+          xlmAmountStroops: 100_0000000n,
+          minUsdcOutStroops: 0n,
+          destinationDomain: 6,
+          routeMode: 0,
+          mintRecipient32,
+          deliveryRecipient32,
+          ticker: 'NVDA',
+          minSharesWad: 1n,
+          maxFeeStroops: 0n,
+          maxWrapperFeeStroops: 1000n,
+          approvalExpirationLedger: 5700000,
+          deadlineSec: 1750000000n,
+          useContractSwap: false,
+        })
+      ).toThrow(/minUsdcOutStroops/);
+    });
+
+    it('estimateAquariusXlmToUsdc returns u128 bigint quote and handles invalid inputs / simulation errors', async () => {
+      const mockServer = {
+        simulateTransaction: async () => ({
+          transactionData: {},
+          result: {
+            retval: nativeToScVal(12_3456789n, { type: 'u128' }),
+          },
+          latestLedger: 5625000,
+        }),
+      } as unknown as rpc.Server;
+
+      const quote = await estimateAquariusXlmToUsdc({
+        xlmStroops: 100_0000000n,
+        server: mockServer,
+      });
+      expect(quote).toBe(12_3456789n);
+
+      await expect(
+        estimateAquariusXlmToUsdc({
+          xlmStroops: 0n,
+          server: mockServer,
+        })
+      ).rejects.toThrow(/positive/);
+
+      const errorServer = {
+        simulateTransaction: async () => ({
+          error: 'HostError: Aquarius pool simulation failed',
+          latestLedger: 5625000,
+        }),
+      } as unknown as rpc.Server;
+
+      await expect(
+        estimateAquariusXlmToUsdc({
+          xlmStroops: 100_0000000n,
+          server: errorServer,
+        })
+      ).rejects.toThrow(/Aquarius pool simulation failed/);
+    });
+
+    it('legacy buildBuyStockCrossChainOp remains unchanged', () => {
+      const op = client.buildBuyStockCrossChainOp({
+        user: userKp.publicKey(),
+        amountStroops: 50_0000000n,
+        destinationDomain: 6,
+        routeMode: 0,
+        mintRecipient32,
+        ticker: 'TSLA',
+        minSharesWad: 10_000000000000000000n,
+        maxFeeStroops: 500000n,
+        maxWrapperFeeStroops: 1_0000000n,
+        approvalExpirationLedger: 5700000,
+        deadlineSec: 1750000000n,
+      });
+
+      const { fnName, args } = extractInvokeArgs(op);
+      expect(fnName).toBe('buy_stock_cross_chain');
+      expect(extractScMapKeys(args[0]!)).toEqual([
+        'amount',
+        'approval_expiration_ledger',
+        'deadline',
+        'destination_domain',
+        'max_fee',
+        'max_wrapper_fee',
+        'min_finality_threshold',
+        'min_shares_wad',
+        'mint_recipient',
+        'route_mode',
+        'ticker',
+        'user',
+      ]);
     });
   });
 });

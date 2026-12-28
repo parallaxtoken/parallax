@@ -9,8 +9,17 @@ export const STELLAR_TESTNET_PASSPHRASE = 'Test SDF Network ; September 2015';
 export const STELLAR_MAINNET_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
 
 export const DEFAULT_SOROBAN_TESTNET_RPC = 'https://soroban-testnet.stellar.org';
+export const DEFAULT_SOROBAN_MAINNET_RPC = 'https://mainnet.sorobanrpc.com';
 export const DEFAULT_HORIZON_TESTNET_URL = 'https://horizon-testnet.stellar.org';
 export const DEFAULT_PARALLAX_DOMAIN = 'web-mu-rosy-80.vercel.app';
+
+/** Verified Live Aquarius Constant-Product XLM/USDC Pool on Stellar Mainnet */
+export const STELLAR_MAINNET_AQUARIUS_XLM_USDC_POOL =
+  'CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE';
+
+/** Funded Stellar Mainnet Genesis account used as read-only Soroban simulation source */
+export const AQUARIUS_SIMULATION_SOURCE =
+  'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7';
 
 /** Verified Live ParallaxBook Contract on Stellar Testnet */
 export const PARALLAX_BOOK_TESTNET = 'CBQBFMUKKWW5P6Y37NKRM77PSGZGAGXQKUE2LWKVJ34MUFGYY2OPES4G';
