@@ -50,6 +50,30 @@ export default function ClaimRecoveryPage() {
   const [stellarClaimErr, setStellarClaimErr] = useState<string | null>(null);
   const [stellarClaimMsg, setStellarClaimMsg] = useState<string | null>(null);
   const [stellarMintHash, setStellarMintHash] = useState<string | null>(null);
+  const [infraHealth, setInfraHealth] = useState<{
+    stellarReady?: boolean;
+    stellarSpendableXlm?: number;
+    stellarRelayer?: string | null;
+    baseReady?: boolean;
+    baseSettler?: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    Promise.allSettled([
+      fetch('/api/cctp/stellar-claim', { cache: 'no-store' }).then((r) => r.json()),
+      fetch('/api/cctp/settle', { cache: 'no-store' }).then((r) => r.json()),
+    ]).then(([stRes, bsRes]) => {
+      const st = stRes.status === 'fulfilled' ? (stRes.value as { autoRelayReady?: boolean; relayerSpendableXlm?: number; relayerAddress?: string | null }) : {};
+      const bs = bsRes.status === 'fulfilled' ? (bsRes.value as { baseAutoSettleReady?: boolean; baseSettlerAddress?: string | null }) : {};
+      setInfraHealth({
+        stellarReady: st.autoRelayReady,
+        stellarSpendableXlm: st.relayerSpendableXlm,
+        stellarRelayer: st.relayerAddress,
+        baseReady: bs.baseAutoSettleReady,
+        baseSettler: bs.baseSettlerAddress,
+      });
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -614,6 +638,72 @@ export default function ClaimRecoveryPage() {
             </a>
           </div>
         )}
+      </section>
+
+      {/* Live Relayer Reserve & Permissionless Escrow Status */}
+      <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-ink">
+              Live Settlement &amp; Permissionless Escrow Status
+            </h2>
+            <p className="text-xs text-graphite">
+              Real-time gas readiness for automatic delivery relays plus direct on-chain self-custodial recovery contracts.
+            </p>
+          </div>
+          <a
+            href="https://basescan.org/address/0x341C73CbD8703F57394c62882F490265392d55eF#writeContract"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
+          >
+            ParallaxCctpReceiver (Base Escrow) <ExternalLink className="size-3.5" />
+          </a>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 text-xs">
+          <div className="rounded-xl border border-rule bg-paper p-3.5 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-ink">Stellar Zero-Popup Return Relayer</span>
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                  infraHealth?.stellarReady
+                    ? 'bg-net/15 text-net'
+                    : 'bg-session/20 text-ink'
+                }`}
+              >
+                {infraHealth ? (infraHealth.stellarReady ? 'AUTO-RELAY READY' : 'MANUAL CLAIM MODE') : 'CHECKING…'}
+              </span>
+            </div>
+            <p className="font-mono text-[11px] text-graphite">
+              {infraHealth?.stellarRelayer
+                ? `${infraHealth.stellarRelayer.slice(0, 6)}…${infraHealth.stellarRelayer.slice(-4)} · ${
+                    typeof infraHealth.stellarSpendableXlm === 'number'
+                      ? `${infraHealth.stellarSpendableXlm.toFixed(2)} XLM spendable`
+                      : 'live'
+                  }`
+                : 'Permissionless CctpForwarder fallback always active above.'}
+            </p>
+          </div>
+          <div className="rounded-xl border border-rule bg-paper p-3.5 space-y-1">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-ink">Base Mainnet Auto-Delivery Settler</span>
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                  infraHealth?.baseReady
+                    ? 'bg-net/15 text-net'
+                    : 'bg-session/20 text-ink'
+                }`}
+              >
+                {infraHealth ? (infraHealth.baseReady ? 'AUTO-SETTLE READY' : 'DIRECT USDC MODE') : 'CHECKING…'}
+              </span>
+            </div>
+            <p className="font-mono text-[11px] text-graphite">
+              {infraHealth?.baseSettler
+                ? `${infraHealth.baseSettler.slice(0, 6)}…${infraHealth.baseSettler.slice(-4)} · KyberSwap + LI.FI best-shares race`
+                : 'Checking Base settler gas readiness…'}
+            </p>
+          </div>
+        </div>
       </section>
     </main>
   );

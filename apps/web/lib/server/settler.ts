@@ -1213,91 +1213,136 @@ export async function settleCrossChainStockTx(
       let txValue = 0n;
       let expectedOutRaw = '0';
 
-      if (isDirectBase) {
-        // Primary on Base Mainnet: KyberSwap Aggregator (works cleanly from $0.50+ with 0 API key)
+      interface SwapRouteCandidate {
+        venue: 'kyberswap' | 'lifi';
+        approvalAddr?: Address;
+        txTo: Address;
+        txData: Hex;
+        txValue: bigint;
+        expectedOutRaw: string;
+        expectedOutBig: bigint;
+      }
+
+      const fetchKyberCandidate = async (): Promise<SwapRouteCandidate | null> => {
         try {
           const routeRes = await fetch(
             `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=${BASE_USDC_ADDRESS}&tokenOut=${targetTokenAddress}&amountIn=${netUsdcMicro.toString()}`,
             { signal: AbortSignal.timeout(10_000), cache: 'no-store' }
           );
-          if (routeRes.ok) {
-            const routeJson = (await routeRes.json()) as {
-              code?: number;
-              data?: {
-                routerAddress?: string;
-                routeSummary?: { amountOut?: string };
-              };
+          if (!routeRes.ok) return null;
+          const routeJson = (await routeRes.json()) as {
+            code?: number;
+            data?: {
+              routerAddress?: string;
+              routeSummary?: { amountOut?: string };
             };
-            if (routeJson.code === 0 && routeJson.data?.routeSummary) {
-              const buildRes = await fetch('https://aggregator-api.kyberswap.com/base/api/v1/route/build', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  routeSummary: routeJson.data.routeSummary,
-                  sender: baseAcc.address,
-                  recipient: userEvmRecipient,
-                  slippageTolerance: 300,
-                }),
-                signal: AbortSignal.timeout(10_000),
-                cache: 'no-store',
-              });
-              if (buildRes.ok) {
-                const built = (await buildRes.json()) as {
-                  code?: number;
-                  data?: { routerAddress?: string; data?: string; amountOut?: string };
-                };
-                if (built.code === 0 && built.data?.routerAddress && built.data?.data) {
-                  approvalAddr = getAddress(built.data.routerAddress);
-                  txTo = getAddress(built.data.routerAddress);
-                  txData = built.data.data as Hex;
-                  expectedOutRaw = built.data.amountOut || routeJson.data.routeSummary.amountOut || '0';
-                }
-              }
-            }
-          }
+          };
+          if (routeJson.code !== 0 || !routeJson.data?.routeSummary) return null;
+          const buildRes = await fetch('https://aggregator-api.kyberswap.com/base/api/v1/route/build', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              routeSummary: routeJson.data.routeSummary,
+              sender: baseAcc.address,
+              recipient: userEvmRecipient,
+              slippageTolerance: 300,
+            }),
+            signal: AbortSignal.timeout(10_000),
+            cache: 'no-store',
+          });
+          if (!buildRes.ok) return null;
+          const built = (await buildRes.json()) as {
+            code?: number;
+            data?: { routerAddress?: string; data?: string; amountOut?: string };
+          };
+          if (built.code !== 0 || !built.data?.routerAddress || !built.data?.data) return null;
+          const router = getAddress(built.data.routerAddress);
+          if (!BASE_ALLOWED_SWAP_ROUTERS.has(router.toLowerCase())) return null;
+          const outRaw = built.data.amountOut || routeJson.data.routeSummary.amountOut || '0';
+          const outBig = /^\d+$/.test(outRaw) ? BigInt(outRaw) : 0n;
+          if (outBig <= 0n) return null;
+          return {
+            venue: 'kyberswap',
+            approvalAddr: router,
+            txTo: router,
+            txData: built.data.data as Hex,
+            txValue: 0n,
+            expectedOutRaw: outRaw,
+            expectedOutBig: outBig,
+          };
         } catch {
-          /* fall through to LI.FI Base->Base */
+          return null;
         }
-      }
+      };
 
-      if (!txTo || !txData) {
-        const lifiHeaders: Record<string, string> = process.env.LIFI_API_KEY
-          ? { 'x-lifi-api-key': process.env.LIFI_API_KEY }
-          : {};
-        const toChainId = isDirectBase ? '8453' : '56';
-        const quoteUrl =
-          `https://li.quest/v1/quote?fromChain=8453&toChain=${toChainId}` +
-          `&fromToken=${BASE_USDC_ADDRESS}&toToken=${targetTokenAddress}` +
-          `&fromAmount=${netUsdcMicro.toString()}&fromAddress=${baseAcc.address}` +
-          `&toAddress=${userEvmRecipient}&slippage=0.03`;
+      const fetchLifiCandidate = async (): Promise<SwapRouteCandidate | null> => {
+        try {
+          const lifiHeaders: Record<string, string> = process.env.LIFI_API_KEY
+            ? { 'x-lifi-api-key': process.env.LIFI_API_KEY }
+            : {};
+          const toChainId = isDirectBase ? '8453' : '56';
+          const quoteUrl =
+            `https://li.quest/v1/quote?fromChain=8453&toChain=${toChainId}` +
+            `&fromToken=${BASE_USDC_ADDRESS}&toToken=${targetTokenAddress}` +
+            `&fromAmount=${netUsdcMicro.toString()}&fromAddress=${baseAcc.address}` +
+            `&toAddress=${userEvmRecipient}&slippage=0.03`;
+          const quoteRes = await fetch(quoteUrl, {
+            headers: lifiHeaders,
+            signal: AbortSignal.timeout(10_000),
+            cache: 'no-store',
+          });
+          if (!quoteRes.ok) return null;
+          const quote = (await quoteRes.json()) as {
+            estimate?: { approvalAddress?: string; toAmount?: string };
+            transactionRequest?: { to?: string; data?: string; value?: string };
+          };
+          if (!quote.transactionRequest?.to || !quote.transactionRequest?.data) return null;
+          const router = getAddress(quote.transactionRequest.to);
+          const appr = quote.estimate?.approvalAddress ? getAddress(quote.estimate.approvalAddress) : undefined;
+          const val = quote.transactionRequest.value ? BigInt(quote.transactionRequest.value) : 0n;
+          if (!BASE_ALLOWED_SWAP_ROUTERS.has(router.toLowerCase())) return null;
+          if (appr && !BASE_ALLOWED_SWAP_ROUTERS.has(appr.toLowerCase())) return null;
+          if (isDirectBase && val > 0n) return null;
+          if (!isDirectBase && val > MAX_BRIDGE_ETH_VALUE_WEI) return null;
+          const outRaw = quote.estimate?.toAmount ?? '0';
+          const outBig = /^\d+$/.test(outRaw) ? BigInt(outRaw) : 0n;
+          if (outBig <= 0n) return null;
+          return {
+            venue: 'lifi',
+            approvalAddr: appr,
+            txTo: router,
+            txData: quote.transactionRequest.data as Hex,
+            txValue: val,
+            expectedOutRaw: outRaw,
+            expectedOutBig: outBig,
+          };
+        } catch {
+          return null;
+        }
+      };
 
-        const quoteRes = await fetch(quoteUrl, {
-          headers: lifiHeaders,
-          signal: AbortSignal.timeout(12_000),
-          cache: 'no-store',
-        });
-        if (!quoteRes.ok) {
-          const errTxt = await quoteRes.text().catch(() => '');
-          return await refundBaseUsdc(
-            `${targetChainLabel} swap quote unavailable (${quoteRes.status}: ${errTxt.slice(0, 80)}).`
+      // Best-execution multi-venue race: compare KyberSwap & LI.FI in parallel on Base and pick strictly MORE shares
+      const candidates = isDirectBase
+        ? (await Promise.all([fetchKyberCandidate(), fetchLifiCandidate()])).filter(
+            (c): c is SwapRouteCandidate => c !== null
+          )
+        : (await Promise.all([fetchLifiCandidate()])).filter(
+            (c): c is SwapRouteCandidate => c !== null
           );
-        }
 
-        const quote = (await quoteRes.json()) as {
-          estimate?: { approvalAddress?: string; toAmount?: string };
-          transactionRequest?: { to?: string; data?: string; value?: string };
-        };
-        if (!quote.transactionRequest?.to || !quote.transactionRequest?.data) {
-          return await refundBaseUsdc('Aggregator returned no executable transactionRequest.');
-        }
-        approvalAddr = quote.estimate?.approvalAddress
-          ? getAddress(quote.estimate.approvalAddress)
-          : undefined;
-        txTo = getAddress(quote.transactionRequest.to);
-        txData = quote.transactionRequest.data as Hex;
-        txValue = quote.transactionRequest.value ? BigInt(quote.transactionRequest.value) : 0n;
-        expectedOutRaw = quote.estimate?.toAmount ?? '0';
+      candidates.sort((a, b) => (b.expectedOutBig > a.expectedOutBig ? 1 : b.expectedOutBig < a.expectedOutBig ? -1 : 0));
+      const best = candidates[0];
+      if (!best) {
+        return await refundBaseUsdc(
+          `${targetChainLabel} swap quote unavailable from allowlisted venues (KyberSwap / LI.FI).`
+        );
       }
+
+      approvalAddr = best.approvalAddr;
+      txTo = best.txTo;
+      txData = best.txData;
+      txValue = best.txValue;
+      expectedOutRaw = best.expectedOutRaw;
 
       // H3: Enforce strict router allowlist & ETH value cap (never call/approve arbitrary API addresses)
       if (

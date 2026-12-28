@@ -47,13 +47,43 @@ export function ShelfTable({ shelf, compact = false }: { shelf: ShelfView; compa
                 </td>
                 <td className="num px-3 py-2 font-mono text-xs">{w.unitWad ? dec(w.unitWad, 6) : w.unitError ? <span className="text-gross">unread</span> : '–'}</td>
                 {!compact && <td className="num px-3 py-2">{w.apiTokenPriceUsd ? `$${Number(w.apiTokenPriceUsd).toFixed(2)}` : '–'}</td>}
-                <td className="num px-3 py-2">{w.quote ? usd(w.quote.usdPerShare) : <span className="text-graphite" title={w.quoteNote ?? undefined}>no route</span>}</td>
                 <td className="num px-3 py-2">
                   {w.quote ? (
-                    w.quote.brokenQuote ? <span className="rounded bg-gross/15 px-1.5 py-0.5 text-xs text-gross">broken quote</span> : bps(w.quote.netVsReferenceBps)
+                    w.quote.brokenQuote ? (
+                      <span className="text-graphite" title="Excluded: pool liquidity is too thin for safe execution">–</span>
+                    ) : (
+                      usd(w.quote.usdPerShare)
+                    )
+                  ) : (
+                    <span className="text-graphite" title={w.quoteNote ?? undefined}>no route</span>
+                  )}
+                </td>
+                <td className="num px-3 py-2">
+                  {w.quote ? (
+                    w.quote.brokenQuote ? (
+                      <span
+                        className="rounded bg-paper-2 border border-rule px-1.5 py-0.5 text-[11px] text-graphite"
+                        title="Excluded from best-share routing: pool liquidity is too thin for reliable execution."
+                      >
+                        thin pool · excluded
+                      </span>
+                    ) : (
+                      bps(w.quote.netVsReferenceBps)
+                    )
                   ) : '–'}
                 </td>
-                <td className="num rounded-r-[12px] px-3 py-2 font-medium">{w.quote ? dec(w.quote.sharesWad, 4) : '–'}</td>
+                {!compact && (
+                  <td className="num px-3 py-2 text-xs text-graphite">
+                    {w.depth
+                      ? `${w.depth.pools} ${w.depth.pools === 1 ? 'pool' : 'pools'}${w.depth.protocols.length ? ` · ${w.depth.protocols.slice(0, 2).join(', ')}` : ''}`
+                      : w.deepestPoolUsd && w.deepestPoolUsd > 0
+                        ? `$${Math.round(w.deepestPoolUsd).toLocaleString('en-US')}`
+                        : '–'}
+                  </td>
+                )}
+                <td className="num rounded-r-[12px] px-3 py-2 font-medium">
+                  {w.quote && !w.quote.brokenQuote ? dec(w.quote.sharesWad, 4) : '–'}
+                </td>
               </tr>
             );
           })}

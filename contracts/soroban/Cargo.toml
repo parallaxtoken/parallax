@@ -12,6 +12,7 @@ members = [
     "crates/deposit-router",
     "crates/agent-policy",
     "crates/batch-router",
+    "crates/xlm-receiver",
 ]
 
 [workspace.package]

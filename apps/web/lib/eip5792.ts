@@ -18,6 +18,50 @@ interface Eip1193WalletClient {
   request: (args: { method: string; params: unknown[] }) => Promise<unknown>;
 }
 
+export type Eip5792CapabilityState = 'atomic' | 'sequential' | 'unknown';
+
+/**
+ * Probes `wallet_getCapabilities` (EIP-5792 v2.0.0 & v1.0) so the UI can honestly display
+ * whether the connected Base wallet batches `[approve, sell]` into 1 atomic signature
+ * (Coinbase Smart Wallet, MetaMask EIP-7702 Smart Accounts, etc.) or executes 2 EOA steps.
+ */
+export async function detectEip5792AtomicSupport(params: {
+  walletClient: unknown;
+  from: Address;
+  chainIdHex?: Hex;
+}): Promise<Eip5792CapabilityState> {
+  const { walletClient, from, chainIdHex = '0x2105' } = params;
+  if (!walletClient || !from) return 'unknown';
+
+  const client = walletClient as Eip1193WalletClient;
+  const targetHex = chainIdHex.toLowerCase();
+  const paramVariants: unknown[][] = [[from, [chainIdHex]], [from]];
+
+  for (const reqParams of paramVariants) {
+    try {
+      const raw = (await client.request({
+        method: 'wallet_getCapabilities',
+        params: reqParams,
+      })) as Record<string, { atomic?: { status?: string }; atomicBatch?: { supported?: boolean } }> | null;
+
+      if (!raw || typeof raw !== 'object') continue;
+      const entryKey = Object.keys(raw).find((k) => k.toLowerCase() === targetHex);
+      const cap = entryKey ? raw[entryKey] : undefined;
+      if (!cap) return 'sequential';
+
+      const status = cap.atomic?.status?.toLowerCase();
+      if (status === 'supported' || status === 'ready' || cap.atomicBatch?.supported === true) {
+        return 'atomic';
+      }
+      return 'sequential';
+    } catch {
+      // Try the next parameter shape, then fall back cleanly to 'sequential'
+    }
+  }
+
+  return 'sequential';
+}
+
 function isUserRejection(err: unknown): boolean {
   const errObj = err as { code?: number; message?: string; shortMessage?: string; cause?: { code?: number } };
   if (errObj?.code === 4001 || errObj?.cause?.code === 4001) return true;

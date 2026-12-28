@@ -1,10 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useAccount, useConnect } from 'wagmi';
+import { useConnectModal } from '@rainbow-me/rainbowkit';
 import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
+  KeyRound,
   Loader2,
   RefreshCw,
   Sparkles,
@@ -169,6 +172,47 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const [solSwapBusy, setSolSwapBusy] = useState(false);
   const [solSwapError, setSolSwapError] = useState<string | null>(null);
   const [solSwapResult, setSolSwapResult] = useState<SolanaSwapResult | null>(null);
+
+  // One-click Passkey Smart Wallet / Base EVM auto-fill (removes 2-wallet friction for Stellar-only users)
+  const { address: connectedEvmAddress } = useAccount();
+  const { connectors: evmConnectors, connectAsync: connectEvmAsync, isPending: evmConnecting } = useConnect();
+  const { openConnectModal } = useConnectModal();
+  const [awaitingPasskeyFill, setAwaitingPasskeyFill] = useState(false);
+
+  useEffect(() => {
+    if (connectedEvmAddress && (networkId === 'base' || networkId === 'bsc')) {
+      if (awaitingPasskeyFill || !recipient.trim()) {
+        setRecipient(connectedEvmAddress);
+        setAwaitingPasskeyFill(false);
+      }
+    }
+  }, [connectedEvmAddress, awaitingPasskeyFill, networkId, recipient]);
+
+  async function handleConnectPasskeyBaseWallet() {
+    if (connectedEvmAddress) {
+      setRecipient(connectedEvmAddress);
+      return;
+    }
+    const smartWalletConnector = evmConnectors.find((c) =>
+      /coinbase/i.test(c.id) || /coinbase/i.test(c.name)
+    );
+    if (smartWalletConnector) {
+      setAwaitingPasskeyFill(true);
+      try {
+        const res = await connectEvmAsync({ connector: smartWalletConnector });
+        const addr = res?.accounts?.[0];
+        if (addr) {
+          setRecipient(addr);
+          setAwaitingPasskeyFill(false);
+        }
+        return;
+      } catch {
+        setAwaitingPasskeyFill(false);
+      }
+    }
+    setAwaitingPasskeyFill(true);
+    openConnectModal?.();
+  }
 
   useEffect(() => {
     if (!isMainnetMode()) return;
@@ -942,13 +986,30 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           <label className="block text-xs font-semibold uppercase tracking-wider text-graphite">
             {RECIPIENT_LABELS[networkId]}
           </label>
-          {networkId === 'solana' && (
+          {networkId === 'solana' ? (
             <button
               type="button"
               onClick={() => void handleFillPhantomAddress()}
               className="text-[11px] font-semibold text-net hover:underline"
             >
               Connect Phantom
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={evmConnecting}
+              onClick={() => void handleConnectPasskeyBaseWallet()}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-net hover:underline disabled:opacity-50"
+              title="Create or connect a Coinbase Passkey Smart Wallet (no browser extension or seed phrase) — also enables 1-click EIP-5792 atomic Sell."
+            >
+              <KeyRound className="size-3" />
+              <span>
+                {evmConnecting
+                  ? 'Opening Passkey…'
+                  : connectedEvmAddress
+                    ? `Use ${connectedEvmAddress.slice(0, 6)}…${connectedEvmAddress.slice(-4)}`
+                    : 'Passkey Smart Wallet'}
+              </span>
             </button>
           )}
         </div>
@@ -1136,6 +1197,10 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           </>
         )}
       </button>
+
+      <p className="text-[10px] leading-relaxed text-graphite">
+        Non-custodial execution. Tokenized stocks are issuer-backed certificates subject to issuer terms and regional eligibility; not investment advice.
+      </p>
 
       {networkId === 'solana' && (
         <div className="rounded-xl border border-rule bg-paper p-3 space-y-2">

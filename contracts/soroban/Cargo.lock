@@ -1456,6 +1456,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "parallax-xlm-receiver"
+version = "0.3.0"
+dependencies = [
+ "parallax-mock-aquarius-pool",
+ "parallax-types",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -72,6 +72,12 @@ None that stop the build. The items above need an account action by the owner.
 - **Clean Swap (`/app/swap`), Parallax Agent (`/app/orbit`), MCP & UI Refresh:**
   - Shipped `/app/swap`, streamlined Parallax Agent multi-account payouts (`ParallaxAgentPolicy` v2 `CCFHQJ…R2ZU` on Testnet, atomic tx `a6e4d0…246214`), zero-admin 5-tx `ParallaxBatchRouter` (`CA2FUX…RLET`), stateless `POST /mcp` + `/llms.txt` + `/api/openapi.json`, and 60fps GSAP motion system.
 - **1080p Product Demo Video:** Added `48s` 1920×1080 @ 30fps animated product walkthrough (`docs/media/parallax-demo-1080p.mp4`) plus autoplaying inline animated WebP (`docs/media/parallax-demo.webp`) embedded directly in `README.md`.
-- **Verification:** `19/19` Soroban Rust tests + `99/99` `@parallaxtoken/stellar-sdk` tests + `8/8` CCTP envelope parser tests + `6/6` EIP-5792/`PXLM` tests + `0` TypeScript errors + GitHub Actions CI green.
+- **Tier 1 & Tier 2 Hardening & Trustless V3 Contracts (`2026-12-28`):**
+  - Fixed `ShelfTable` 7-column `Depth` alignment bug and replaced illiquid raw broken-quote values with clean `thin pool · excluded` badges; added non-custodial tokenized-equity disclosures across Buy & Sell panels.
+  - Added 1-click **Coinbase Passkey Smart Wallet** auto-fill inside the Buy card (removes two-wallet friction for Stellar-only users and unlocks EIP-5792 atomic Sell), live `wallet_getCapabilities` EIP-5792 auto-detection in `ReverseStockSellClient`, and live relayer/escrow health monitoring on `/app/claim`.
+  - Wired full 1-signature CCTP V2 execution for cross-chain Base stock legs right inside **Parallax Agent** (`/app/orbit`) so every planned leg is executable.
+  - Upgraded Base auto-settler (`apps/web/lib/server/settler.ts`) to parallel multi-venue best-shares racing (**KyberSwap vs. LI.FI**, selecting strictly higher allowlisted output).
+  - Built and tested **trustless V3 zero-relayer contracts** (ready for Mainnet activation): EVM `ParallaxCctpHookReceiver.sol` (`5/5` Foundry tests proving atomic Circle CCTP V2 `receiveMessage` → `ParallaxCctpReceiver` share-floor escrow → permissionless solver fill / self-custodial `claimRefund`) and Soroban Protocol 30 `parallax-xlm-receiver` (`4/4` Rust tests, `13.1 KB` `wasm32v1-none`, permissionless Circle `CctpForwarder` → Aquarius `USDC → XLM` direct payout).
+- **Verification:** `23/23` Soroban Rust tests + `99/99` `@parallaxtoken/stellar-sdk` tests + `13/13` web lib tests (`8/8` CCTP envelope + `5/5` EIP-5792) + `7/7` Foundry CCTP receiver/hook tests + `0` TypeScript errors + GitHub Actions CI green.
 
 

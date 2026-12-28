@@ -32,7 +32,11 @@ import {
 import Link from 'next/link';
 import { StrKey, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
 import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
-import { sendEip5792AtomicBatch } from '@/lib/eip5792';
+import {
+  detectEip5792AtomicSupport,
+  sendEip5792AtomicBatch,
+  type Eip5792CapabilityState,
+} from '@/lib/eip5792';
 import { signStellarTransactionXdr, swapMainnetUsdcToXlmViaSdex } from '@/lib/stellarWallet';
 import { useStellarWallet } from './StellarWalletProvider';
 
@@ -145,6 +149,49 @@ export function ReverseStockSellClient({
   const [claimingStellar, setClaimingStellar] = useState(false);
   const [convertingXlm, setConvertingXlm] = useState(false);
   const [xlmSwapTxHash, setXlmSwapTxHash] = useState<string | null>(null);
+  const [atomicMode, setAtomicMode] = useState<Eip5792CapabilityState>('unknown');
+  const [relayerStatus, setRelayerStatus] = useState<{
+    checked: boolean;
+    autoRelayReady: boolean;
+    spendableXlm?: number;
+  }>({ checked: false, autoRelayReady: true });
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/cctp/stellar-claim', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d: { autoRelayReady?: boolean; relayerSpendableXlm?: number }) => {
+        if (!cancelled) {
+          setRelayerStatus({
+            checked: true,
+            autoRelayReady: d.autoRelayReady !== false,
+            spendableXlm: d.relayerSpendableXlm,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!evmConnected || !evmAddress || !walletClient || sourceChain !== 'base') {
+      setAtomicMode('unknown');
+      return;
+    }
+    void detectEip5792AtomicSupport({
+      walletClient,
+      from: evmAddress,
+      chainIdHex: '0x2105',
+    }).then((mode) => {
+      if (!cancelled) setAtomicMode(mode);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [evmConnected, evmAddress, walletClient, sourceChain]);
 
   const { data: baseEthBalance, refetch: refetchEth } = useBalance({
     address: evmAddress,
@@ -981,11 +1028,15 @@ export function ReverseStockSellClient({
             {quote ? ` (≈ $${quote.usdcOutGross.toFixed(2)})` : ''}
           </span>
         </div>
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-graphite">Execution</span>
-          <span className="font-mono text-net">
+          <span className="font-mono text-right text-net">
             {sourceChain === 'base'
-              ? `1-Click Atomic Sell + Direct Stellar ${receiveAsset} Deposit`
+              ? atomicMode === 'atomic'
+                ? `1-Click EIP-5792 Atomic + Direct Stellar ${receiveAsset} (0 Stellar clicks)`
+                : atomicMode === 'sequential'
+                  ? `2-Step EOA Approve & Sell + Direct Stellar ${receiveAsset} (0 Stellar clicks)`
+                  : `1-Click Atomic (Smart Wallet) / 2-Step EOA + Direct Stellar ${receiveAsset}`
               : 'Jupiter Verified Mint Swap (External)'}
           </span>
         </div>
@@ -1102,6 +1153,19 @@ export function ReverseStockSellClient({
         </div>
       )}
 
+      {relayerStatus.checked && !relayerStatus.autoRelayReady && sourceChain === 'base' && (
+        <div className="flex items-start gap-2 rounded-xl border border-session/40 bg-session/10 p-2.5 text-[11px] text-ink">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-session" />
+          <span>
+            Stellar auto-relay gas reserve is currently low — your Base sell still executes safely, and you can finish Stellar mint permissionlessly anytime on{' '}
+            <Link href="/app/claim" className="font-semibold underline">
+              /app/claim
+            </Link>
+            .
+          </span>
+        </div>
+      )}
+
       {sourceChain === 'base' ? (
         <button
           type="button"
@@ -1118,13 +1182,15 @@ export function ReverseStockSellClient({
           {executing ? (
             <>
               <Loader2 className="size-4 animate-spin" />
-              <span>Executing 1-Click Sell…</span>
+              <span>{atomicMode === 'sequential' ? 'Executing Approve & Sell…' : 'Executing 1-Click Sell…'}</span>
             </>
           ) : (
             <>
               <BaseLogo className="size-4" />
               <span>
-                Sell {stockLabel} for {receiveAsset}
+                {atomicMode === 'sequential'
+                  ? `Approve & Sell ${stockLabel} for ${receiveAsset}`
+                  : `Sell ${stockLabel} for ${receiveAsset}`}
               </span>
               <ArrowRight className="size-4" />
             </>
@@ -1142,6 +1208,10 @@ export function ReverseStockSellClient({
           <ExternalLink className="size-4" />
         </a>
       )}
+
+      <p className="text-[10px] leading-relaxed text-graphite">
+        Non-custodial reverse bridge via immutable Base router (<code>0xEf6A…5cf3</code>) + Circle CCTP V2. Subject to issuer terms &amp; regional eligibility.
+      </p>
     </div>
   );
 }

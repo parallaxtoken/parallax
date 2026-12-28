@@ -9,12 +9,26 @@ if (typeof window !== 'undefined') {
 }
 import {
   Bot,
+  CheckCircle2,
   ExternalLink,
   Loader2,
   Send,
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import {
+  BASE_VERIFIED_STOCKS,
+  CCTP_DOMAIN,
+  DESTINATION_NETWORKS,
+  STELLAR_MAINNET,
+  STELLAR_TESTNET,
+  encodeEvmRecipient32,
+  type FlagshipStockTicker,
+} from '@parallax/registry';
+import {
+  ParallaxCctpClient,
+  estimateAquariusXlmToUsdc,
+} from '@parallaxtoken/stellar-sdk';
 import {
   getNetworkPassphrase,
   getRpcUrl,
@@ -72,6 +86,154 @@ export function FullOrbitClient() {
     explorerUrl?: string;
     error?: string;
   } | null>(null);
+  const [crossChainBusyIdx, setCrossChainBusyIdx] = useState<number | null>(null);
+  const [crossChainResults, setCrossChainResults] = useState<
+    Record<number, { ok: boolean; txHash?: string; explorerUrl?: string; note?: string; error?: string }>
+  >({});
+
+  async function executeCrossChainBaseLeg(leg: AgentBatchResponse['legs'][number]) {
+    if (!wallet) {
+      await connectFreighter();
+      return;
+    }
+    setCrossChainBusyIdx(leg.index);
+    setCrossChainResults((prev) => ({
+      ...prev,
+      [leg.index]: { ok: true, note: 'Preparing 1-signature CCTP V2 transaction…' },
+    }));
+    try {
+      const mainnet = isMainnetMode();
+      const rpcUrl = getRpcUrl();
+      const networkPassphrase = getNetworkPassphrase();
+      const cctpEntryId =
+        process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID ||
+        (mainnet ? STELLAR_MAINNET.parallaxCctpEntryContractId! : STELLAR_TESTNET.parallaxCctpEntryContractId!);
+
+      const deliveryRecipient32 = encodeEvmRecipient32(leg.recipient);
+      let mintRecipient32 = deliveryRecipient32;
+      let autoSettle = false;
+
+      if (mainnet && leg.ticker !== 'USDC' && leg.ticker in BASE_VERIFIED_STOCKS) {
+        try {
+          const sRes = await fetch('/api/cctp/settle', { cache: 'no-store' });
+          const sData = (await sRes.json()) as { baseAutoSettleReady?: boolean; baseSettlerAddress?: string };
+          if (sData.baseAutoSettleReady && sData.baseSettlerAddress) {
+            mintRecipient32 = encodeEvmRecipient32(sData.baseSettlerAddress);
+            autoSettle = true;
+          }
+        } catch {
+          /* direct USDC delivery fallback */
+        }
+      }
+
+      const cctpClient = new ParallaxCctpClient({
+        contractId: cctpEntryId,
+        rpcUrl,
+        networkPassphrase,
+      });
+
+      const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
+      const forwardFeeStroops = BigInt(Math.round(DESTINATION_NETWORKS.base.estimatedForwardFeeUsd * 1e7));
+      const maxWrapperFeeStroops = 5_000_000n;
+      const tickerKey = (leg.ticker in BASE_VERIFIED_STOCKS ? leg.ticker : 'USDC') as FlagshipStockTicker | 'USDC';
+      const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
+
+      let prepared: Awaited<ReturnType<ParallaxCctpClient['prepareBuyStockCrossChainV2Tx']>>;
+      if (leg.payAsset === 'XLM') {
+        const xlmStroops = BigInt(Math.round(leg.amount * 1e7));
+        const estUsdcStroops = await estimateAquariusXlmToUsdc({
+          rpcUrl,
+          networkPassphrase,
+          xlmStroops,
+          sourceAccount: wallet.publicKey,
+        });
+        if (!estUsdcStroops || estUsdcStroops <= 0n) {
+          throw new Error('Live Aquarius XLM→USDC quote unavailable; retry shortly.');
+        }
+        const minUsdcOutStroops = (estUsdcStroops * 97n) / 100n;
+        prepared = await cctpClient.prepareBuyStockCrossChainWithXlmTx({
+          user: wallet.publicKey,
+          xlmAmountStroops: xlmStroops,
+          minUsdcOutStroops,
+          useContractSwap: true,
+          destinationDomain: CCTP_DOMAIN.base,
+          routeMode: DESTINATION_NETWORKS.base.routeModeEnum,
+          mintRecipient32,
+          deliveryRecipient32,
+          ticker: tickerKey,
+          minSharesWad: 1n,
+          deadlineSec,
+          maxFeeStroops: forwardFeeStroops,
+          maxWrapperFeeStroops,
+          minFinalityThreshold: 1000,
+          approvalExpirationLedger: latestLedger + 60,
+        });
+      } else {
+        const rawStroops = BigInt(Math.floor(leg.amount * 1e7));
+        const usdcStroops = (rawStroops / 10n) * 10n;
+        prepared = await cctpClient.prepareBuyStockCrossChainV2Tx({
+          user: wallet.publicKey,
+          amountStroops: usdcStroops,
+          destinationDomain: CCTP_DOMAIN.base,
+          routeMode: DESTINATION_NETWORKS.base.routeModeEnum,
+          mintRecipient32,
+          deliveryRecipient32,
+          ticker: tickerKey,
+          minSharesWad: 1n,
+          deadlineSec,
+          maxFeeStroops: forwardFeeStroops,
+          maxWrapperFeeStroops,
+          minFinalityThreshold: 1000,
+          approvalExpirationLedger: latestLedger + 60,
+        });
+      }
+
+      const signedXdr = await signStellarTransactionXdr(prepared.toXDR(), wallet);
+      const tx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
+      const server = new rpc.Server(rpcUrl);
+      const sent = await server.sendTransaction(tx);
+      if (sent.status === 'ERROR') {
+        throw new Error(`Stellar submission rejected: ${JSON.stringify(sent.errorResult ?? sent)}`);
+      }
+      const polled = await server.pollTransaction(sent.hash, { attempts: 18 });
+      if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
+        throw new Error(`Stellar transaction finished with status: ${polled.status}`);
+      }
+
+      const explorerUrl = `${mainnet ? 'https://stellar.expert/explorer/public/tx/' : 'https://stellar.expert/explorer/testnet/tx/'}${sent.hash}`;
+
+      // Kick off auto-settlement asynchronously if targeting Base Mainnet stock
+      if (autoSettle) {
+        void fetch('/api/cctp/settle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ txHash: sent.hash }),
+        }).catch(() => {});
+      }
+
+      setCrossChainResults((prev) => ({
+        ...prev,
+        [leg.index]: {
+          ok: true,
+          txHash: sent.hash,
+          explorerUrl,
+          note: autoSettle
+            ? `Confirmed! Circle CCTP V2 → Base ${leg.ticker} auto-delivery triggered.`
+            : `Confirmed! Circle CCTP V2 burn sent to Base.`,
+        },
+      }));
+    } catch (e) {
+      setCrossChainResults((prev) => ({
+        ...prev,
+        [leg.index]: {
+          ok: false,
+          error: e instanceof Error ? e.message : 'Cross-chain leg failed.',
+        },
+      }));
+    } finally {
+      setCrossChainBusyIdx(null);
+    }
+  }
 
   async function planAgentBatch() {
     setBatchLoading(true);
@@ -343,27 +505,88 @@ export function FullOrbitClient() {
                     <th className="px-3 py-2">Asset / Stock</th>
                     <th className="px-3 py-2">USD Value</th>
                     <th className="px-3 py-2">Route</th>
+                    <th className="px-3 py-2 text-right">Execute</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-rule font-mono">
-                  {batchPlan.legs.map((l) => (
-                    <tr key={`${l.index}-${l.recipient}`} data-agent-reveal>
-                      <td className="px-3 py-2 text-graphite">{l.index}</td>
-                      <td className="px-3 py-2 uppercase font-semibold text-net">{l.chain}</td>
-                      <td className="px-3 py-2 text-ink">
-                        {l.recipient.slice(0, 10)}…{l.recipient.slice(-6)}
-                      </td>
-                      <td className="px-3 py-2 text-ink">
-                        {l.amount} {l.payAsset} → {l.ticker}
-                      </td>
-                      <td className="num px-3 py-2 text-ink">${l.usdcValue.toFixed(2)}</td>
-                      <td className="px-3 py-2 text-graphite">{l.estimatedOutput}</td>
-                    </tr>
-                  ))}
+                  {batchPlan.legs.map((l) => {
+                    const legRes = crossChainResults[l.index];
+                    return (
+                      <tr key={`${l.index}-${l.recipient}`} data-agent-reveal>
+                        <td className="px-3 py-2 text-graphite">{l.index}</td>
+                        <td className="px-3 py-2 uppercase font-semibold text-net">{l.chain}</td>
+                        <td className="px-3 py-2 text-ink">
+                          {l.recipient.slice(0, 10)}…{l.recipient.slice(-6)}
+                        </td>
+                        <td className="px-3 py-2 text-ink">
+                          {l.amount} {l.payAsset} → {l.ticker}
+                        </td>
+                        <td className="num px-3 py-2 text-ink">${l.usdcValue.toFixed(2)}</td>
+                        <td className="px-3 py-2 text-graphite">{l.estimatedOutput}</td>
+                        <td className="px-3 py-2 text-right">
+                          {l.chain === 'base' && l.valid && batchPlan.policyVerdict === 'APPROVED' ? (
+                            legRes?.txHash ? (
+                              <a
+                                href={legRes.explorerUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-net underline"
+                              >
+                                <CheckCircle2 className="size-3" /> Sent
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={crossChainBusyIdx !== null}
+                                onClick={() => void executeCrossChainBaseLeg(l)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-net px-2.5 py-1 text-[11px] font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+                              >
+                                {crossChainBusyIdx === l.index ? (
+                                  <Loader2 className="size-3 animate-spin" />
+                                ) : (
+                                  <Send className="size-3" />
+                                )}
+                                <span>{wallet ? '1-Sig Execute' : 'Connect'}</span>
+                              </button>
+                            )
+                          ) : l.chain === 'stellar' ? (
+                            <span className="text-[11px] text-graphite">In Atomic Tx</span>
+                          ) : (
+                            <span className="text-[11px] text-graphite">–</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
+
+          {Object.entries(crossChainResults).map(([idxStr, r]) => (
+            <div
+              key={`cc-res-${idxStr}`}
+              className={`rounded-xl border p-3 text-xs ${
+                r.ok ? 'border-net/40 bg-net/10 text-ink' : 'border-gross/40 bg-gross/10 text-gross'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Leg #{idxStr}: {r.ok ? r.note : r.error}
+                </span>
+                {r.explorerUrl && (
+                  <a
+                    href={r.explorerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-net underline"
+                  >
+                    StellarExpert <ExternalLink className="size-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+          ))}
 
           {batchTxResult && (
             <div
