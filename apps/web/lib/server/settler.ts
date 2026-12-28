@@ -2,7 +2,6 @@ import 'server-only';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import {
   BASE_VERIFIED_STOCKS,
-  FLAGSHIP_STOCK_TICKERS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
@@ -10,16 +9,12 @@ import {
   wrappersFor,
   type FlagshipStockTicker,
 } from '@parallax/registry';
+import { Keypair, StrKey, rpc } from '@stellar/stellar-sdk';
 import {
-  Address as StellarAddress,
-  FeeBumpTransaction,
-  Keypair,
-  StrKey,
-  TransactionBuilder,
-  rpc,
-  scValToNative,
-  xdr,
-} from '@stellar/stellar-sdk';
+  base58Encode,
+  decodeRecipient32,
+  extractBuyIntentFromStellarEnvelope,
+} from '@/lib/cctpEnvelope';
 import {
   SEP53_PREFIX,
   deliveryIntentTransferId,
@@ -59,7 +54,6 @@ const BASE_ALLOWED_SWAP_ROUTERS = new Set<string>([
 ]);
 const MAX_BRIDGE_ETH_VALUE_WEI = 5_000_000_000_000_000n; // 0.005 ETH max for Base->BSC bridge fee
 const PKCS8_ED25519_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
-const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 
 export interface SettlerStatusSummary {
   ok: true;
@@ -355,21 +349,9 @@ async function lookupVerifiedIntent(params: {
   return null;
 }
 
-function base58Encode(bytes: Uint8Array): string {
-  let num = 0n;
-  for (const b of bytes) {
-    num = num * 256n + BigInt(b);
-  }
-  let out = '';
-  while (num > 0n) {
-    out = BASE58_ALPHABET[Number(num % 58n)] + out;
-    num /= 58n;
-  }
-  for (const b of bytes) {
-    if (b === 0) out = '1' + out;
-    else break;
-  }
-  return out || '1';
+function hex32ToBytes(hex: string): Uint8Array | null {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(hex)) return null;
+  return Buffer.from(hex.slice(2), 'hex');
 }
 
 function getBaseSettlerAccount() {
@@ -669,82 +651,6 @@ async function writeConvexSettlement(params: {
   }
 }
 
-function extractBuyIntentFromStellarEnvelope(envelopeXdr: string): {
-  user: string | null;
-  ticker: DeliveryIntentTicker | null;
-  destinationDomain: number | null;
-  routeMode: number;
-  amountStroops: bigint | null;
-  minSharesWad: bigint | null;
-  deadlineSec: bigint | null;
-} {
-  const parsed = TransactionBuilder.fromXDR(envelopeXdr, STELLAR_MAINNET_PASSPHRASE);
-  const inner = parsed instanceof FeeBumpTransaction ? parsed.innerTransaction : parsed;
-
-  let user: string | null = null;
-  let ticker: DeliveryIntentTicker | null = null;
-  let destinationDomain: number | null = null;
-  let routeMode = 0;
-  let amountStroops: bigint | null = null;
-  let minSharesWad: bigint | null = null;
-  let deadlineSec: bigint | null = null;
-
-  for (const op of inner.operations) {
-    if (
-      op.type === 'invokeHostFunction' &&
-      'func' in op &&
-      op.func.type === 'hostFunctionTypeInvokeContract'
-    ) {
-      const ic = op.func.invokeContract as {
-        contractAddress?: xdr.ScAddress;
-        functionName: { toString(): string; bytes?: Uint8Array };
-        args: xdr.ScVal[];
-      };
-      // M10: Verify the invoked contract is Parallax's official ParallaxCctpEntry (CBI5…)
-      if (ic.contractAddress) {
-        try {
-          const invokedContractId = StellarAddress.fromScAddress(ic.contractAddress).toString();
-          if (invokedContractId !== PARALLAX_CCTP_ENTRY_ID) {
-            continue;
-          }
-        } catch {
-          continue;
-        }
-      }
-      const fnName = ic.functionName.bytes
-        ? Buffer.from(ic.functionName.bytes).toString('utf8')
-        : ic.functionName.toString();
-      if (fnName === 'buy_stock_cross_chain' && ic.args.length > 0) {
-        const nativeArg = scValToNative(ic.args[0]!) as Record<string, unknown>;
-        if (typeof nativeArg.user === 'string') {
-          user = nativeArg.user;
-        }
-        const rawTicker = String(nativeArg.ticker ?? '').toUpperCase();
-        if (rawTicker === 'USDC' || (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
-          ticker = rawTicker as DeliveryIntentTicker;
-        }
-        if (typeof nativeArg.destination_domain === 'number') {
-          destinationDomain = nativeArg.destination_domain;
-        }
-        if (typeof nativeArg.route_mode === 'number') {
-          routeMode = nativeArg.route_mode;
-        }
-        if (typeof nativeArg.amount === 'bigint' || typeof nativeArg.amount === 'number') {
-          amountStroops = BigInt(nativeArg.amount);
-        }
-        if (typeof nativeArg.min_shares_wad === 'bigint' || typeof nativeArg.min_shares_wad === 'number') {
-          minSharesWad = BigInt(nativeArg.min_shares_wad);
-        }
-        if (typeof nativeArg.deadline === 'bigint' || typeof nativeArg.deadline === 'number') {
-          deadlineSec = BigInt(nativeArg.deadline);
-        }
-      }
-    }
-  }
-
-  return { user, ticker, destinationDomain, routeMode, amountStroops, minSharesWad, deadlineSec };
-}
-
 export async function settleCrossChainStockTx(
   txHash: string,
   signedIntent?: SignedIntentInput
@@ -810,12 +716,16 @@ export async function settleCrossChainStockTx(
     };
   }
 
-  const intent = extractBuyIntentFromStellarEnvelope(envelopeB64);
+  const intent = extractBuyIntentFromStellarEnvelope(
+    envelopeB64,
+    PARALLAX_CCTP_ENTRY_ID,
+    STELLAR_MAINNET_PASSPHRASE
+  );
   if (
+    !intent.intentVersion ||
     !intent.user ||
     !intent.ticker ||
     intent.destinationDomain === null ||
-    intent.amountStroops === null ||
     intent.deadlineSec === null
   ) {
     return {
@@ -829,15 +739,61 @@ export async function settleCrossChainStockTx(
     };
   }
 
-  // 2. Verify user-signed SEP-53 delivery intent matching this exact on-chain burn
-  const verifiedIntent = await lookupVerifiedIntent({
-    user: intent.user,
-    ticker: intent.ticker,
-    destinationDomain: intent.destinationDomain,
-    amountStroops: intent.amountStroops.toString(),
-    deadlineSec: intent.deadlineSec.toString(),
-    fallbackSignedIntent: signedIntent,
-  });
+  // 2. Verify recipient intent:
+  //    - v2 / xlm_v2: delivery_recipient is cryptographically signed inside the Stellar envelope (no SEP-53 required).
+  //    - v1 (legacy): require user-signed SEP-53 delivery intent matching this exact on-chain burn.
+  let verifiedIntent: DeliveryIntentPayload | null;
+  if (intent.intentVersion === 'v2' || intent.intentVersion === 'xlm_v2') {
+    const validAmount =
+      intent.intentVersion === 'v2'
+        ? intent.amountStroops !== null && intent.amountStroops > 0n
+        : intent.xlmAmountStroops !== null &&
+          intent.xlmAmountStroops > 0n &&
+          intent.minUsdcOutStroops !== null &&
+          intent.minUsdcOutStroops > 0n;
+    if (!validAmount || !intent.deliveryRecipient || !intent.mintRecipientHex) {
+      return {
+        status: 400,
+        body: {
+          ok: false,
+          state: 'ERROR',
+          txHash: cleanHash,
+          error: 'Invalid or incomplete v2/XLM cross-chain envelope fields.',
+        },
+      };
+    }
+    // For xlm_v2, exact USDC burned is only known post-swap via Iris netUsdcMicro; store minUsdcOutStroops as floor.
+    const floorStroops =
+      intent.intentVersion === 'v2' ? intent.amountStroops! : intent.minUsdcOutStroops!;
+    verifiedIntent = {
+      user: intent.user,
+      ticker: intent.ticker,
+      destinationDomain: intent.destinationDomain,
+      recipient: intent.deliveryRecipient,
+      amountStroops: floorStroops.toString(),
+      deadlineSec: intent.deadlineSec.toString(),
+    };
+  } else {
+    if (intent.amountStroops === null) {
+      return {
+        status: 400,
+        body: {
+          ok: false,
+          state: 'ERROR',
+          txHash: cleanHash,
+          error: 'Could not extract buy_stock_cross_chain fields from Stellar transaction.',
+        },
+      };
+    }
+    verifiedIntent = await lookupVerifiedIntent({
+      user: intent.user,
+      ticker: intent.ticker,
+      destinationDomain: intent.destinationDomain,
+      amountStroops: intent.amountStroops.toString(),
+      deadlineSec: intent.deadlineSec.toString(),
+      fallbackSignedIntent: signedIntent,
+    });
+  }
 
   if (!verifiedIntent) {
     return {
@@ -944,6 +900,22 @@ export async function settleCrossChainStockTx(
           note: 'USDC was minted directly to the user wallet rather than the auto-settler.',
         },
       };
+    }
+
+    if (intent.intentVersion === 'v2' || intent.intentVersion === 'xlm_v2') {
+      const mintBytes = intent.mintRecipientHex ? hex32ToBytes(intent.mintRecipientHex) : null;
+      const envelopeMintEvm = mintBytes ? decodeRecipient32(mintBytes, 6) : null;
+      if (intent.destinationDomain !== destDomain || envelopeMintEvm !== baseAcc.address.toLowerCase()) {
+        return {
+          status: 400,
+          body: {
+            ok: false,
+            state: 'ERROR',
+            txHash: cleanHash,
+            error: 'On-chain envelope mint_recipient or destination_domain does not match Circle Iris attestation.',
+          },
+        };
+      }
     }
 
     const userEvmRecipient = getAddress(verifiedIntent.recipient);
@@ -1474,6 +1446,22 @@ export async function settleCrossChainStockTx(
           note: 'USDC was minted directly to the user Solana wallet rather than the auto-settler.',
         },
       };
+    }
+
+    if (intent.intentVersion === 'v2' || intent.intentVersion === 'xlm_v2') {
+      const mintBytes = intent.mintRecipientHex ? hex32ToBytes(intent.mintRecipientHex) : null;
+      const envelopeMintSol = mintBytes ? decodeRecipient32(mintBytes, 5) : null;
+      if (intent.destinationDomain !== destDomain || envelopeMintSol !== solKeys.address) {
+        return {
+          status: 400,
+          body: {
+            ok: false,
+            state: 'ERROR',
+            txHash: cleanHash,
+            error: 'On-chain envelope mint_recipient or destination_domain does not match Circle Iris attestation.',
+          },
+        };
+      }
     }
 
     const userSolRecipient = verifiedIntent.recipient;
