@@ -38,7 +38,7 @@ import {
   encodeEvmRecipient32,
   encodeSolanaRecipient32,
 } from '@parallax/registry';
-import { ParallaxCctpClient } from '@parallaxtoken/stellar-sdk';
+import { ParallaxCctpClient, estimateAquariusXlmToUsdc } from '@parallaxtoken/stellar-sdk';
 import { StrKey, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
 import {
   getNetworkPassphrase,
@@ -243,7 +243,7 @@ export function StablecoinSwapClient() {
   const [pendingBaseBurnForRelay, setPendingBaseBurnForRelay] = useState<string | null>(null);
   const [pendingBscSettle, setPendingBscSettle] = useState<{
     txHash: string;
-    signedIntent: { message: string; signatureBase64: string; signerAddress: string };
+    signedIntent?: { message: string; signatureBase64: string; signerAddress: string } | null;
   } | null>(null);
   const [needsManualStellarClaim, setNeedsManualStellarClaim] = useState(false);
   const [claimingStellar, setClaimingStellar] = useState(false);
@@ -471,7 +471,7 @@ export function StablecoinSwapClient() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             txHash: pendingBscSettle.txHash,
-            signedIntent: pendingBscSettle.signedIntent,
+            ...(pendingBscSettle.signedIntent ? { signedIntent: pendingBscSettle.signedIntent } : {}),
           }),
         });
         const d = (await res.json()) as {
@@ -751,6 +751,12 @@ export function StablecoinSwapClient() {
       setError(`Insufficient Stellar USDC (${stellarBalances.usdc.toFixed(4)} available).`);
       return;
     }
+    if (isMainnetMode() && fromAsset === 'XLM' && stellarBalances.xlm < validAmt + 0.5) {
+      setError(
+        `Insufficient Stellar XLM (${stellarBalances.xlm.toFixed(2)} XLM available; need ${(validAmt + 0.5).toFixed(2)} XLM including 0.50 XLM reserve for network fees).`
+      );
+      return;
+    }
     if (toChain === 'solana' && !recipientCheck.usdcTokenAccount) {
       setError(
         'This Solana wallet has no USDC token account (ATA) yet. Initialize/hold USDC once in Phantom before bridging.'
@@ -764,76 +770,29 @@ export function StablecoinSwapClient() {
 
     setBusy(true);
     try {
+      const mainnet = isMainnetMode();
       const rpcUrl = getRpcUrl();
       const networkPassphrase = getNetworkPassphrase();
       const cctpEntryId =
         process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID ||
-        (isMainnetMode()
+        (mainnet
           ? STELLAR_MAINNET.parallaxCctpEntryContractId!
           : STELLAR_TESTNET.parallaxCctpEntryContractId!);
       const cctpClient = new ParallaxCctpClient({ contractId: cctpEntryId, rpcUrl, networkPassphrase });
 
-      let usdcStroopsToSpend: bigint;
-      if (fromAsset === 'XLM') {
-        setStatusMsg('1/2 · Sign in Freighter to swap XLM → Circle USDC on Stellar SDEX…');
-        const sdex = await swapXlmToMainnetUsdcViaSdex(stellarWallet, validAmt);
-        usdcStroopsToSpend = sdex.receivedUsdcStroops;
-      } else {
-        const rawStroops = BigInt(Math.floor(validAmt * 1e7));
-        usdcStroopsToSpend = (rawStroops / 10n) * 10n;
-      }
-
-      const minRequiredUsd = toChain === 'solana' ? 1.7 : 1.0;
-      const minRequiredStroops = BigInt(Math.round(minRequiredUsd * 1e7));
-      if (usdcStroopsToSpend < minRequiredStroops) {
-        throw new Error(
-          `Minimum Stellar → ${CHAIN_LABELS[toChain]} USDC swap is $${minRequiredUsd.toFixed(2)} USDC (covers Circle CCTP V2 forward fee).`
-        );
-      }
-
       const spec = DESTINATION_NETWORKS[toChain];
       const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
-      let signedIntentProof: { message: string; signatureBase64: string; signerAddress: string } | null = null;
-
-      if (toChain === 'bsc') {
-        setStatusMsg('Sign BNB Chain recipient delivery intent in Freighter…');
-        const intentMessage = buildDeliveryIntentMessage({
-          user: stellarWallet.publicKey,
-          ticker: 'USDC',
-          destinationDomain: 6,
-          recipient: recipient.trim(),
-          amountStroops: usdcStroopsToSpend.toString(),
-          deadlineSec: deadlineSec.toString(),
-        });
-        const sig = await signStellarMessageSep53(intentMessage, stellarWallet);
-        const intentRes = await fetch('/api/cctp/intent', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: intentMessage,
-            signatureBase64: sig.signatureBase64,
-            signerAddress: sig.signerAddress,
-          }),
-        });
-        const ij = (await intentRes.json()) as { ok?: boolean; error?: string };
-        if (!intentRes.ok || !ij.ok) {
-          throw new Error(ij.error || 'Could not register BNB Chain delivery intent.');
-        }
-        signedIntentProof = {
-          message: intentMessage,
-          signatureBase64: sig.signatureBase64,
-          signerAddress: sig.signerAddress,
-        };
-      }
-
-      const recipientBytes =
+      const minRequiredUsd = toChain === 'solana' ? 1.7 : 1.0;
+      const minRequiredStroops = toChain === 'solana' ? 17_000_000n : 10_000_000n;
+      const deliveryRecipient32 =
+        toChain === 'solana'
+          ? encodeSolanaRecipient32(recipientCheck.usdcTokenAccount!)
+          : encodeEvmRecipient32(recipient.trim());
+      const mintRecipient32 =
         toChain === 'bsc'
           ? encodeEvmRecipient32(settlerInfo!.baseSettlerAddress!)
-          : toChain === 'solana'
-            ? encodeSolanaRecipient32(recipientCheck.usdcTokenAccount!)
-            : encodeEvmRecipient32(recipient.trim());
+          : deliveryRecipient32;
 
-      const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
       // Use live Circle Iris forwardFee with safe headroom ($0.08 Base/BSC, $0.14 Solana) so forwarding never stalls!
       const liveForwardUsd = Math.max(
         toChain === 'solana' ? 0.14 : 0.08,
@@ -842,21 +801,142 @@ export function StablecoinSwapClient() {
       const forwardFeeStroops = BigInt(Math.round(liveForwardUsd * 1e7));
       const maxWrapperFeeStroops = BigInt(Math.max(5_000_000, Math.round(((quote?.totalFeeUsd ?? 0.5) + 0.5) * 1e7)));
 
-      setStatusMsg(`Confirm USDC bridge to ${CHAIN_LABELS[toChain]} in Freighter…`);
-      const prepared = await cctpClient.prepareBuyStockCrossChainTx({
-        user: stellarWallet.publicKey,
-        amountStroops: usdcStroopsToSpend,
-        destinationDomain: spec.cctpDomain,
-        routeMode: spec.routeModeEnum,
-        mintRecipient32: recipientBytes,
-        ticker: 'USDC',
-        minSharesWad: 1n,
-        maxFeeStroops: forwardFeeStroops,
-        maxWrapperFeeStroops,
-        minFinalityThreshold: 1000,
-        approvalExpirationLedger: latestLedger + 60,
-        deadlineSec,
-      });
+      let signedIntentProof: { message: string; signatureBase64: string; signerAddress: string } | null = null;
+      let prepared: Awaited<ReturnType<ParallaxCctpClient['prepareBuyStockCrossChainTx']>>;
+
+      if (mainnet) {
+        if (fromAsset === 'XLM') {
+          const xlmStroops = BigInt(Math.round(validAmt * 1e7));
+          let estimatedUsdcStroops: bigint;
+          try {
+            estimatedUsdcStroops = await estimateAquariusXlmToUsdc({
+              rpcUrl,
+              networkPassphrase,
+              xlmStroops,
+              sourceAccount: stellarWallet.publicKey,
+            });
+          } catch {
+            estimatedUsdcStroops = BigInt(Math.floor(validAmt * (quote?.xlmPriceUsd ?? 0.1) * 1e7));
+          }
+          const minUsdcOutStroops = (estimatedUsdcStroops * 98n) / 100n;
+          if (minUsdcOutStroops < minRequiredStroops) {
+            const estMinUsd = (Number(minUsdcOutStroops) / 1e7).toFixed(2);
+            throw new Error(
+              `Minimum Stellar → ${CHAIN_LABELS[toChain]} swap after 2% slippage is $${minRequiredUsd.toFixed(2)} USDC (estimated min: $${estMinUsd} USDC). Increase your XLM amount.`
+            );
+          }
+
+          const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
+          setStatusMsg(`Confirm in Freighter → Swapping XLM & bridging USDC to ${CHAIN_LABELS[toChain]}…`);
+          prepared = await cctpClient.prepareBuyStockCrossChainWithXlmTx({
+            user: stellarWallet.publicKey,
+            xlmAmountStroops: xlmStroops,
+            minUsdcOutStroops,
+            destinationDomain: spec.cctpDomain,
+            routeMode: spec.routeModeEnum,
+            mintRecipient32,
+            deliveryRecipient32,
+            ticker: 'USDC',
+            minSharesWad: 1n,
+            maxFeeStroops: forwardFeeStroops,
+            maxWrapperFeeStroops,
+            minFinalityThreshold: 1000,
+            approvalExpirationLedger: latestLedger + 60,
+            deadlineSec,
+            useContractSwap: !stellarBalances.hasUsdcTrustline,
+          });
+        } else {
+          const rawStroops = BigInt(Math.floor(validAmt * 1e7));
+          const usdcStroopsToSpend = (rawStroops / 10n) * 10n;
+          if (usdcStroopsToSpend < minRequiredStroops) {
+            throw new Error(
+              `Minimum Stellar → ${CHAIN_LABELS[toChain]} USDC swap is $${minRequiredUsd.toFixed(2)} USDC (covers Circle CCTP V2 forward fee).`
+            );
+          }
+
+          const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
+          setStatusMsg(`Confirm in Freighter → Bridging USDC to ${CHAIN_LABELS[toChain]}…`);
+          prepared = await cctpClient.prepareBuyStockCrossChainV2Tx({
+            user: stellarWallet.publicKey,
+            amountStroops: usdcStroopsToSpend,
+            destinationDomain: spec.cctpDomain,
+            routeMode: spec.routeModeEnum,
+            mintRecipient32,
+            deliveryRecipient32,
+            ticker: 'USDC',
+            minSharesWad: 1n,
+            maxFeeStroops: forwardFeeStroops,
+            maxWrapperFeeStroops,
+            minFinalityThreshold: 1000,
+            approvalExpirationLedger: latestLedger + 60,
+            deadlineSec,
+          });
+        }
+      } else {
+        let usdcStroopsToSpend: bigint;
+        if (fromAsset === 'XLM') {
+          setStatusMsg('1/2 · Sign in Freighter to swap XLM → Circle USDC on Stellar SDEX…');
+          const sdex = await swapXlmToMainnetUsdcViaSdex(stellarWallet, validAmt);
+          usdcStroopsToSpend = sdex.receivedUsdcStroops;
+        } else {
+          const rawStroops = BigInt(Math.floor(validAmt * 1e7));
+          usdcStroopsToSpend = (rawStroops / 10n) * 10n;
+        }
+
+        if (usdcStroopsToSpend < minRequiredStroops) {
+          throw new Error(
+            `Minimum Stellar → ${CHAIN_LABELS[toChain]} USDC swap is $${minRequiredUsd.toFixed(2)} USDC (covers Circle CCTP V2 forward fee).`
+          );
+        }
+
+        if (toChain === 'bsc') {
+          setStatusMsg('Sign BNB Chain recipient delivery intent in Freighter…');
+          const intentMessage = buildDeliveryIntentMessage({
+            user: stellarWallet.publicKey,
+            ticker: 'USDC',
+            destinationDomain: 6,
+            recipient: recipient.trim(),
+            amountStroops: usdcStroopsToSpend.toString(),
+            deadlineSec: deadlineSec.toString(),
+          });
+          const sig = await signStellarMessageSep53(intentMessage, stellarWallet);
+          const intentRes = await fetch('/api/cctp/intent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: intentMessage,
+              signatureBase64: sig.signatureBase64,
+              signerAddress: sig.signerAddress,
+            }),
+          });
+          const ij = (await intentRes.json()) as { ok?: boolean; error?: string };
+          if (!intentRes.ok || !ij.ok) {
+            throw new Error(ij.error || 'Could not register BNB Chain delivery intent.');
+          }
+          signedIntentProof = {
+            message: intentMessage,
+            signatureBase64: sig.signatureBase64,
+            signerAddress: sig.signerAddress,
+          };
+        }
+
+        const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
+        setStatusMsg(`Confirm USDC bridge to ${CHAIN_LABELS[toChain]} in Freighter…`);
+        prepared = await cctpClient.prepareBuyStockCrossChainTx({
+          user: stellarWallet.publicKey,
+          amountStroops: usdcStroopsToSpend,
+          destinationDomain: spec.cctpDomain,
+          routeMode: spec.routeModeEnum,
+          mintRecipient32,
+          ticker: 'USDC',
+          minSharesWad: 1n,
+          maxFeeStroops: forwardFeeStroops,
+          maxWrapperFeeStroops,
+          minFinalityThreshold: 1000,
+          approvalExpirationLedger: latestLedger + 60,
+          deadlineSec,
+        });
+      }
 
       const signedXdr = await signStellarTransactionXdr(prepared.toXDR(), stellarWallet);
       const server = new rpc.Server(rpcUrl);
@@ -870,10 +950,13 @@ export function StablecoinSwapClient() {
       }
 
       setSourceTxHash(sent.hash);
-      setSourceTxUrl(`https://stellar.expert/explorer/public/tx/${sent.hash}`);
+      setSourceTxUrl(`https://stellar.expert/explorer/${mainnet ? 'public' : 'testnet'}/tx/${sent.hash}`);
 
-      if (toChain === 'bsc' && signedIntentProof) {
-        setPendingBscSettle({ txHash: sent.hash, signedIntent: signedIntentProof });
+      if (toChain === 'bsc' && (mainnet || signedIntentProof)) {
+        setPendingBscSettle({
+          txHash: sent.hash,
+          signedIntent: mainnet ? null : signedIntentProof,
+        });
         setStatusMsg('Stellar burn confirmed! Bridging Circle CCTP V2 → BNB Chain USDC (~90s)…');
       } else {
         setStatusMsg(

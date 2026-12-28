@@ -24,7 +24,11 @@ import {
   type DestinationNetworkId,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { ParallaxCctpClient, ParallaxRouterClient } from '@parallaxtoken/stellar-sdk';
+import {
+  ParallaxCctpClient,
+  ParallaxRouterClient,
+  estimateAquariusXlmToUsdc,
+} from '@parallaxtoken/stellar-sdk';
 import { TransactionBuilder, rpc, scValToNative } from '@stellar/stellar-sdk';
 import {
   getNetworkPassphrase,
@@ -32,7 +36,6 @@ import {
   isMainnetMode,
   signStellarMessageSep53,
   signStellarTransactionXdr,
-  swapXlmToMainnetUsdcViaSdex,
 } from '@/lib/stellarWallet';
 import { buildDeliveryIntentMessage } from '@/lib/deliveryIntent';
 import { useStellarWallet } from './StellarWalletProvider';
@@ -448,6 +451,12 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       );
       return;
     }
+    if (isMainnetMode() && payAsset === 'XLM' && balances.xlm < payNum + 0.5) {
+      setTxError(
+        `Insufficient Stellar XLM balance (${balances.xlm.toFixed(2)} XLM available; need ${(payNum + 0.5).toFixed(2)} XLM including 0.50 XLM reserve for network fees).`
+      );
+      return;
+    }
     if (networkId === 'solana' && !useAutoStockSettle && !recipientCheck?.usdcTokenAccount) {
       setTxError(
         'Direct Solana CCTP delivery requires an existing Solana USDC token account (ATA) on that wallet. Open Phantom and hold/initialize USDC once, then retry.'
@@ -455,25 +464,14 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       return;
     }
 
+    const mainnet = isMainnetMode();
     const rpcUrl = getRpcUrl();
     const networkPassphrase = getNetworkPassphrase();
-    const mainnetDefaults = STELLAR_MAINNET;
-    const routerId =
-      process.env.NEXT_PUBLIC_STELLAR_ROUTER_ID ||
-      (isMainnetMode() ? mainnetDefaults.parallaxRouterContractId! : STELLAR_TESTNET.parallaxRouterContractId!);
-    const xlmSac = isMainnetMode()
-      ? mainnetDefaults.nativeXlmContractId!
-      : STELLAR_TESTNET.nativeXlmContractId!;
     const cctpEntryId =
       process.env.NEXT_PUBLIC_STELLAR_CCTP_ENTRY_ID ||
-      (isMainnetMode() ? mainnetDefaults.parallaxCctpEntryContractId! : STELLAR_TESTNET.parallaxCctpEntryContractId!);
+      (mainnet ? STELLAR_MAINNET.parallaxCctpEntryContractId! : STELLAR_TESTNET.parallaxCctpEntryContractId!);
 
-    // Official @parallax/stellar-sdk clients
-    const routerClient = new ParallaxRouterClient({
-      contractId: routerId,
-      rpcUrl,
-      networkPassphrase,
-    });
+    // Official @parallaxtoken/stellar-sdk client
     const cctpClient = new ParallaxCctpClient({
       contractId: cctpEntryId,
       rpcUrl,
@@ -482,14 +480,127 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
     setTxBusy(true);
     try {
-      let usdcStroopsToSpend: bigint;
+      const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
+      const minSharesWad =
+        BigInt(Math.max(1, Math.floor(minSharesNum * 1e6))) * 1_000_000_000_000n;
+      const forwardFeeStroops = BigInt(
+        Math.round((activeQuote?.forwardFeeUsd ?? activeSpec.estimatedForwardFeeUsd) * 1e7)
+      );
+      const maxWrapperFeeStroops = BigInt(
+        Math.max(5_000_000, Math.round(((activeQuote?.totalFeeUsd ?? 0.5) + 0.5) * 1e7))
+      );
 
-      if (payAsset === 'XLM') {
-        if (isMainnetMode()) {
-          setTxStep('1/3 · Swapping XLM → Circle USDC on Stellar SDEX…');
-          const sdexRes = await swapXlmToMainnetUsdcViaSdex(wallet, payNum);
-          usdcStroopsToSpend = sdexRes.receivedUsdcStroops;
+      let signedIntentProof: { message: string; signatureBase64: string; signerAddress: string } | null = null;
+      let preparedBurn: Awaited<ReturnType<ParallaxCctpClient['prepareBuyStockCrossChainTx']>>;
+
+      if (mainnet) {
+        let mintRecipient32: Uint8Array;
+        let deliveryRecipient32: Uint8Array;
+        if (activeSpec.addressKind === 'solana') {
+          if (useAutoStockSettle) {
+            mintRecipient32 = encodeSolanaRecipient32(settlerInfo!.solanaSettlerAddress!);
+            deliveryRecipient32 = encodeSolanaRecipient32(recipient.trim());
+          } else {
+            const directSolanaRecipient = encodeSolanaRecipient32(
+              recipientCheck?.usdcTokenAccount || recipient.trim()
+            );
+            mintRecipient32 = directSolanaRecipient;
+            deliveryRecipient32 = directSolanaRecipient;
+          }
         } else {
+          deliveryRecipient32 = encodeEvmRecipient32(recipient.trim());
+          mintRecipient32 = useAutoStockSettle
+            ? encodeEvmRecipient32(settlerInfo!.baseSettlerAddress!)
+            : deliveryRecipient32;
+        }
+
+        if (payAsset === 'XLM') {
+          const xlmStroops = BigInt(Math.round(payNum * 1e7));
+          let estimatedUsdcStroops: bigint;
+          try {
+            estimatedUsdcStroops = await estimateAquariusXlmToUsdc({
+              rpcUrl,
+              networkPassphrase,
+              xlmStroops,
+              sourceAccount: wallet.publicKey,
+            });
+          } catch {
+            estimatedUsdcStroops = BigInt(
+              Math.floor(payNum * (quoteData?.xlmPriceUsd ?? 0.1) * 1e7)
+            );
+          }
+
+          const minUsdcOutStroops = (estimatedUsdcStroops * 98n) / 100n;
+          const minRequiredStroops = networkId === 'solana' ? 17_000_000n : 10_000_000n;
+          if (minUsdcOutStroops < minRequiredStroops) {
+            const minUsd = networkId === 'solana' ? '1.70' : '1.00';
+            const estMinUsd = (Number(minUsdcOutStroops) / 1e7).toFixed(2);
+            throw new Error(
+              `Minimum output after 2% slippage is $${minUsd} USDC for ${NETWORK_NAMES[networkId]} (estimated min: $${estMinUsd} USDC). Increase your XLM amount.`
+            );
+          }
+
+          const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
+          setTxStep(
+            useAutoStockSettle
+              ? `Confirm in Freighter → Swapping XLM & buying ${ticker}…`
+              : `Confirm in Freighter → Swapping XLM & bridging USDC to ${NETWORK_NAMES[networkId]}…`
+          );
+          preparedBurn = await cctpClient.prepareBuyStockCrossChainWithXlmTx({
+            user: wallet.publicKey,
+            xlmAmountStroops: xlmStroops,
+            minUsdcOutStroops,
+            destinationDomain: activeSpec.cctpDomain,
+            routeMode: activeSpec.routeModeEnum,
+            mintRecipient32,
+            deliveryRecipient32,
+            ticker,
+            minSharesWad,
+            maxFeeStroops: forwardFeeStroops,
+            maxWrapperFeeStroops,
+            minFinalityThreshold: 1000,
+            approvalExpirationLedger: latestLedger + 60,
+            deadlineSec,
+            useContractSwap: !balances.hasUsdcTrustline,
+          });
+        } else {
+          // Canonical 10-stroop floor so exact 6-decimal Circle CCTP USDC burn loses zero dust
+          const rawStroops = BigInt(Math.floor(payNum * 1e7));
+          const usdcStroopsToSpend = (rawStroops / 10n) * 10n;
+          const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
+          setTxStep(
+            useAutoStockSettle
+              ? `Confirm in Freighter → Auto-delivering ${ticker}…`
+              : `Confirm in Freighter → Bridging USDC to ${NETWORK_NAMES[networkId]}…`
+          );
+          preparedBurn = await cctpClient.prepareBuyStockCrossChainV2Tx({
+            user: wallet.publicKey,
+            amountStroops: usdcStroopsToSpend,
+            destinationDomain: activeSpec.cctpDomain,
+            routeMode: activeSpec.routeModeEnum,
+            mintRecipient32,
+            deliveryRecipient32,
+            ticker,
+            minSharesWad,
+            maxFeeStroops: forwardFeeStroops,
+            maxWrapperFeeStroops,
+            minFinalityThreshold: 1000,
+            approvalExpirationLedger: latestLedger + 60,
+            deadlineSec,
+          });
+        }
+      } else {
+        const routerId =
+          process.env.NEXT_PUBLIC_STELLAR_ROUTER_ID || STELLAR_TESTNET.parallaxRouterContractId!;
+        const xlmSac = STELLAR_TESTNET.nativeXlmContractId!;
+        const routerClient = new ParallaxRouterClient({
+          contractId: routerId,
+          rpcUrl,
+          networkPassphrase,
+        });
+
+        let usdcStroopsToSpend: bigint;
+        if (payAsset === 'XLM') {
           const xlmStroops = BigInt(Math.round(payNum * 1e7));
           const liveRate = quoteData?.xlmPriceUsd ?? 0.1;
           const minOutStroops = BigInt(Math.max(10_000, Math.floor(payNum * liveRate * 0.85 * 1e7)));
@@ -508,95 +619,76 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               ? BigInt(String(swapRes.returnValue))
               : minOutStroops;
           usdcStroopsToSpend = actualOut;
+        } else {
+          // Canonical 10-stroop floor so exact 6-decimal Circle CCTP USDC burn loses zero dust
+          const rawStroops = BigInt(Math.floor(payNum * 1e7));
+          usdcStroopsToSpend = (rawStroops / 10n) * 10n;
         }
-      } else {
-        // Canonical 10-stroop floor so exact 6-decimal Circle CCTP USDC burn loses zero dust
-        const rawStroops = BigInt(Math.floor(payNum * 1e7));
-        usdcStroopsToSpend = (rawStroops / 10n) * 10n;
-      }
 
-      const deadlineSec = BigInt(Math.floor(Date.now() / 1000) + 3600);
-      const minSharesWad =
-        BigInt(Math.max(1, Math.floor(minSharesNum * 1e6))) * 1_000_000_000_000n;
+        // Circle CCTP V2 on Solana requires the user's USDC ATA PDA (not raw wallet owner pubkey!)
+        const userRecipientBytes =
+          activeSpec.addressKind === 'solana'
+            ? encodeSolanaRecipient32(recipientCheck?.usdcTokenAccount || recipient)
+            : encodeEvmRecipient32(recipient);
 
-      // Circle CCTP V2 on Solana requires the user's USDC ATA PDA (not raw wallet owner pubkey!)
-      const userRecipientBytes =
-        activeSpec.addressKind === 'solana'
-          ? encodeSolanaRecipient32(recipientCheck?.usdcTokenAccount || recipient)
-          : encodeEvmRecipient32(recipient);
-
-      let signedIntentProof: { message: string; signatureBase64: string; signerAddress: string } | null = null;
-      if (useAutoStockSettle) {
-        setTxStep(
-          payAsset === 'XLM' && isMainnetMode()
-            ? '2/3 · Sign delivery wallet in Freighter…'
-            : '1/2 · Sign delivery wallet in Freighter…'
-        );
-        const intentMessage = buildDeliveryIntentMessage({
-          user: wallet.publicKey,
-          ticker,
-          destinationDomain: activeSpec.cctpDomain,
-          recipient: recipient.trim(),
-          amountStroops: usdcStroopsToSpend.toString(),
-          deadlineSec: deadlineSec.toString(),
-        });
-        const sig = await signStellarMessageSep53(intentMessage, wallet);
-        const intentRes = await fetch('/api/cctp/intent', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        if (useAutoStockSettle) {
+          setTxStep('1/2 · Sign delivery wallet in Freighter…');
+          const intentMessage = buildDeliveryIntentMessage({
+            user: wallet.publicKey,
+            ticker,
+            destinationDomain: activeSpec.cctpDomain,
+            recipient: recipient.trim(),
+            amountStroops: usdcStroopsToSpend.toString(),
+            deadlineSec: deadlineSec.toString(),
+          });
+          const sig = await signStellarMessageSep53(intentMessage, wallet);
+          const intentRes = await fetch('/api/cctp/intent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: intentMessage,
+              signatureBase64: sig.signatureBase64,
+              signerAddress: sig.signerAddress,
+            }),
+          });
+          const intentJson = (await intentRes.json()) as { ok?: boolean; error?: string };
+          if (!intentRes.ok || !intentJson.ok) {
+            throw new Error(intentJson.error || 'Could not verify delivery wallet signature.');
+          }
+          signedIntentProof = {
             message: intentMessage,
             signatureBase64: sig.signatureBase64,
             signerAddress: sig.signerAddress,
-          }),
-        });
-        const intentJson = (await intentRes.json()) as { ok?: boolean; error?: string };
-        if (!intentRes.ok || !intentJson.ok) {
-          throw new Error(intentJson.error || 'Could not verify delivery wallet signature.');
+          };
         }
-        signedIntentProof = {
-          message: intentMessage,
-          signatureBase64: sig.signatureBase64,
-          signerAddress: sig.signerAddress,
-        };
+
+        const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
+        const recipientBytes = useAutoStockSettle
+          ? networkId === 'solana'
+            ? encodeSolanaRecipient32(settlerInfo!.solanaSettlerAddress!)
+            : encodeEvmRecipient32(settlerInfo!.baseSettlerAddress!)
+          : userRecipientBytes;
+
+        setTxStep(
+          useAutoStockSettle
+            ? `2/2 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
+            : `Burning USDC on Stellar → ${NETWORK_NAMES[networkId]}…`
+        );
+        preparedBurn = await cctpClient.prepareBuyStockCrossChainTx({
+          user: wallet.publicKey,
+          amountStroops: usdcStroopsToSpend,
+          destinationDomain: activeSpec.cctpDomain,
+          routeMode: activeSpec.routeModeEnum,
+          mintRecipient32: recipientBytes,
+          ticker,
+          minSharesWad,
+          maxFeeStroops: forwardFeeStroops,
+          maxWrapperFeeStroops,
+          minFinalityThreshold: 1000,
+          approvalExpirationLedger: latestLedger + 60,
+          deadlineSec,
+        });
       }
-
-      const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
-
-      const recipientBytes = useAutoStockSettle
-        ? networkId === 'solana'
-          ? encodeSolanaRecipient32(settlerInfo!.solanaSettlerAddress!)
-          : encodeEvmRecipient32(settlerInfo!.baseSettlerAddress!)
-        : userRecipientBytes;
-
-      const forwardFeeStroops = BigInt(
-        Math.round((activeQuote?.forwardFeeUsd ?? activeSpec.estimatedForwardFeeUsd) * 1e7)
-      );
-      const maxWrapperFeeStroops = BigInt(
-        Math.max(5_000_000, Math.round(((activeQuote?.totalFeeUsd ?? 0.5) + 0.5) * 1e7))
-      );
-
-      setTxStep(
-        useAutoStockSettle
-          ? payAsset === 'XLM' && isMainnetMode()
-            ? `3/3 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
-            : `2/2 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
-          : `Burning USDC on Stellar → ${NETWORK_NAMES[networkId]}…`
-      );
-      const preparedBurn = await cctpClient.prepareBuyStockCrossChainTx({
-        user: wallet.publicKey,
-        amountStroops: usdcStroopsToSpend,
-        destinationDomain: activeSpec.cctpDomain,
-        routeMode: activeSpec.routeModeEnum,
-        mintRecipient32: recipientBytes,
-        ticker,
-        minSharesWad,
-        maxFeeStroops: forwardFeeStroops,
-        maxWrapperFeeStroops,
-        minFinalityThreshold: 1000,
-        approvalExpirationLedger: latestLedger + 60,
-        deadlineSec,
-      });
 
       const burnRes = await submitPreparedTx(preparedBurn.toXDR());
       const burnHash = burnRes.hash;
@@ -918,7 +1010,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         <p className="text-[11px] text-graphite">
           1 XLM ≈ <span className="num font-mono text-ink">${quoteData.xlmPriceUsd.toFixed(4)}</span> ·{' '}
           {isMainnetMode()
-            ? 'Swaps XLM → Circle USDC via Stellar’s native SDEX (auto-adds USDC trustline if needed) before bridging.'
+            ? 'Swaps XLM → Circle USDC via Aquarius and bridges in 1 Freighter signature (no USDC trustline needed).'
             : (
               <>
                 Swaps on-chain to USDC via <code className="font-mono">ParallaxRouter</code> before CCTP burn.
