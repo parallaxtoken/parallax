@@ -19,9 +19,10 @@ data/discovery/raw/t.*
 data/discovery/recorder.log
 logs/
 
-# demo video (kept in reference/, never committed)
+# demo video (ignore scratch outputs; track published docs/media demo)
 video/out/
 *.mp4
+!docs/media/parallax-demo-1080p.mp4
 *.wav
 .agents/
 contracts/soroban/target/

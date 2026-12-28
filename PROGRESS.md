@@ -71,6 +71,7 @@ None that stop the build. The items above need an account action by the owner.
   - **Live Mainnet Proof (`2m 25s` end-to-end, `2026-12-28`):** 1-sig Buy `b301194d…3bdc` → Base Mint `0x49404a…2d5e` → Reverse Sell `0xb7424e…4079` → Auto `CctpForwarder` `b240d17c…3892` → Direct `24.3015306 XLM` Deposit `d6a1a8a5…9dab` (plus full `NVDAc` delivery proof `b86a79c7…0d84` → `0x8ca6f2…e907a`).
 - **Clean Swap (`/app/swap`), Parallax Agent (`/app/orbit`), MCP & UI Refresh:**
   - Shipped `/app/swap`, streamlined Parallax Agent multi-account payouts (`ParallaxAgentPolicy` v2 `CCFHQJ…R2ZU` on Testnet, atomic tx `a6e4d0…246214`), zero-admin 5-tx `ParallaxBatchRouter` (`CA2FUX…RLET`), stateless `POST /mcp` + `/llms.txt` + `/api/openapi.json`, and 60fps GSAP motion system.
+- **1080p Product Demo Video:** Added `48s` 1920×1080 @ 30fps animated product walkthrough (`docs/media/parallax-demo-1080p.mp4` + poster `docs/media/parallax-demo-poster.jpg`) linked directly in `README.md`.
 - **Verification:** `19/19` Soroban Rust tests + `99/99` `@parallaxtoken/stellar-sdk` tests + `8/8` CCTP envelope parser tests + `6/6` EIP-5792/`PXLM` tests + `0` TypeScript errors + GitHub Actions CI green.
 
 

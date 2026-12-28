@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://web-mu-rosy-80.vercel.app"><img alt="Live App" src="https://img.shields.io/badge/Live%20App-Vercel%20Mainnet-00B07A?style=for-the-badge"></a>
+  <a href="#demo-video"><img alt="Demo Video" src="https://img.shields.io/badge/Demo%20Video-1080p%20Walkthrough-16130E?style=for-the-badge"></a>
   <a href="STELLAR.md"><img alt="Stellar Smart Contracts" src="https://img.shields.io/badge/Stellar-Protocol%2030%20Bell-7D00FF?style=for-the-badge&logo=stellar"></a>
   <a href="https://www.npmjs.com/package/@parallaxtoken/stellar-sdk"><img alt="npm SDK" src="https://img.shields.io/badge/npm-@parallaxtoken%2Fstellar--sdk-CB3837?style=for-the-badge&logo=npm"></a>
   <a href="https://github.com/parallaxtoken/parallax/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/parallaxtoken/parallax/ci.yml?style=for-the-badge&label=CI"></a>
@@ -23,7 +24,22 @@
 
 ## Contents
 
-[Verified Mainnet Evidence](#verified-mainnet-evidence) · [Stellar Hacks: Full Orbit (Dec 14–29, 2026) Additions](#stellar-hacks-full-orbit-dec-1429-2026-additions) · [Honest Status & Scope Attribution](#honest-status--scope-attribution) · [What Parallax Does](#what-parallax-does) · [How It Works](#how-it-works) · [Direct Stock Ownership on Stellar (Coming Soon)](#direct-stock-ownership-on-stellar-coming-soon) · [How Parallax Differs](#how-parallax-differs-from-existing-stellar-protocols) · [SDK Integration](#sdk-integration) · [How to run](#how-to-run) · [Repository Map](#repository-map)
+[Demo Video](#demo-video) · [Verified Mainnet Evidence](#verified-mainnet-evidence) · [Stellar Hacks: Full Orbit (Dec 14–29, 2026) Additions](#stellar-hacks-full-orbit-dec-1429-2026-additions) · [Honest Status & Scope Attribution](#honest-status--scope-attribution) · [What Parallax Does](#what-parallax-does) · [How It Works](#how-it-works) · [Direct Stock Ownership on Stellar (Coming Soon)](#direct-stock-ownership-on-stellar-coming-soon) · [How Parallax Differs](#how-parallax-differs-from-existing-stellar-protocols) · [SDK Integration](#sdk-integration) · [How to run](#how-to-run) · [Repository Map](#repository-map)
+
+---
+
+## Demo Video
+
+<p align="center">
+  <a href="docs/media/parallax-demo-1080p.mp4">
+    <img src="docs/media/parallax-demo-poster.jpg" width="88%" alt="Watch Parallax 1080p Product Walkthrough — Click to Play" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="docs/media/parallax-demo-1080p.mp4"><b>▶ Watch / Download 1080p Demo Video (<code>docs/media/parallax-demo-1080p.mp4</code>)</b></a><br />
+  <sub>48s · 1920×1080 @ 30fps · H.264 + Stereo Audio — Covers <b>The Shelf</b> (51 tokenized stocks), <b>1-Signature XLM → NVDAc Buy</b>, <b>1-Click Sell &amp; Zero-Popup Direct XLM Return</b>, <b>Swap</b>, and <b>Parallax Agent</b>.</sub>
+</p>
 
 ---
 
