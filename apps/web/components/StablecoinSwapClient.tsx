@@ -859,7 +859,10 @@ export function StablecoinSwapClient() {
             minFinalityThreshold: 1000,
             approvalExpirationLedger: latestLedger + 60,
             deadlineSec,
-            useContractSwap: !stellarBalances.hasUsdcTrustline,
+            // Always use contract-intermediated atomic swap+burn for live Mainnet XLM:
+            // prevents Soroban Unauthorized auth drift when live Aquarius reserves move
+            // between Freighter simulation and ledger inclusion.
+            useContractSwap: true,
           });
         } else {
           const rawStroops = BigInt(Math.floor(validAmt * 1e7));

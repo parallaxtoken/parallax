@@ -575,7 +575,12 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             minFinalityThreshold: 1000,
             approvalExpirationLedger: latestLedger + 60,
             deadlineSec,
-            useContractSwap: !balances.hasUsdcTrustline,
+            // Always use contract-intermediated atomic swap+burn for live Mainnet XLM:
+            // Soroban user auth entries commit to exact nested args, so user-direct
+            // swaps fail with Unauthorized if Aquarius reserves shift by even 1 stroop
+            // between Freighter simulation and ledger inclusion. With useContractSwap: true,
+            // user auth commits only to fixed xlm.transfer(user, entry, xlmAmountStroops).
+            useContractSwap: true,
           });
         } else {
           // Canonical 10-stroop floor so exact 6-decimal Circle CCTP USDC burn loses zero dust
