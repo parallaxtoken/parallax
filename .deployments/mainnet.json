@@ -80,6 +80,26 @@
       "status": "option_b_active_anchor_program_optional_later"
     }
   },
+  "verifiedMainnetZeroPopupXlmRoundTrip": {
+    "recordedAt": "2026-12-28T14:50:57Z",
+    "elapsedSeconds": 145,
+    "ticker": "NVDA",
+    "baseSymbol": "NVDAc",
+    "usdcSwappedAndBurned": "2.7452120",
+    "usdcMintedBack": "2.6739740",
+    "xlmAutoDeposited": "24.3015306",
+    "freighterPopupsOnSell": 0,
+    "forward": {
+      "stellarOneSigContractSwapBurnTx": "b301194dd6913c6cee8a4c1e0042c13aa30a20d319f75e18f9a89d1234263bdc",
+      "baseCircleMintTx": "0x49404af1b3f36e151a8dc34274de0e5320146b12a6e6ef6cafec1f0f3cc72d5e"
+    },
+    "reverse": {
+      "baseReverseRouterV2PxlmSellTx": "0xb7424ecdc0bc24b59df891453a4663ebd0b696202e03530bc9bb42e941364079",
+      "stellarRelayerTrustlineSetupTx": "39ca1c5cc17ee2cbcf1bbc1028a62e724a86a57caf136e6a06224384c131c0d8",
+      "stellarAutoRelayedCctpForwarderTx": "b240d17cd86c4f59de264e420e8991d383d9ea6aef9a676678a0b657846b3892",
+      "stellarDirectAutoXlmDepositTx": "d6a1a8a535681fb20932f587549b30e47c5968efb6bee78293e644c5ff089dab"
+    }
+  },
   "verifiedMainnetOneSigV2RoundTrip": {
     "recordedAt": "2026-12-28T13:59:51Z",
     "ticker": "NVDA",

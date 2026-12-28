@@ -59,6 +59,9 @@ pnpm dev
 - **`ParallaxRouter`:** `CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`
 - **Base Mainnet `ParallaxCctpReceiver` (`8453`):** `0x341C73CbD8703F57394c62882F490265392d55eF`
 - **Base Mainnet `ParallaxBaseReverseRouter` v2 (`8453`, 1-Click Atomic Stock → Stellar CCTP V2 Router, Immutable / Pinned KyberSwap Router, EIP-5792 v2.0.0 batching):** `0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`
+- **Verified LIVE Zero-Freighter-Popup Direct-to-XLM Round-Trip (`2026-12-28`, `2m 25s`, `0` Stellar clicks on sell):**
+  - Forward — **1-Signature Contract-Swap Buy (`use_contract_swap = true`):** `b301194dd6913c6cee8a4c1e0042c13aa30a20d319f75e18f9a89d1234263bdc` (`2.745212 USDC` burned) → Base Mint `0x49404af1b3f36e151a8dc34274de0e5320146b12a6e6ef6cafec1f0f3cc72d5e`
+  - Reverse — **Base Sell with Signed `PXLM` Destination:** `0xb7424ecdc0bc24b59df891453a4663ebd0b696202e03530bc9bb42e941364079` (Block `76395290`) → Auto `CctpForwarder` `b240d17cd86c4f59de264e420e8991d383d9ea6aef9a676678a0b657846b3892` → **Direct `24.3015306 XLM` Deposit to `GAUHMVC…IKH`:** `d6a1a8a535681fb20932f587549b30e47c5968efb6bee78293e644c5ff089dab`
 - **Verified LIVE 1-Signature v2 Mainnet Round-Trip (`2026-12-28`, `20 XLM → 0.01528821 NVDAc → 2.1266 USDC → 19.3286 XLM`, 4m):**
   - Forward 1 — **1-Signature Stellar Mainnet `XLM → Aquarius → CCTP` Burn (`20.00 XLM → 2.1923940 USDC`, zero SEP-53):** `b86a79c7b7c7cd91f898c726f23be8a7043eed26b77ba04da9db19c8727f0d84` (Ledger `66234932`, gas `0.00436 XLM`)
   - Forward 2 — Circle CCTP V2 Base Mint (`2.128394 USDC` net): `0x200489852559e4363de7771b8ec1924f720951240651e2a19b05de20f5d32d65` (Block `76378906`)

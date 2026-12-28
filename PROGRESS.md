@@ -53,12 +53,24 @@ None that stop the build. The items above need an account action by the owner.
 - **Base Mainnet CCTP Receiver (LIVE — `chainId 8453`):** `WrapperRegistry` (`0x10fB97e94f31659c706848e70600cfC73CcF2D89`, tx `0xce1e5ddb...`) and `ParallaxCctpReceiver` (`0x341C73CbD8703F57394c62882F490265392d55eF`, tx `0x943d1d46...`) deployed & verified on-chain (LI.FI Diamond + Uniswap SwapRouter02 allowlisted; total gas `0.0000102 ETH`).
 - **Verification:** `620/620` protocol hygiene checks + `92/92` SDK tests + `4/4` Foundry Base CCTP tests + `0` TypeScript errors.
 
-### Pending to Be Deployed
-- **Stellar Mainnet Soroban Contracts:** Security audit + Mainnet deployment of `ParallaxBook`, `WrapperRegistry`, `ParallaxRouter`, `ParallaxOracle`, and `ParallaxCctpEntry` wired to real Circle Mainnet CCTP V2 TokenMessenger (`.deployments/mainnet.json`).
-- **Solana Mainnet CCTP Flow:** Adopting Option B (direct CCTP USDC + client-signed Jupiter swap, \$0 deploy); custom Anchor forwarder (`contracts/solana/`) ready if/when automated CPI is desired.
-- **Mainnet Environment Flip:** Switch Vercel env `STELLAR_NETWORK=mainnet` / `NEXT_PUBLIC_STELLAR_NETWORK=mainnet` once Mainnet contracts are live.
-- **Custom Production Domain:** Attach custom domain to Vercel project `web` (currently `web-mu-rosy-80.vercel.app`).
-- **Hosted Stellar Keeper Daemon & SEP-24 Fiat Anchors:** Always-on keeper for Phase 3 standing orders and licensed SEP-24 anchor integration (currently disabled `enabled: false`).
-- **Phase 3 Native & 1:1 Pegged Stocks on Stellar:** Vault-backed Proof-of-Reserve pegged SACs + regulated RWA issuer onboarding on Stellar Mainnet.
+### Remaining Phase 3 Roadmap (Post-Full-Orbit)
+- **Phase 3 Native & 1:1 Pegged Stocks on Stellar Mainnet:** Deploy `ParallaxBook`, `WrapperRegistry`, `ParallaxOracle` v2, `ParallaxAgentPolicy` v2, and `ParallaxBatchRouter` from Stellar Testnet to Mainnet once regulated Stellar-native equity SACs launch.
+- **Optional Solana Server Auto-Settler Funding:** Fund Solana settler (`UQQo9…`) with SOL if server-sponsored Solana xStocks CPI auto-swap is desired (today Solana uses direct Circle CCTP USDC ATA delivery + 1-click client Jupiter swap).
+- **Custom Production Domain:** Attach custom domain to Vercel project `web` (`https://web-mu-rosy-80.vercel.app`).
+
+## Session 4, 2026-12-14 – 2026-12-28 (Stellar Hacks: Full Orbit — Protocol 30, 1-Signature Mainnet XLM/USDC & Zero-Popup Direct Return)
+
+### Deployed & Verified Live on Mainnet & Testnet
+- **1-Signature Stellar Mainnet Execution (`ParallaxCctpEntry` v2, Protocol 30 / `soroban-sdk 30.0.0`):**
+  - Upgraded live Mainnet `CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3` in-place (`112ba8bf…1642`, WASM `771438cc…1d45`, `27.6 KB`, 16 exports) and wired it to pinned Mainnet Aquarius XLM/USDC pool `CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE` (`34a58cba…f214`).
+  - Eliminated off-chain SEP-53 signature popups on Mainnet by committing `delivery_recipient: BytesN<32>` directly inside `buy_stock_cross_chain_v2` and `buy_stock_cross_chain_with_xlm`.
+  - Uses contract-intermediated atomic Aquarius XLM→USDC swap + Circle CCTP V2 burn (`use_contract_swap = true`) on Mainnet XLM so brand-new 0-USDC-trustline wallets work out of the box and live AMM reserve shifts between Freighter simulation and ledger inclusion never cause Soroban `Unauthorized` auth drift.
+- **1-Click Reverse Off-Ramp & Zero-Popup Direct Stellar `XLM` / `USDC` Deposit:**
+  - Deployed immutable, zero-admin `ParallaxBaseReverseRouter` v2 (`0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`) on Base Mainnet (`8453`) with pinned KyberSwap router (`0x6131…37b5`) and Circle `CctpForwarder` (`CBZL2…DF5T`) validation.
+  - Added EIP-5792 v2.0.0 (`atomicRequired: true`) 1-click `[approve + sell]` batching and user-signed `PXLM` destination tags so the Stellar relayer (`GBK7…D2XF`) automatically mints Circle `CctpForwarder` and deposits **either native `USDC` or native `XLM` directly into the user's Stellar wallet with 0 Freighter clicks** (crash-recoverable & reserve-aware).
+  - **Live Mainnet Proof (`2m 25s` end-to-end, `2026-12-28`):** 1-sig Buy `b301194d…3bdc` → Base Mint `0x49404a…2d5e` → Reverse Sell `0xb7424e…4079` → Auto `CctpForwarder` `b240d17c…3892` → Direct `24.3015306 XLM` Deposit `d6a1a8a5…9dab` (plus full `NVDAc` delivery proof `b86a79c7…0d84` → `0x8ca6f2…e907a`).
+- **Clean Swap (`/app/swap`), Parallax Agent (`/app/orbit`), MCP & UI Refresh:**
+  - Shipped `/app/swap`, streamlined Parallax Agent multi-account payouts (`ParallaxAgentPolicy` v2 `CCFHQJ…R2ZU` on Testnet, atomic tx `a6e4d0…246214`), zero-admin 5-tx `ParallaxBatchRouter` (`CA2FUX…RLET`), stateless `POST /mcp` + `/llms.txt` + `/api/openapi.json`, and 60fps GSAP motion system.
+- **Verification:** `19/19` Soroban Rust tests + `99/99` `@parallaxtoken/stellar-sdk` tests + `8/8` CCTP envelope parser tests + `6/6` EIP-5792/`PXLM` tests + `0` TypeScript errors + GitHub Actions CI green.
 
 

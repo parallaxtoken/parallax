@@ -19,4 +19,9 @@ Said plainly. Nothing here is hidden in the README.
 15. **Certificates sold is a chain count.** It counts transfers of exactly the certificate price to the pay-to address, so an unrelated transfer of the same amount would be counted.
 16. **The Supabase mirror of keeper decisions needs one migration.** The `detail` column is added by `services/keeper/schema.sql`; until it is run in the SQL editor the mirror writes rows without it.
 17. **Agent Studio is used for identity and the endpoint, not as the runtime.** The managed trial runtime is testnet-only, so the mainnet seller stays self-hosted.
+18. **Stellar & Cross-Chain Operational Boundaries (Full Orbit).**
+    - **Relayer & Settler Gas Budgets:** Automatic Base stock delivery uses `0xA432…3bF3` (`~0.0056 ETH` on Base L2, ~1,500+ fills) and automatic zero-popup Stellar `USDC`/`XLM` return uses relayer `GBK7…D2XF` (`~1.42 XLM` spendable above its `1.50 XLM` reserve, ~50 automatic reverse deliveries before top-up; if low, `/app/claim` provides permissionless self-signed recovery).
+    - **Base Wallet Batching Support:** EIP-5792 v2.0.0 wallets (e.g. MetaMask EIP-7702 Smart Accounts, Coinbase Smart Wallet) batch `[approve + sell]` into 1 Base popup; non-batching EOA routes fall back to 2 Base txs (`approve` + `sell`) while still receiving automatic 0-popup Stellar `USDC`/`XLM` delivery.
+    - **Solana Destination ATA:** Solana auto-settler (`UQQo9…`) is unfunded by design (Option B), so Stellar → Solana bridges native USDC directly into the recipient's existing Solana USDC Associated Token Account (ATA) and provides a client-signed Jupiter xStocks swap action.
+    - **Stage 3 Native Stellar Equity SACs:** `ParallaxBook`, `WrapperRegistry`, `ParallaxOracle` v2, `ParallaxDepositRouter`, `ParallaxAgentPolicy` v2, and `ParallaxBatchRouter` run on Stellar Testnet today while regulated 1:1 Stellar Mainnet equity SACs roll out.
 

@@ -7,8 +7,8 @@
 
 ## 1. Technical Baseline
 
-- **Smart Contracts (`contracts/soroban/`):** Rust workspace on **`soroban-sdk = "30.0.0"`** (`stellar-cli 30.0.1`), compiled for **`wasm32v1-none`** (`3.8 KB`–`16.7 KB`, strictly `<= 128 KB`):
-  - **`ParallaxCctpEntry`** (`crates/cctp-entry`): Live on Stellar Mainnet (`CBI5…IZO3`). Circle CCTP V2 cross-chain entry contract supporting both tokenized stock execution and direct native USDC stablecoin bridging with 10-stroop canonicalization.
+- **Smart Contracts (`contracts/soroban/`):** Rust workspace on **`soroban-sdk = "30.0.0"`** (`stellar-cli 30.0.1`), compiled for **`wasm32v1-none`** (`3.8 KB`–`27.6 KB`, strictly `<= 128 KB`, `19/19` unit tests passing):
+  - **`ParallaxCctpEntry` v2** (`crates/cctp-entry`): Live & upgraded on Stellar Mainnet (`CBI5…IZO3`, WASM `771438cc…1d45`, `27.6 KB`). Supports 1-signature USDC (`buy_stock_cross_chain_v2`) and 1-signature atomic Aquarius XLM→USDC→CCTP V2 (`buy_stock_cross_chain_with_xlm`, pinned to Mainnet Aquarius `CA6PU…CJBE`, works with 0 USDC trustline) with on-chain `delivery_recipient` and 10-stroop canonicalization.
   - **`ParallaxRouter`** (`crates/router`): Two-way asset router (`swap_asset_to_usdc` + `burn_stock_to_xlm`) for XLM ⇄ USDC / Stock conversion.
   - **`ParallaxOracle` v2** (`crates/oracle`): Multi-Oracle Median Price Guard (`guarded_median_price`, 250 bps circuit breaker).
   - **`ParallaxDepositRouter`** (`crates/deposit-router`): Deterministic Protocol 30 muxed deposit route registry (`u64 deposit_id`).
