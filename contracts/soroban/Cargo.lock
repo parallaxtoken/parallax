@@ -1393,6 +1393,7 @@ dependencies = [
 name = "parallax-cctp-entry"
 version = "0.3.0"
 dependencies = [
+ "parallax-mock-aquarius-pool",
  "parallax-mock-cctp",
  "parallax-router",
  "parallax-types",
@@ -1401,6 +1402,14 @@ dependencies = [
 
 [[package]]
 name = "parallax-deposit-router"
+version = "0.3.0"
+dependencies = [
+ "parallax-types",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "parallax-mock-aquarius-pool"
 version = "0.3.0"
 dependencies = [
  "parallax-types",

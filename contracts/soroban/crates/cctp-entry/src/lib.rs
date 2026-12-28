@@ -2,8 +2,9 @@
 
 use parallax_types::{INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD};
 use soroban_sdk::{
+    auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token,
-    xdr::ToXdr, Address, Bytes, BytesN, Env, Map, Symbol,
+    vec, xdr::ToXdr, Address, Bytes, BytesN, Env, IntoVal, Map, Symbol, Vec,
 };
 
 #[cfg(test)]
@@ -37,6 +38,22 @@ pub trait TokenMessenger {
         min_finality_threshold: u32,
         hook_data: Bytes,
     );
+}
+
+/// Aquarius Soroban AMM Pool interface (Mainnet XLM/USDC pool ABI).
+/// Verified on both Aquarius CP (`CA6PU…CJBE`) and CLMM (`CBBMQ…BUCV`) Mainnet pools.
+#[contractclient(name = "AquariusPoolClient")]
+pub trait AquariusPool {
+    fn get_tokens(env: Env) -> Vec<Address>;
+    fn estimate_swap(env: Env, in_idx: u32, out_idx: u32, in_amount: u128) -> u128;
+    fn swap(
+        env: Env,
+        user: Address,
+        in_idx: u32,
+        out_idx: u32,
+        in_amount: u128,
+        out_min: u128,
+    ) -> u128;
 }
 
 /// Circle's Forwarding Service hook v0: ASCII `cctp-forward` right-padded to 32 bytes.
@@ -136,6 +153,52 @@ pub struct CrossChainStockRequest {
     pub deadline: u64,
 }
 
+/// 1-signature USDC cross-chain request with on-chain `delivery_recipient` binding
+/// (eliminates off-chain SEP-53 signature popup).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrossChainStockRequestV2 {
+    pub user: Address,
+    pub amount: i128,
+    pub destination_domain: u32,
+    pub route_mode: CrossChainRouteMode,
+    pub mint_recipient: BytesN<32>,
+    /// Final user destination wallet (left-padded 20-byte EVM or 32-byte Solana pubkey),
+    /// signed directly inside the Soroban tx envelope.
+    pub delivery_recipient: BytesN<32>,
+    pub ticker: Symbol,
+    pub min_shares_wad: i128,
+    pub max_fee: i128,
+    pub min_finality_threshold: u32,
+    pub approval_expiration_ledger: u32,
+    pub max_wrapper_fee: i128,
+    pub deadline: u64,
+}
+
+/// 1-signature XLM -> Aquarius USDC -> Circle CCTP V2 cross-chain request.
+/// Supports both:
+/// - `use_contract_swap = false`: direct zero-custody swap on user's wallet (requires USDC trustline).
+/// - `use_contract_swap = true`: contract-intermediated atomic swap + burn (works with ZERO USDC trustline).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrossChainXlmStockRequest {
+    pub user: Address,
+    pub xlm_amount: i128,
+    pub min_usdc_out: i128,
+    pub destination_domain: u32,
+    pub route_mode: CrossChainRouteMode,
+    pub mint_recipient: BytesN<32>,
+    pub delivery_recipient: BytesN<32>,
+    pub ticker: Symbol,
+    pub min_shares_wad: i128,
+    pub max_fee: i128,
+    pub min_finality_threshold: u32,
+    pub approval_expiration_ledger: u32,
+    pub max_wrapper_fee: i128,
+    pub deadline: u64,
+    pub use_contract_swap: bool,
+}
+
 #[contracttype]
 #[derive(Clone)]
 pub enum EntryKey {
@@ -149,6 +212,9 @@ pub enum EntryKey {
     Seq,
     Paused,
     Guard,
+    // Additive v2 storage keys (strictly appended for upgrade layout compatibility)
+    XlmToken,
+    XlmSwapPool,
 }
 
 #[contracterror]
@@ -174,6 +240,12 @@ pub enum CctpEntryError {
     ApprovalExpiryInvalid = 17,
     SelfDomain = 18,
     InsufficientAccruedFees = 19,
+    XlmSwapNotConfigured = 20,
+    SwapPoolInvalid = 21,
+    DeliveryRecipientZero = 22,
+    DeliveryRecipientShape = 23,
+    SwapOutputTooLow = 24,
+    XlmAmountInvalid = 25,
 }
 
 #[contractevent]
@@ -197,6 +269,39 @@ pub struct CrossChainStockInitiated {
     pub remainder: i128,
     pub forwarded: bool,
     pub burn_token: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CrossChainStockInitiatedV2 {
+    #[topic]
+    pub user: Address,
+    #[topic]
+    pub ticker: Symbol,
+    pub transfer_id: BytesN<32>,
+    pub seq: u64,
+    pub destination_domain: u32,
+    pub route_mode: CrossChainRouteMode,
+    pub mint_recipient: BytesN<32>,
+    pub delivery_recipient: BytesN<32>,
+    pub min_shares_wad: i128,
+    pub xlm_spent: i128,
+    pub amount: i128,
+    pub fee: i128,
+    pub forward_fee: i128,
+    pub wrapper_take: i128,
+    pub net_burned: i128,
+    pub remainder: i128,
+    pub forwarded: bool,
+    pub contract_swap: bool,
+    pub burn_token: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct XlmSwapPoolUpdated {
+    pub xlm_token: Address,
+    pub swap_pool: Address,
 }
 
 #[contractevent]
@@ -240,6 +345,20 @@ impl ParallaxCctpEntry {
         }
         if evm_style && bytes[0..12].iter().any(|&b| b != 0) {
             return Err(CctpEntryError::MintRecipientShape);
+        }
+        Ok(())
+    }
+
+    fn check_delivery_recipient_shape(
+        recipient: &BytesN<32>,
+        evm_style: bool,
+    ) -> Result<(), CctpEntryError> {
+        let bytes = recipient.to_array();
+        if bytes.iter().all(|&b| b == 0) {
+            return Err(CctpEntryError::DeliveryRecipientZero);
+        }
+        if evm_style && bytes[0..12].iter().any(|&b| b != 0) {
+            return Err(CctpEntryError::DeliveryRecipientShape);
         }
         Ok(())
     }
@@ -309,6 +428,81 @@ impl ParallaxCctpEntry {
             remainder,
             forwarded: domain_cfg.forward,
         })
+    }
+
+    fn enter_guarded(env: &Env, user: &Address) -> Result<(), CctpEntryError> {
+        user.require_auth();
+        Self::extend_instance(env);
+
+        if env
+            .storage()
+            .instance()
+            .get(&EntryKey::Paused)
+            .unwrap_or(false)
+        {
+            return Err(CctpEntryError::Paused);
+        }
+        if env.storage().temporary().has(&EntryKey::Guard) {
+            return Err(CctpEntryError::Reentrancy);
+        }
+        env.storage().temporary().set(&EntryKey::Guard, &true);
+        Ok(())
+    }
+
+    fn exit_guarded(env: &Env) {
+        env.storage().temporary().remove(&EntryKey::Guard);
+    }
+
+    fn invoke_cctp_burn(
+        env: &Env,
+        messenger_addr: &Address,
+        caller: &Address,
+        usdc_addr: &Address,
+        cfg: &DomainCfg,
+        destination_domain: u32,
+        mint_recipient: &BytesN<32>,
+        net_burned: i128,
+        forward_fee: i128,
+        min_finality_threshold: u32,
+    ) {
+        let messenger = TokenMessengerClient::new(env, messenger_addr);
+        let zero_caller = BytesN::from_array(env, &[0u8; 32]);
+        if cfg.forward {
+            let hook = Bytes::from_array(env, &FORWARD_HOOK);
+            messenger.deposit_for_burn_with_hook(
+                caller,
+                &net_burned,
+                &destination_domain,
+                mint_recipient,
+                usdc_addr,
+                &zero_caller,
+                &forward_fee,
+                &min_finality_threshold,
+                &hook,
+            );
+        } else {
+            messenger.deposit_for_burn(
+                caller,
+                &net_burned,
+                &destination_domain,
+                mint_recipient,
+                usdc_addr,
+                &zero_caller,
+                &0i128,
+                &min_finality_threshold,
+            );
+        }
+    }
+
+    fn next_transfer_id(env: &Env, me: &Address, cur_ledger: u32) -> (u64, BytesN<32>) {
+        let seq: u64 = env.storage().instance().get(&EntryKey::Seq).unwrap_or(0) + 1;
+        env.storage().instance().set(&EntryKey::Seq, &seq);
+
+        let mut id_preimage = me.to_xdr(env);
+        id_preimage.append(&seq.to_xdr(env));
+        id_preimage.append(&cur_ledger.to_xdr(env));
+        let transfer_id: BytesN<32> = env.crypto().sha256(&id_preimage).into();
+        (seq, transfer_id)
     }
 }
 
@@ -397,6 +591,57 @@ impl ParallaxCctpEntry {
         Ok(())
     }
 
+    /// Admin-only configuration of the Soroban-native Aquarius XLM/USDC pool used by
+    /// `buy_stock_cross_chain_with_xlm`. Validates fail-closed that `pool.get_tokens()`
+    /// equals `[xlm_token, usdc]`.
+    pub fn set_xlm_swap_pool(
+        env: Env,
+        xlm_token: Address,
+        swap_pool: Address,
+    ) -> Result<(), CctpEntryError> {
+        Self::require_admin(&env);
+        let usdc_addr: Address = env
+            .storage()
+            .instance()
+            .get(&EntryKey::Usdc)
+            .expect("usdc missing");
+        if xlm_token == usdc_addr {
+            return Err(CctpEntryError::SwapPoolInvalid);
+        }
+
+        let pool = AquariusPoolClient::new(&env, &swap_pool);
+        let tokens = pool.get_tokens();
+        if tokens.len() != 2
+            || tokens.get(0) != Some(xlm_token.clone())
+            || tokens.get(1) != Some(usdc_addr)
+        {
+            return Err(CctpEntryError::SwapPoolInvalid);
+        }
+
+        env.storage()
+            .instance()
+            .set(&EntryKey::XlmToken, &xlm_token);
+        env.storage()
+            .instance()
+            .set(&EntryKey::XlmSwapPool, &swap_pool);
+
+        XlmSwapPoolUpdated {
+            xlm_token,
+            swap_pool,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn xlm_swap_config(env: Env) -> Option<(Address, Address)> {
+        let xlm: Option<Address> = env.storage().instance().get(&EntryKey::XlmToken);
+        let pool: Option<Address> = env.storage().instance().get(&EntryKey::XlmSwapPool);
+        match (xlm, pool) {
+            (Some(x), Some(p)) => Some((x, p)),
+            _ => None,
+        }
+    }
+
     pub fn set_paused(env: Env, paused: bool) {
         Self::require_admin(&env);
         env.storage().instance().set(&EntryKey::Paused, &paused);
@@ -459,36 +704,42 @@ impl ParallaxCctpEntry {
         Self::compute_quote(&params, &cfg, amount, forward_fee)
     }
 
-    /// Zero-custody cross-chain stock purchase entry point.
-    /// Collects only `wrapper_take`, invokes Circle's `TokenMessenger::deposit_for_burn_with_hook`
-    /// with `caller = req.user` (so this contract NEVER holds user principal), and emits
-    /// `CrossChainStockInitiated` carrying the user's real-share floor (`min_shares_wad`).
+    /// Legacy v1 zero-custody cross-chain stock purchase entry point (preserved 100% intact).
     pub fn buy_stock_cross_chain(
         env: Env,
         req: CrossChainStockRequest,
     ) -> Result<BytesN<32>, CctpEntryError> {
-        req.user.require_auth();
-        Self::extend_instance(&env);
-
-        if env
-            .storage()
-            .instance()
-            .get(&EntryKey::Paused)
-            .unwrap_or(false)
-        {
-            return Err(CctpEntryError::Paused);
-        }
-        if env.storage().temporary().has(&EntryKey::Guard) {
-            return Err(CctpEntryError::Reentrancy);
-        }
-        env.storage().temporary().set(&EntryKey::Guard, &true);
-
-        let result = Self::buy_inner(&env, req);
-        env.storage().temporary().remove(&EntryKey::Guard);
+        Self::enter_guarded(&env, &req.user)?;
+        let result = Self::buy_v1_inner(&env, req);
+        Self::exit_guarded(&env);
         result
     }
 
-    fn buy_inner(env: &Env, req: CrossChainStockRequest) -> Result<BytesN<32>, CctpEntryError> {
+    /// 1-signature USDC cross-chain stock/stablecoin entry point with on-chain `delivery_recipient`.
+    pub fn buy_stock_cross_chain_v2(
+        env: Env,
+        req: CrossChainStockRequestV2,
+    ) -> Result<BytesN<32>, CctpEntryError> {
+        Self::enter_guarded(&env, &req.user)?;
+        let result = Self::buy_v2_usdc_inner(&env, req);
+        Self::exit_guarded(&env);
+        result
+    }
+
+    /// 1-signature XLM -> Aquarius USDC -> Circle CCTP V2 atomic entry point.
+    /// - `use_contract_swap = false`: direct zero-custody swap on `req.user` (requires USDC trustline).
+    /// - `use_contract_swap = true`: contract-intermediated atomic swap & burn (works with ZERO USDC trustline).
+    pub fn buy_stock_cross_chain_with_xlm(
+        env: Env,
+        req: CrossChainXlmStockRequest,
+    ) -> Result<BytesN<32>, CctpEntryError> {
+        Self::enter_guarded(&env, &req.user)?;
+        let result = Self::buy_v2_xlm_inner(&env, req);
+        Self::exit_guarded(&env);
+        result
+    }
+
+    fn buy_v1_inner(env: &Env, req: CrossChainStockRequest) -> Result<BytesN<32>, CctpEntryError> {
         let now = env.ledger().timestamp();
         if req.deadline < now {
             return Err(CctpEntryError::RequestExpired);
@@ -564,33 +815,18 @@ impl ParallaxCctpEntry {
         );
 
         // 3. Burn via Circle TokenMessenger with `caller = req.user` (zero-custody invariant).
-        let messenger = TokenMessengerClient::new(env, &messenger_addr);
-        let zero_caller = BytesN::from_array(env, &[0u8; 32]);
-        if cfg.forward {
-            let hook = Bytes::from_array(env, &FORWARD_HOOK);
-            messenger.deposit_for_burn_with_hook(
-                &req.user,
-                &q.net_burned,
-                &req.destination_domain,
-                &req.mint_recipient,
-                &usdc_addr,
-                &zero_caller,
-                &q.forward_fee,
-                &req.min_finality_threshold,
-                &hook,
-            );
-        } else {
-            messenger.deposit_for_burn(
-                &req.user,
-                &q.net_burned,
-                &req.destination_domain,
-                &req.mint_recipient,
-                &usdc_addr,
-                &zero_caller,
-                &0i128,
-                &req.min_finality_threshold,
-            );
-        }
+        Self::invoke_cctp_burn(
+            env,
+            &messenger_addr,
+            &req.user,
+            &usdc_addr,
+            &cfg,
+            req.destination_domain,
+            &req.mint_recipient,
+            q.net_burned,
+            q.forward_fee,
+            req.min_finality_threshold,
+        );
 
         // 4. Zero-principal-custody postcondition check: contract delta == wrapper_take ONLY.
         let bal_after = usdc.balance(&me);
@@ -603,13 +839,7 @@ impl ParallaxCctpEntry {
             .instance()
             .set(&EntryKey::AccruedFees, &accrued_after);
 
-        let seq: u64 = env.storage().instance().get(&EntryKey::Seq).unwrap_or(0) + 1;
-        env.storage().instance().set(&EntryKey::Seq, &seq);
-
-        let mut id_preimage = me.to_xdr(env);
-        id_preimage.append(&seq.to_xdr(env));
-        id_preimage.append(&cur_ledger.to_xdr(env));
-        let transfer_id: BytesN<32> = env.crypto().sha256(&id_preimage).into();
+        let (seq, transfer_id) = Self::next_transfer_id(env, &me, cur_ledger);
 
         CrossChainStockInitiated {
             user: req.user,
@@ -634,14 +864,382 @@ impl ParallaxCctpEntry {
         Ok(transfer_id)
     }
 
+    fn buy_v2_usdc_inner(
+        env: &Env,
+        req: CrossChainStockRequestV2,
+    ) -> Result<BytesN<32>, CctpEntryError> {
+        let now = env.ledger().timestamp();
+        if req.deadline < now {
+            return Err(CctpEntryError::RequestExpired);
+        }
+        if req.min_shares_wad <= 0 {
+            return Err(CctpEntryError::InvalidMinShares);
+        }
+        if req.min_finality_threshold > MAX_FINALITY_THRESHOLD {
+            return Err(CctpEntryError::BadFinalityThreshold);
+        }
+
+        let cur_ledger = env.ledger().sequence();
+        if req.approval_expiration_ledger < cur_ledger
+            || req.approval_expiration_ledger > cur_ledger.saturating_add(APPROVAL_TTL_LEDGERS)
+        {
+            return Err(CctpEntryError::ApprovalExpiryInvalid);
+        }
+
+        let params: CctpParams = env
+            .storage()
+            .instance()
+            .get(&EntryKey::Params)
+            .expect("params missing");
+        let domains: Map<u32, DomainCfg> = env
+            .storage()
+            .instance()
+            .get(&EntryKey::Domains)
+            .unwrap_or(Map::new(env));
+        let cfg = domains
+            .get(req.destination_domain)
+            .ok_or(CctpEntryError::DomainNotAllowed)?;
+        if !cfg.enabled {
+            return Err(CctpEntryError::DomainNotAllowed);
+        }
+
+        Self::check_recipient_shape(&req.mint_recipient, cfg.evm_style)?;
+        Self::check_delivery_recipient_shape(&req.delivery_recipient, cfg.evm_style)?;
+
+        let q = Self::compute_quote(&params, &cfg, req.amount, req.max_fee)?;
+        if q.fee > req.max_wrapper_fee {
+            return Err(CctpEntryError::FeeAboveUserCap);
+        }
+
+        let usdc_addr: Address = env
+            .storage()
+            .instance()
+            .get(&EntryKey::Usdc)
+            .expect("usdc missing");
+        let messenger_addr: Address = env
+            .storage()
+            .instance()
+            .get(&EntryKey::TokenMessenger)
+            .expect("messenger missing");
+        let me = env.current_contract_address();
+        let usdc = token::Client::new(env, &usdc_addr);
+
+        let accrued_before: i128 = env
+            .storage()
+            .instance()
+            .get(&EntryKey::AccruedFees)
+            .unwrap_or(0);
+        let bal_before = usdc.balance(&me);
+
+        // 1. Collect ONLY protocol fee (`wrapper_take`).
+        if q.wrapper_take > 0 {
+            usdc.transfer(&req.user, &me, &q.wrapper_take);
+        }
+
+        // 2. Burn full remaining canonical amount (Circle deducts `forward_fee` inside `net_burned`).
+        let after_wrapper = req
+            .amount
+            .checked_sub(q.wrapper_take)
+            .ok_or(CctpEntryError::NetTooSmall)?;
+        let net_burned = (after_wrapper / STROOPS_PER_CANONICAL) * STROOPS_PER_CANONICAL;
+        let remainder = after_wrapper - net_burned;
+        if net_burned < STROOPS_PER_CANONICAL {
+            return Err(CctpEntryError::NetTooSmall);
+        }
+        if cfg.forward && q.forward_fee > net_burned / 10 {
+            return Err(CctpEntryError::ForwardFeeInvalid);
+        }
+
+        usdc.approve(
+            &req.user,
+            &messenger_addr,
+            &net_burned,
+            &req.approval_expiration_ledger,
+        );
+
+        Self::invoke_cctp_burn(
+            env,
+            &messenger_addr,
+            &req.user,
+            &usdc_addr,
+            &cfg,
+            req.destination_domain,
+            &req.mint_recipient,
+            net_burned,
+            q.forward_fee,
+            req.min_finality_threshold,
+        );
+
+        let bal_after = usdc.balance(&me);
+        if bal_after != bal_before + q.wrapper_take {
+            return Err(CctpEntryError::InvariantViolated);
+        }
+
+        let accrued_after = accrued_before + q.wrapper_take;
+        env.storage()
+            .instance()
+            .set(&EntryKey::AccruedFees, &accrued_after);
+
+        let (seq, transfer_id) = Self::next_transfer_id(env, &me, cur_ledger);
+
+        CrossChainStockInitiatedV2 {
+            user: req.user,
+            ticker: req.ticker,
+            transfer_id: transfer_id.clone(),
+            seq,
+            destination_domain: req.destination_domain,
+            route_mode: req.route_mode,
+            mint_recipient: req.mint_recipient,
+            delivery_recipient: req.delivery_recipient,
+            min_shares_wad: req.min_shares_wad,
+            xlm_spent: 0,
+            amount: req.amount,
+            fee: q.fee,
+            forward_fee: q.forward_fee,
+            wrapper_take: q.wrapper_take,
+            net_burned,
+            remainder,
+            forwarded: q.forwarded,
+            contract_swap: false,
+            burn_token: usdc_addr,
+        }
+        .publish(env);
+
+        Ok(transfer_id)
+    }
+
+    fn buy_v2_xlm_inner(
+        env: &Env,
+        req: CrossChainXlmStockRequest,
+    ) -> Result<BytesN<32>, CctpEntryError> {
+        let now = env.ledger().timestamp();
+        if req.deadline < now {
+            return Err(CctpEntryError::RequestExpired);
+        }
+        if req.xlm_amount <= 0 || req.min_usdc_out <= 0 {
+            return Err(CctpEntryError::XlmAmountInvalid);
+        }
+        if req.min_shares_wad <= 0 {
+            return Err(CctpEntryError::InvalidMinShares);
+        }
+        if req.min_finality_threshold > MAX_FINALITY_THRESHOLD {
+            return Err(CctpEntryError::BadFinalityThreshold);
+        }
+
+        let cur_ledger = env.ledger().sequence();
+        if req.approval_expiration_ledger < cur_ledger
+            || req.approval_expiration_ledger > cur_ledger.saturating_add(APPROVAL_TTL_LEDGERS)
+        {
+            return Err(CctpEntryError::ApprovalExpiryInvalid);
+        }
+
+        let xlm_addr: Address = env
+            .storage()
+            .instance()
+            .get(&EntryKey::XlmToken)
+            .ok_or(CctpEntryError::XlmSwapNotConfigured)?;
+        let swap_pool_addr: Address = env
+            .storage()
+            .instance()
+            .get(&EntryKey::XlmSwapPool)
+            .ok_or(CctpEntryError::XlmSwapNotConfigured)?;
+
+        let params: CctpParams = env
+            .storage()
+            .instance()
+            .get(&EntryKey::Params)
+            .expect("params missing");
+        let domains: Map<u32, DomainCfg> = env
+            .storage()
+            .instance()
+            .get(&EntryKey::Domains)
+            .unwrap_or(Map::new(env));
+        let cfg = domains
+            .get(req.destination_domain)
+            .ok_or(CctpEntryError::DomainNotAllowed)?;
+        if !cfg.enabled {
+            return Err(CctpEntryError::DomainNotAllowed);
+        }
+
+        Self::check_recipient_shape(&req.mint_recipient, cfg.evm_style)?;
+        Self::check_delivery_recipient_shape(&req.delivery_recipient, cfg.evm_style)?;
+
+        let usdc_addr: Address = env
+            .storage()
+            .instance()
+            .get(&EntryKey::Usdc)
+            .expect("usdc missing");
+        let messenger_addr: Address = env
+            .storage()
+            .instance()
+            .get(&EntryKey::TokenMessenger)
+            .expect("messenger missing");
+        let me = env.current_contract_address();
+
+        let xlm = token::Client::new(env, &xlm_addr);
+        let usdc = token::Client::new(env, &usdc_addr);
+        let pool = AquariusPoolClient::new(env, &swap_pool_addr);
+
+        let accrued_before: i128 = env
+            .storage()
+            .instance()
+            .get(&EntryKey::AccruedFees)
+            .unwrap_or(0);
+        let xlm_bal_before = xlm.balance(&me);
+        let usdc_bal_before = usdc.balance(&me);
+
+        let xlm_u128 = u128::try_from(req.xlm_amount).map_err(|_| CctpEntryError::XlmAmountInvalid)?;
+        let min_usdc_u128 =
+            u128::try_from(req.min_usdc_out).map_err(|_| CctpEntryError::XlmAmountInvalid)?;
+
+        // 1. Atomic XLM -> USDC swap through pinned Aquarius pool
+        let usdc_out_u128 = if req.use_contract_swap {
+            // Approach 2: works even for brand-new Stellar wallets with ZERO Circle USDC trustline!
+            xlm.transfer(&req.user, &me, &req.xlm_amount);
+            env.authorize_as_current_contract(vec![
+                env,
+                InvokerContractAuthEntry::Contract(SubContractInvocation {
+                    context: ContractContext {
+                        contract: xlm_addr.clone(),
+                        fn_name: Symbol::new(env, "transfer"),
+                        args: (me.clone(), swap_pool_addr.clone(), req.xlm_amount).into_val(env),
+                    },
+                    sub_invocations: vec![env],
+                }),
+            ]);
+            pool.swap(&me, &0u32, &1u32, &xlm_u128, &min_usdc_u128)
+        } else {
+            // Approach 1: strict zero-custody direct swap on user's wallet (requires USDC trustline)
+            pool.swap(&req.user, &0u32, &1u32, &xlm_u128, &min_usdc_u128)
+        };
+
+        let usdc_swapped =
+            i128::try_from(usdc_out_u128).map_err(|_| CctpEntryError::MathOverflow)?;
+        if usdc_swapped < req.min_usdc_out {
+            return Err(CctpEntryError::SwapOutputTooLow);
+        }
+
+        // 2. Validate quote & fee caps on exact received USDC
+        let q = Self::compute_quote(&params, &cfg, usdc_swapped, req.max_fee)?;
+        if q.fee > req.max_wrapper_fee {
+            return Err(CctpEntryError::FeeAboveUserCap);
+        }
+
+        // Burn full remaining canonical USDC (Circle deducts `forward_fee` inside `net_burned`)
+        // so ZERO forward_fee USDC is ever left stranded in `me` or the user's wallet.
+        let after_wrapper = usdc_swapped
+            .checked_sub(q.wrapper_take)
+            .ok_or(CctpEntryError::NetTooSmall)?;
+        let net_burned = (after_wrapper / STROOPS_PER_CANONICAL) * STROOPS_PER_CANONICAL;
+        let remainder = after_wrapper - net_burned; // 0..=9 stroops (<= $0.0000009)
+        if net_burned < STROOPS_PER_CANONICAL {
+            return Err(CctpEntryError::NetTooSmall);
+        }
+        if cfg.forward && q.forward_fee > net_burned / 10 {
+            return Err(CctpEntryError::ForwardFeeInvalid);
+        }
+
+        // 3. Burn via Circle CCTP V2 TokenMessengerMinter
+        let expected_usdc_retained = if req.use_contract_swap {
+            // Contract already holds `usdc_swapped`; approve & burn `net_burned` as `caller = me`.
+            usdc.approve(
+                &me,
+                &messenger_addr,
+                &net_burned,
+                &req.approval_expiration_ledger,
+            );
+            Self::invoke_cctp_burn(
+                env,
+                &messenger_addr,
+                &me,
+                &usdc_addr,
+                &cfg,
+                req.destination_domain,
+                &req.mint_recipient,
+                net_burned,
+                q.forward_fee,
+                req.min_finality_threshold,
+            );
+            // Only wrapper_take + 0..=9 stroops canonical dust remain; 0 principal retained.
+            q.wrapper_take + remainder
+        } else {
+            // Strict zero-custody: user holds `usdc_swapped`; pull ONLY `wrapper_take`, burn as `req.user`.
+            if q.wrapper_take > 0 {
+                usdc.transfer(&req.user, &me, &q.wrapper_take);
+            }
+            usdc.approve(
+                &req.user,
+                &messenger_addr,
+                &net_burned,
+                &req.approval_expiration_ledger,
+            );
+            Self::invoke_cctp_burn(
+                env,
+                &messenger_addr,
+                &req.user,
+                &usdc_addr,
+                &cfg,
+                req.destination_domain,
+                &req.mint_recipient,
+                net_burned,
+                q.forward_fee,
+                req.min_finality_threshold,
+            );
+            q.wrapper_take
+        };
+
+        // 4. Strict Dual Postconditions: 0 XLM retained AND 0 USDC principal retained!
+        if xlm.balance(&me) != xlm_bal_before {
+            return Err(CctpEntryError::InvariantViolated);
+        }
+        if usdc.balance(&me) != usdc_bal_before + expected_usdc_retained {
+            return Err(CctpEntryError::InvariantViolated);
+        }
+
+        let accrued_after = accrued_before + expected_usdc_retained;
+        env.storage()
+            .instance()
+            .set(&EntryKey::AccruedFees, &accrued_after);
+
+        let (seq, transfer_id) = Self::next_transfer_id(env, &me, cur_ledger);
+
+        CrossChainStockInitiatedV2 {
+            user: req.user,
+            ticker: req.ticker,
+            transfer_id: transfer_id.clone(),
+            seq,
+            destination_domain: req.destination_domain,
+            route_mode: req.route_mode,
+            mint_recipient: req.mint_recipient,
+            delivery_recipient: req.delivery_recipient,
+            min_shares_wad: req.min_shares_wad,
+            xlm_spent: req.xlm_amount,
+            amount: usdc_swapped,
+            fee: q.fee,
+            forward_fee: q.forward_fee,
+            wrapper_take: q.wrapper_take,
+            net_burned,
+            remainder,
+            forwarded: q.forwarded,
+            contract_swap: req.use_contract_swap,
+            burn_token: usdc_addr,
+        }
+        .publish(env);
+
+        Ok(transfer_id)
+    }
+
     pub fn withdraw_fees(env: Env, amount: i128) -> Result<(), CctpEntryError> {
         Self::require_admin(&env);
+        if amount <= 0 {
+            return Err(CctpEntryError::BadParams);
+        }
         let accrued: i128 = env
             .storage()
             .instance()
             .get(&EntryKey::AccruedFees)
             .unwrap_or(0);
-        if amount <= 0 || amount > accrued {
+        if amount > accrued {
             return Err(CctpEntryError::InsufficientAccruedFees);
         }
         let usdc_addr: Address = env
