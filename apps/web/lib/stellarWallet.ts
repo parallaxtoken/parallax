@@ -494,21 +494,24 @@ export interface StellarAssetHolding {
   balance: number;
 }
 
-/** Fetches live XLM, USDC, and all detected Stellar assets for any connected account via Horizon. */
+/** Fetches live XLM, USDC, USDC trustline status, and all detected Stellar assets for any connected account via Horizon. */
 export async function fetchStellarWalletBalances(publicKey: string): Promise<{
   xlm: number;
   usdc: number;
+  hasUsdcTrustline: boolean;
   stocks: Record<string, number>;
   allAssets: StellarAssetHolding[];
 }> {
   try {
     const res = await fetch(`${getHorizonUrl()}/accounts/${publicKey}`, { cache: 'no-store' });
-    if (!res.ok) return { xlm: 0, usdc: 0, stocks: {}, allAssets: [] };
+    if (!res.ok) return { xlm: 0, usdc: 0, hasUsdcTrustline: false, stocks: {}, allAssets: [] };
     const data = (await res.json()) as {
       balances?: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
     };
+    const mainnet = isMainnetMode();
     let xlm = 0;
     let usdc = 0;
+    let hasUsdcTrustline = false;
     const stocks: Record<string, number> = {};
     const allAssets: StellarAssetHolding[] = [];
     for (const b of data.balances ?? []) {
@@ -518,12 +521,19 @@ export async function fetchStellarWalletBalances(publicKey: string): Promise<{
         allAssets.push({ code: 'XLM', issuer: null, balance: val });
       } else if (b.asset_code) {
         allAssets.push({ code: b.asset_code, issuer: b.asset_issuer ?? null, balance: val });
+        if (mainnet) {
+          if (b.asset_code === 'USDC' && b.asset_issuer === MAINNET_USDC_ISSUER) {
+            hasUsdcTrustline = true;
+          }
+        } else if (b.asset_code === 'pUSDC' || b.asset_code === 'USDC') {
+          hasUsdcTrustline = true;
+        }
         if (b.asset_code === 'pUSDC' || b.asset_code === 'USDC') usdc += val;
         else stocks[b.asset_code] = val;
       }
     }
-    return { xlm, usdc, stocks, allAssets };
+    return { xlm, usdc, hasUsdcTrustline, stocks, allAssets };
   } catch {
-    return { xlm: 0, usdc: 0, stocks: {}, allAssets: [] };
+    return { xlm: 0, usdc: 0, hasUsdcTrustline: false, stocks: {}, allAssets: [] };
   }
 }

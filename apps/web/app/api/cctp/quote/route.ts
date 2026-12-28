@@ -13,6 +13,7 @@ import {
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import { acquireIrisBudget } from '@/lib/server/iris';
+import { estimateAquariusXlmToUsdc } from '@parallaxtoken/stellar-sdk';
 
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
@@ -139,7 +140,33 @@ async function fetchLiveJupiterSwapQuote(
 }
 
 async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | null> {
-  // 1. Primary: Stellar Mainnet Horizon SDEX live orderbook rate (100 XLM -> Circle USDC) — exact execution venue!
+  // 1. Primary: Live Mainnet Aquarius XLM/USDC Soroban pool (`estimate_swap(0, 1, 100 XLM)`)
+  const mainnetRpc =
+    process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet' && process.env.NEXT_PUBLIC_STELLAR_RPC_URL
+      ? process.env.NEXT_PUBLIC_STELLAR_RPC_URL
+      : 'https://mainnet.sorobanrpc.com';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outStroops = await Promise.race([
+      estimateAquariusXlmToUsdc({
+        rpcUrl: mainnetRpc,
+        xlmStroops: 100_0000000n,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Aquarius quote timeout')), 4_000);
+      }),
+    ]);
+    const price = Number(outStroops) / 1e7 / 100;
+    if (Number.isFinite(price) && price > 0) {
+      return { price, source: 'aquarius-soroban' };
+    }
+  } catch {
+    /* fallback below */
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+
+  // 2. Fallback: Stellar Mainnet Horizon SDEX live orderbook rate (100 XLM -> Circle USDC)
   try {
     const res = await fetch(
       'https://horizon.stellar.org/paths/strict-send?source_asset_type=native&source_amount=100&destination_assets=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
@@ -158,7 +185,7 @@ async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | nu
     /* fallback below */
   }
 
-  // 2. Fallback: Pyth Hermes live XLM/USD
+  // 3. Fallback: Pyth Hermes live XLM/USD
   try {
     const res = await fetch(
       `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_USD_ID}`,
@@ -178,7 +205,7 @@ async function fetchLiveXlmUsd(): Promise<{ price: number; source: string } | nu
     /* fallback below */
   }
 
-  // 3. Fallback: CoinGecko
+  // 4. Fallback: CoinGecko
   try {
     const res = await fetch(
       'https://api.coingecko.com/api/v3/simple/price?ids=stellar&vs_currencies=usd',

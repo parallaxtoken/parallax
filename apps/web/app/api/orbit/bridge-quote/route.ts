@@ -10,6 +10,7 @@ import {
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import { StrKey } from '@stellar/stellar-sdk';
+import { estimateAquariusXlmToUsdc } from '@parallaxtoken/stellar-sdk';
 
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
@@ -101,9 +102,35 @@ async function fetchLiveIrisForwardFeeUsd(destDomain: number, fallbackUsd: numbe
   return fallbackUsd;
 }
 
-async function fetchLiveXlmUsd(): Promise<number> {
+async function fetchLiveXlmUsd(): Promise<{ price: number; source: string }> {
   const PYTH_XLM_FEED_ID = 'b7a8eba68a997cd0210c2e1e4ee811ad2d174b3611c22d9ebf16f4cb7e9ba850';
-  // 1. Primary: Stellar Mainnet Horizon SDEX live orderbook rate (100 XLM -> Circle USDC)
+  // 1. Primary: Live Mainnet Aquarius XLM/USDC Soroban pool (`estimate_swap(0, 1, 100 XLM)`)
+  const mainnetRpc =
+    process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet' && process.env.NEXT_PUBLIC_STELLAR_RPC_URL
+      ? process.env.NEXT_PUBLIC_STELLAR_RPC_URL
+      : 'https://mainnet.sorobanrpc.com';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outStroops = await Promise.race([
+      estimateAquariusXlmToUsdc({
+        rpcUrl: mainnetRpc,
+        xlmStroops: 100_0000000n,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Aquarius quote timeout')), 4_000);
+      }),
+    ]);
+    const price = Number(outStroops) / 1e7 / 100;
+    if (Number.isFinite(price) && price > 0) {
+      return { price, source: 'aquarius-soroban' };
+    }
+  } catch {
+    /* fallback below */
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+
+  // 2. Fallback: Stellar Mainnet Horizon SDEX live orderbook rate (100 XLM -> Circle USDC)
   try {
     const res = await fetch(
       'https://horizon.stellar.org/paths/strict-send?source_asset_type=native&source_amount=100&destination_assets=USDC:GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
@@ -114,11 +141,15 @@ async function fetchLiveXlmUsd(): Promise<number> {
         _embedded?: { records?: Array<{ destination_amount?: string }> };
       };
       const outUsdc = Number(json._embedded?.records?.[0]?.destination_amount ?? 0);
-      if (outUsdc > 0 && Number.isFinite(outUsdc)) return outUsdc / 100;
+      if (outUsdc > 0 && Number.isFinite(outUsdc)) {
+        return { price: outUsdc / 100, source: 'stellar-sdex' };
+      }
     }
   } catch {
     /* fallback */
   }
+
+  // 3. Fallback: Pyth Hermes live XLM/USD
   try {
     const res = await fetch(
       `https://hermes.pyth.network/v2/updates/price/latest?ids[]=${PYTH_XLM_FEED_ID}`,
@@ -131,13 +162,13 @@ async function fetchLiveXlmUsd(): Promise<number> {
       const p = json.parsed?.[0]?.price;
       if (p?.price && typeof p.expo === 'number') {
         const val = Number(p.price) * 10 ** p.expo;
-        if (Number.isFinite(val) && val > 0) return val;
+        if (Number.isFinite(val) && val > 0) return { price: val, source: 'pyth-hermes' };
       }
     }
   } catch {
     /* fallback below */
   }
-  return 0.12;
+  return { price: 0.12, source: 'fallback' };
 }
 
 async function fetchStockUsd(ticker: FlagshipStockTicker): Promise<number | null> {
@@ -225,11 +256,12 @@ export async function GET(req: Request) {
   const meta = CHAIN_META[destChainRaw];
   const isStock = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(destAssetRaw);
   const safeBaseFeeFallback = destChainRaw === 'solana' ? 0.14 : destChainRaw === 'stellar' ? 0 : 0.08;
-  const [xlmPriceUsd, stockPriceUsd, liveForwardFeeUsd] = await Promise.all([
+  const [xlmLive, stockPriceUsd, liveForwardFeeUsd] = await Promise.all([
     fetchLiveXlmUsd(),
     isStock ? fetchStockUsd(destAssetRaw as FlagshipStockTicker) : Promise.resolve(null),
     fetchLiveIrisForwardFeeUsd(meta.cctpDomain, safeBaseFeeFallback),
   ]);
+  const xlmPriceUsd = xlmLive.price;
 
   const grossUsd = payAsset === 'XLM' ? amount * xlmPriceUsd : amount;
   const pctFee = destChainRaw === 'stellar' ? 0 : grossUsd * 0.001;
@@ -273,6 +305,7 @@ export async function GET(req: Request) {
     payAsset,
     payAmount: amount,
     xlmPriceUsd: Number(xlmPriceUsd.toFixed(5)),
+    xlmPriceSource: xlmLive.source,
     grossUsd: Number(grossUsd.toFixed(4)),
     totalFeeUsd: Number(totalFeeUsd.toFixed(4)),
     forwardFeeUsd: liveForwardFeeUsd,

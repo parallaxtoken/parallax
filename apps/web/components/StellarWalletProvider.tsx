@@ -14,6 +14,7 @@ import {
 export interface StellarBalances {
   xlm: number;
   usdc: number;
+  hasUsdcTrustline: boolean;
   allAssets: StellarAssetHolding[];
 }
 
@@ -30,8 +31,27 @@ interface StellarWalletContextValue {
   refreshBalances: (pub?: string) => Promise<void>;
 }
 
-const EMPTY_BALANCES: StellarBalances = { xlm: 0, usdc: 0, allAssets: [] };
+const EMPTY_BALANCES: StellarBalances = {
+  xlm: 0,
+  usdc: 0,
+  hasUsdcTrustline: false,
+  allAssets: [],
+};
 const FREIGHTER_SESSION_KEY = 'parallax_freighter_pub_v1';
+
+function toStellarBalances(b: {
+  xlm: number;
+  usdc: number;
+  hasUsdcTrustline: boolean;
+  allAssets: StellarAssetHolding[];
+}): StellarBalances {
+  return {
+    xlm: b.xlm,
+    usdc: b.usdc,
+    hasUsdcTrustline: b.hasUsdcTrustline,
+    allAssets: b.allAssets,
+  };
+}
 
 const StellarWalletContext = createContext<StellarWalletContextValue | null>(null);
 
@@ -47,7 +67,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
       const target = pub ?? wallet?.publicKey;
       if (!target) return;
       const b = await fetchStellarWalletBalances(target);
-      setBalances({ xlm: b.xlm, usdc: b.usdc, allAssets: b.allAssets });
+      setBalances(toStellarBalances(b));
     },
     [wallet?.publicKey]
   );
@@ -57,7 +77,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     if (saved) {
       setWallet(saved);
       void fetchStellarWalletBalances(saved.publicKey).then((b) =>
-        setBalances({ xlm: b.xlm, usdc: b.usdc, allAssets: b.allAssets })
+        setBalances(toStellarBalances(b))
       );
       return;
     }
@@ -67,7 +87,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         const w: ActiveStellarWallet = { publicKey: savedFreighter, mode: 'freighter' };
         setWallet(w);
         void fetchStellarWalletBalances(savedFreighter).then((b) =>
-          setBalances({ xlm: b.xlm, usdc: b.usdc, allAssets: b.allAssets })
+          setBalances(toStellarBalances(b))
         );
       }
     } catch {
@@ -88,7 +108,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         /* ignore */
       }
       await fetchStellarWalletBalances(w.publicKey).then((b) =>
-        setBalances({ xlm: b.xlm, usdc: b.usdc, allAssets: b.allAssets })
+        setBalances(toStellarBalances(b))
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Freighter connection failed.');
@@ -106,7 +126,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
       const w = await createAndFundInstantTestnetWallet((msg) => setStatusMsg(msg));
       setWallet(w);
       await fetchStellarWalletBalances(w.publicKey).then((b) =>
-        setBalances({ xlm: b.xlm, usdc: b.usdc, allAssets: b.allAssets })
+        setBalances(toStellarBalances(b))
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Instant wallet setup failed.');
