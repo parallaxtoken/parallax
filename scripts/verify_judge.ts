@@ -32,6 +32,17 @@ async function main() {
     } else {
       fail('Mainnet ParallaxCctpEntry contract ID missing');
     }
+    if (
+      mainnet.contracts?.parallaxCctpEntry?.upgradeTx &&
+      mainnet.contracts?.parallaxCctpEntry?.aquariusXlmUsdcPool?.startsWith('C') &&
+      mainnet.contracts?.parallaxCctpEntry?.setPoolTx
+    ) {
+      pass(
+        `Mainnet v2 Upgrade + Aquarius Pool: ${mainnet.contracts.parallaxCctpEntry.aquariusXlmUsdcPool} (upgrade ${String(mainnet.contracts.parallaxCctpEntry.upgradeTx).slice(0, 10)}…)`
+      );
+    } else {
+      fail('Mainnet ParallaxCctpEntry v2 upgradeTx or aquariusXlmUsdcPool missing');
+    }
     if (mainnet.destinationReceivers?.baseMainnetCctpReceiver?.address?.startsWith('0x')) {
       pass(`Base Mainnet Receiver:     ${mainnet.destinationReceivers.baseMainnetCctpReceiver.address}`);
     } else {

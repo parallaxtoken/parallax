@@ -2,7 +2,23 @@
 
 Organization: Parallax Protocol. Maintainer: warlock-netizen. Updated after every deployment and transaction. Amounts are small by design.
 
-## Stellar Mainnet → Base Mainnet (Live Circle CCTP V2)
+## Stellar Hacks: Full Orbit (Dec 14–28, 2026) — 1-Signature v2 Mainnet Upgrade, Aquarius Pool & Two-Way Round-Trip
+
+| Item | Value |
+|---|---|
+| Stellar `ParallaxCctpEntry` v2 (Protocol 30, `soroban-sdk 30.0.0`, `27,559` bytes) | [`CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`](https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3) |
+| v2 WASM Upload Tx (`2026-12-28`, hash `771438cc5af94e386ece251679013e443351a3571376da3c05f47618fdce1d45`) | [`44846e5a6eab470670874285e2aa9c3f9d4eb0efa5d06fc74bd3bc70e9fe3381`](https://stellar.expert/explorer/public/tx/44846e5a6eab470670874285e2aa9c3f9d4eb0efa5d06fc74bd3bc70e9fe3381) |
+| v1 → v2 In-Place Upgrade Tx (`2026-12-28`, `params` & `seq = 3` preserved) | [`112ba8bf6adc997001a13bc17c78187ff5073118ad287b62c5e7ea1ed5061642`](https://stellar.expert/explorer/public/tx/112ba8bf6adc997001a13bc17c78187ff5073118ad287b62c5e7ea1ed5061642) |
+| Pinned Mainnet Aquarius XLM/USDC Pool (`0.05%` fee) | [`CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE`](https://stellar.expert/explorer/public/contract/CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE) |
+| `set_xlm_swap_pool` Tx (`2026-12-28`, `xlm_swap_config` verified `[CAS3J7…OWMA, CA6PU…CJBE]`) | [`34a58cbaad64cfe7bfac0a4660dfa55263c9968dbf903e2d59d7394ee37ef214`](https://stellar.expert/explorer/public/tx/34a58cbaad64cfe7bfac0a4660dfa55263c9968dbf903e2d59d7394ee37ef214) |
+| Live Mainnet Read-Only 3-Path Simulation Gate (`--send=no`, `2026-12-28`) | `3/3 PASS`: Approach 2 (`useContractSwap=true`, 0-USDC-trustline `GBJ2…5AVQ`, `10 XLM` → `1.0980 USDC`, `0.09088 XLM` fee, 1 auth); Approach 1 (`useContractSwap=false`, `15 XLM` → `1.6470 USDC`, `0.00470 XLM` fee, 1 auth); 1-Sig USDC v2 (`1.50 USDC`, `0.00337 XLM` fee, 1 auth) |
+| Live Testnet v2 Sandbox Audit (Real Circle Testnet CCTP V2 → Base Sepolia `CONFIRMED`) | Sandbox [`CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA`](https://stellar.expert/explorer/testnet/contract/CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA) · 4/4 Circle Iris `CONFIRMED` burns: v1 (`184e6108…`), 1-sig USDC v2 (`be04b8dd…`), 1-sig XLM Approach 1 (`17fe8834…`), 1-sig XLM Approach 2 on 0-trustline wallet (`3de600bd…`) |
+| Base Mainnet `ParallaxBaseReverseRouter` v2 (`8453`, immutable, pinned KyberSwap) | [`0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`](https://basescan.org/address/0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3) (Deploy Tx [`0x1bd8…cb8d`](https://basescan.org/tx/0x1bd82814b1d7938479a957283f31d0bfb7a161c53e934798783e7588dab0cb8d)) |
+| Live Mainnet Round-Trip Forward (`20 XLM → 2.3939 USDC → Burn → 0.01623505 NVDAc`) | SDEX [`236c6e90…9a3a76`](https://stellar.expert/explorer/public/tx/236c6e90d91b20f22bc2e9a39c8850abe55fcb856b58b0e7d9e0349b889a3a76) → Burn [`aa4645d6…889d56`](https://stellar.expert/explorer/public/tx/aa4645d675b81736871a3d8ba1f2e4d6faf55c390eb46a6dc666122b67889d56) → Mint [`0xf3fc5a…4e276c`](https://basescan.org/tx/0xf3fc5a7597f4b5a3739166313adb613aa579c6cea17f89baeeec2ce3674e276c) → Stock [`0x08e048…e0d716`](https://basescan.org/tx/0x08e0486d631a522c3e3fcb1630bc60cb7b714132e50952cbdd98e38debe0d716) |
+| Live Mainnet Round-Trip Reverse (`0.01623505 NVDAc → 2.2870 USDC → 19.0812 XLM`) | 1-Click Sell [`0x26b4d1…72ffea`](https://basescan.org/tx/0x26b4d19d040b43c63a9d206e933331d7ae518935bc636053997dfa850672ffea) → Zero-Popup Stellar `CctpForwarder` [`19fb9e26…aa743d`](https://stellar.expert/explorer/public/tx/19fb9e26606b0127a1608f94b52ae8cb4e9c9942988c7523dcbb955c77aa743d) → SDEX XLM [`9191caed…07ab73`](https://stellar.expert/explorer/public/tx/9191caedad4438ff8b420f8c051824721a5e0397586d873c5f1d9396a507ab73) |
+| Stellar Testnet Protocol 30 Contracts (`ParallaxAgentPolicy`, `ParallaxBatchRouter`, `ParallaxOracle` v2, `ParallaxDepositRouter`, `ParallaxRouter`) | Agent Batch Tx [`a6e4d0…246214`](https://stellar.expert/explorer/testnet/tx/a6e4d0312350452dbd71251f540a36ff7d358a5efc149671d015ecfd2a246214) · Reverse `burn_stock_to_xlm` [`18990a…86058`](https://stellar.expert/explorer/testnet/tx/18990a640f3486ce5c7dc4998a51abb7d141910c3ea5df5dacce6347e7586058) · BatchRouter Deploy [`3c6315…3e5e`](https://stellar.expert/explorer/testnet/tx/3c6315d2e4c21a97955623f2d9023e5bcaa04139f13566609960f2578b0d3e5e) |
+
+## Stellar Mainnet → Base Mainnet (Initial v1 Foundation · Dec 5–6, 2026)
 
 | Item | Value |
 |---|---|

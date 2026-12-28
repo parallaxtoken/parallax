@@ -17,15 +17,16 @@ pnpm verify:judge
 ### Full Local Test & Build Suite
 
 ```bash
-# 1. Soroban Protocol 30 Rust contracts (soroban-sdk 30.0.0, stellar-cli 30.0.1)
+# 1. Soroban Protocol 30 Rust contracts (19 unit tests; soroban-sdk 30.0.0, stellar-cli 30.0.1)
 cd contracts/soroban
 cargo test --workspace
-stellar contract build
+stellar contract build --package parallax-cctp-entry --optimize
 cd ../..
 
-# 2. TypeScript SDK (92 tests) + CLI + Web typecheck + Hygiene (620 tests) + Claims ledger
+# 2. TypeScript SDK (99 tests) + CCTP Envelope Parser (8 tests) + Web typecheck + Hygiene + Claims ledger
 pnpm --filter @parallaxtoken/stellar-sdk build
 pnpm --filter @parallaxtoken/stellar-sdk test
+pnpm exec tsx --test apps/web/lib/__tests__/cctpEnvelope.test.ts
 pnpm --filter @parallax/web typecheck
 pnpm test:hygiene
 pnpm exec tsx scripts/check_claims.ts
@@ -48,8 +49,13 @@ pnpm dev
 ### Stellar Mainnet (Production)
 - **Live App:** `https://web-mu-rosy-80.vercel.app`
 - **Dedicated USDC/XLM Swap UI:** `https://web-mu-rosy-80.vercel.app/app/swap`
-- **Protocol 30 Orbit Hub UI:** `https://web-mu-rosy-80.vercel.app/app/orbit`
-- **`ParallaxCctpEntry`:** `CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`
+- **Parallax Agent UI (Multi-Account Payouts):** `https://web-mu-rosy-80.vercel.app/app/orbit`
+- **`ParallaxCctpEntry` v2 (Protocol 30 · 1-Sig USDC & Dual-Mode Aquarius XLM):** `CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3`
+  - v2 WASM Hash (`27.6 KB`, 16 exports): `771438cc5af94e386ece251679013e443351a3571376da3c05f47618fdce1d45`
+  - WASM Upload Tx (`2026-12-28`): `44846e5a6eab470670874285e2aa9c3f9d4eb0efa5d06fc74bd3bc70e9fe3381`
+  - In-Place Upgrade Tx (`2026-12-28`): `112ba8bf6adc997001a13bc17c78187ff5073118ad287b62c5e7ea1ed5061642`
+  - Pinned Mainnet Aquarius XLM/USDC Pool (`0.05%` fee): `CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE`
+  - `set_xlm_swap_pool` Tx (`2026-12-28`): `34a58cbaad64cfe7bfac0a4660dfa55263c9968dbf903e2d59d7394ee37ef214`
 - **`ParallaxRouter`:** `CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`
 - **Base Mainnet `ParallaxCctpReceiver` (`8453`):** `0x341C73CbD8703F57394c62882F490265392d55eF`
 - **Base Mainnet `ParallaxBaseReverseRouter` v2 (`8453`, 1-Click Atomic Stock → Stellar CCTP V2 Router, Immutable / Pinned KyberSwap Router):** `0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`
@@ -87,6 +93,10 @@ pnpm dev
   - Contract ID: `CA2FUX2SCMZD4Z525WKAZB2SE3WGIBMO43UHHXHHNUORM2EZXX22RLET`
   - WASM Hash: `be980252f76c4755b46ff9ea10bff6207fccc8fc168b888eac0c260dfca630d0` (`3.8 KB`)
   - Deploy Tx: `3c6315d2e4c21a97955623f2d9023e5bcaa04139f13566609960f2578b0d3e5e`
+- **`ParallaxCctpEntry` v2 Testnet Sandbox (Live Circle Testnet CCTP V2 + `MockAquariusPool` 4-Path Iris Audit):**
+  - Sandbox Contract ID: `CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA` (`MockAquariusPool`: `CAOZQB7HVMRDPBAKKGC3ASCZLXZZYLTZU6JYMMQDRCJWGTDCFNMMOVGA`)
+  - v1 → v2 Upgrade Tx: `83561d26…3bad860`
+  - 4 Circle Iris-Confirmed (`CONFIRMED` on Base Sepolia) Live Burns: v1 regression (`184e6108…77a162f`), 1-sig USDC v2 (`be04b8dd…bba1831`), 1-sig XLM Approach 1 (`17fe8834…bb4c81d`), 1-sig XLM Approach 2 on 0-USDC-trustline wallet (`3de600bd…d01a2a9`)
 
 ### AI Agent & Developer Discovery (Stateless, Zero-Auth, Non-Custodial)
 - **MCP Server (Streamable HTTP JSON-RPC 2.0):** `POST https://web-mu-rosy-80.vercel.app/mcp` (`list_markets`, `quote_stock_buy`, `quote_stock_sell`, `check_oracle_guard`, `plan_agent_batch`, `track_transfer`)
@@ -116,6 +126,6 @@ All read-only endpoints, quotes, oracle guard, and `/app/orbit` work with **zero
 ## Architecture & Safety Rules
 
 - **Soroban Auth Invariants:** Every state-mutating Soroban entrypoint enforces explicit `require_auth()` and deterministic unit tests asserting `env.auths()`.
-- **No Memos on Soroban:** Cross-chain intent binding uses off-chain **SEP-53** wallet signatures verified by `/api/cctp/intent` and `/api/cctp/settle` (never Classic memos on Soroban `InvokeHostFunction` transactions).
+- **No Memos on Soroban:** Mainnet 1-signature v2 & XLM entry points (`buy_stock_cross_chain_v2`, `buy_stock_cross_chain_with_xlm`) bind `delivery_recipient: BytesN<32>` directly inside the signed Soroban transaction envelope (verified by `apps/web/lib/cctpEnvelope.ts` with pinned contract ID `CBI5…IZO3`); legacy v1 retains off-chain **SEP-53** signature verification (never Classic memos on Soroban `InvokeHostFunction` transactions).
 - **10-Stroop Canonicalization:** Stellar USDC uses 7 decimals; EVM/Solana CCTP USDC uses 6 decimals. All CCTP burn and muxed-deposit amounts floor to multiples of `10` stroops so zero dust is lost.
 - **No Unverified Claims:** Run `pnpm exec tsx scripts/check_claims.ts` after modifying `README.md`.

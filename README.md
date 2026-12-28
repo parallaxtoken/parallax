@@ -13,17 +13,18 @@
 
 <p align="center">
   <b>Wrappers quote. Shares decide.</b><br />
-  <b>Non-custodial US stock &amp; real-world asset (RWA) execution from Stellar Mainnet (`USDC` &amp; `XLM`) via Soroban, SEP-53, and Circle CCTP V2.</b>
+  <b>1-signature non-custodial US stock &amp; stablecoin execution from Stellar Mainnet (<code>USDC</code> &amp; native <code>XLM</code>) via Soroban Protocol 30, Aquarius AMM, and Circle CCTP V2.</b>
 </p>
 
-> **Live Mainnet Web App:** [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app) · **Clean USDC/XLM Swap:** [`/app/swap`](https://web-mu-rosy-80.vercel.app/app/swap) · **Orbit Hub:** [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit)  
-> **Live Two-Way Mainnet Round-Trip Proof:** Real Stellar Mainnet `20.00 XLM` → Base Mainnet **`0.01623505 NVDAc`** → **1-Click Hardened `ParallaxBaseReverseRouter` v2 (`0xEf6A…5cf3`)** → **Zero-Popup Stellar `CctpForwarder` Auto-Delivery (`2.287046 USDC`)** → **`19.0812 XLM`** back in the user's `G…` wallet in under `4` minutes (see [Verified Mainnet Evidence](#verified-mainnet-evidence)).
+> **Live Mainnet Web App:** [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app) · **Shelf:** [`/app`](https://web-mu-rosy-80.vercel.app/app) · **Clean USDC/XLM Swap:** [`/app/swap`](https://web-mu-rosy-80.vercel.app/app/swap) · **Parallax Agent:** [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit)  
+> **Live Mainnet v2 Upgrade (`2026-12-28`):** `ParallaxCctpEntry` (`CBI5…IZO3`) upgraded in-place to Protocol 30 v2 ([`112ba8bf…1642`](https://stellar.expert/explorer/public/tx/112ba8bf6adc997001a13bc17c78187ff5073118ad287b62c5e7ea1ed5061642)) and wired to Mainnet Aquarius XLM/USDC pool `CA6PU…CJBE` ([`34a58cba…f214`](https://stellar.expert/explorer/public/tx/34a58cbaad64cfe7bfac0a4660dfa55263c9968dbf903e2d59d7394ee37ef214)) — reducing both `USDC` and `XLM` cross-chain stock buys & swaps (even on wallets with **zero Circle USDC trustline**) from `2`–`3` Freighter popups down to **1 single signature**.  
+> **Live Two-Way Mainnet Round-Trip Proof (`2026-12-24`):** Real Stellar Mainnet `20.00 XLM` → Base Mainnet **`0.01623505 NVDAc`** → **1-Click Hardened `ParallaxBaseReverseRouter` v2 (`0xEf6A…5cf3`)** → **Zero-Popup Stellar `CctpForwarder` Auto-Delivery (`2.287046 USDC`)** → **`19.0812 XLM`** back in the user's `G…` wallet in under `4` minutes (see [Verified Mainnet Evidence](#verified-mainnet-evidence)).
 
 ---
 
 ## Contents
 
-[Verified Mainnet Evidence](#verified-mainnet-evidence) · [Stellar Hacks: Full Orbit (Protocol 30) Additions](#stellar-hacks-full-orbit-protocol-30-additions) · [What Parallax Does](#what-parallax-does) · [How It Works](#how-it-works) · [Direct Stock Ownership on Stellar (Coming Soon)](#direct-stock-ownership-on-stellar-coming-soon) · [How Parallax Differs](#how-parallax-differs-from-existing-stellar-protocols) · [SDK Integration](#sdk-integration) · [Run Locally](#run-locally) · [Repository Map](#repository-map)
+[Verified Mainnet Evidence](#verified-mainnet-evidence) · [Stellar Hacks: Full Orbit (Dec 14–29, 2026) Additions](#stellar-hacks-full-orbit-dec-1429-2026-additions) · [Honest Status & Scope Attribution](#honest-status--scope-attribution) · [What Parallax Does](#what-parallax-does) · [How It Works](#how-it-works) · [Direct Stock Ownership on Stellar (Coming Soon)](#direct-stock-ownership-on-stellar-coming-soon) · [How Parallax Differs](#how-parallax-differs-from-existing-stellar-protocols) · [SDK Integration](#sdk-integration) · [How to run](#how-to-run) · [Repository Map](#repository-map)
 
 ---
 
@@ -33,8 +34,9 @@ Every contract and settlement hop below is live and publicly verifiable on-chain
 
 | Component / Settlement Hop | Network | Mainnet Proof |
 | :--- | :--- | :--- |
-| **`ParallaxCctpEntry` (Soroban v27)** | Stellar Mainnet | [`CBI5TAWZE6…IZO3`](https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3) (Circle Mainnet CCTP V2) |
-| **`ParallaxRouter` (Soroban v27)** | Stellar Mainnet | [`CDAB7RYZNX…S3M6`](https://stellar.expert/explorer/public/contract/CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6) |
+| **`ParallaxCctpEntry` v2 (Protocol 30 · 1-Sig USDC & Dual-Mode Aquarius XLM)** | Stellar Mainnet | [`CBI5TAWZE6…IZO3`](https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3) · Upload [`44846e5a…3381`](https://stellar.expert/explorer/public/tx/44846e5a6eab470670874285e2aa9c3f9d4eb0efa5d06fc74bd3bc70e9fe3381) · Upgrade [`112ba8bf…1642`](https://stellar.expert/explorer/public/tx/112ba8bf6adc997001a13bc17c78187ff5073118ad287b62c5e7ea1ed5061642) · WASM `771438cc…1d45` (`27.6 KB`) |
+| **Pinned Aquarius Mainnet XLM/USDC Pool (`0.05%` fee)** | Stellar Mainnet | [`CA6PUJLBYK…CJBE`](https://stellar.expert/explorer/public/contract/CA6PUJLBYKZKUEKLZJMKBZLEKP2OTHANDEOWSFF44FTSYLKQPIICCJBE) · `set_xlm_swap_pool` Tx [`34a58cba…f214`](https://stellar.expert/explorer/public/tx/34a58cbaad64cfe7bfac0a4660dfa55263c9968dbf903e2d59d7394ee37ef214) |
+| **`ParallaxRouter` (Soroban)** | Stellar Mainnet | [`CDAB7RYZNX…S3M6`](https://stellar.expert/explorer/public/contract/CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6) |
 | **`ParallaxCctpReceiver` & `WrapperRegistry`** | Base Mainnet (`8453`) | [`0x341C…55eF`](https://basescan.org/address/0x341C73CbD8703F57394c62882F490265392d55eF) & [`0x10fB…2D89`](https://basescan.org/address/0x10fB97e94f31659c706848e70600cfC73CcF2D89) (Sourcify `exact_match`) |
 | **`ParallaxBaseReverseRouter` v2 (Immutable / Pinned KyberSwap)** | Base Mainnet (`8453`) | [`0xEf6A…5cf3`](https://basescan.org/address/0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3) (Deploy Tx [`0x1bd8…cb8d`](https://basescan.org/tx/0x1bd82814b1d7938479a957283f31d0bfb7a161c53e934798783e7588dab0cb8d), pinned `0x6131…37b5`, `CctpForwarder` enforced on-chain) |
 | **Round-Trip Forward · `20.00 XLM` → `2.3939 USDC` (SDEX)** | Stellar Mainnet | [`236c6e90…9a3a76`](https://stellar.expert/explorer/public/tx/236c6e90d91b20f22bc2e9a39c8850abe55fcb856b58b0e7d9e0349b889a3a76) (Ledger `66173260`) |
@@ -44,22 +46,32 @@ Every contract and settlement hop below is live and publicly verifiable on-chain
 | **Round-Trip Reverse · Zero-Popup Stellar `CctpForwarder` Delivery** | Stellar Mainnet | [`19fb9e26…aa743d`](https://stellar.expert/explorer/public/tx/19fb9e26606b0127a1608f94b52ae8cb4e9c9942988c7523dcbb955c77aa743d) (Ledger `66173299` · **`2.287046 USDC`** auto-delivered to `GAUHMVC…IKH`, Circle fee `$0.000297`) |
 | **Round-Trip Reverse · Stellar SDEX `USDC` → Native `XLM`** | Stellar Mainnet | [`9191caed…07ab73`](https://stellar.expert/explorer/public/tx/9191caedad4438ff8b420f8c051824721a5e0397586d873c5f1d9396a507ab73) (Ledger `66173305` · **`19.0812 XLM`** credited to `GAUHMVC…IKH`) |
 | **Earlier Mainnet Stock Proof (`NVDAc`)** | Stellar → Base | Burn [`b3fc4710…39ef51`](https://stellar.expert/explorer/public/tx/b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51) → Mint [`0xc329c2…cd96be`](https://basescan.org/tx/0xc329c244b3c8f7c1008c477eb7b4f6d143f79ec16f3e931b09cd9d3706cd96be) → Swap [`0x5325df…9dc5e5`](https://basescan.org/tx/0x5325df23e4a8867470c9f26b1c7c3bbf84b05142a88c1401b6d05c6d009dc5e5) (`0.00659544 NVDAc`) |
-| **Official TypeScript SDK** | npm | [`@parallaxtoken/stellar-sdk@0.1.0`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk) (`92/92` tests) |
+| **Official TypeScript SDK** | npm / Workspace | [`@parallaxtoken/stellar-sdk`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk) (`99/99` tests passing on workspace `main`) |
 
 ---
 
-## Stellar Hacks: Full Orbit (Protocol 30) Additions
+## Stellar Hacks: Full Orbit (Dec 14–29, 2026) Additions
 
-To keep scope attribution transparent for judges, the Mainnet CCTP V2 cross-chain stock execution pipeline above was built prior to **Stellar Hacks: Full Orbit**. The following **Protocol 30 ("Bell")** contracts, two-way Stock ⇄ XLM reverser, Zebra-style multi-wallet exchange, agentic multi-account batch payouts, live APIs, CLI tools, and Testnet deployments were built and verified for **Full Orbit** (`soroban-sdk 30.0.0`, `stellar-cli 30.0.1`, `wasm32v1-none`, all WASMs `4 KB`–`17 KB`, `17/17` Rust unit tests passing with zero warnings):
+To keep scope attribution transparent for judges (only work built during `Dec 14–29, 2026` is scored), the initial v1 Mainnet CCTP V2 cross-chain pipeline (`Dec 5–6`) and initial Protocol 30 scaffold (`Dec 11`) were built prior to the submission window. Everything below was designed, built, tested, and deployed **during the Full Orbit submission window (`2026-12-24` – `2026-12-28`, commits `ae82e2d..HEAD`)** using `soroban-sdk 30.0.0`, `stellar-cli 30.0.1`, and `wasm32v1-none` (`19/19` Rust tests, `99/99` SDK tests, `8/8` envelope parser tests):
 
-| Full Orbit Deliverable | Live Proof / Endpoint |
+| Full Orbit Deliverable (`Dec 14–28, 2026`) | Live Proof / Endpoint |
 | :--- | :--- |
-| **1. Protocol 30 Workspace & CI Upgrade (`soroban-sdk 30.0.0`)** | All `8` Soroban contracts upgraded to Protocol 30 (`ContractExecutable::Wasm`, Spec Shaking v2, `<= 128 KB`), Horizon archival burn lookup fallback in `/api/cctp/status`, and `stellar-cli 30.0.1` CI gate. |
-| **2. Xebra-Style Dedicated Stablecoin Swap (`USDC` / `XLM`)** | Clean single-card [`/app/swap`](https://web-mu-rosy-80.vercel.app/app/swap) + [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit) · Live API [`/api/orbit/bridge-quote`](https://web-mu-rosy-80.vercel.app/api/orbit/bridge-quote?payAsset=XLM&amount=25&destChain=base&destAsset=USDC) (Stellar `XLM`/`USDC` ⇄ Base, Binance `BSC` via Across, Solana `USDC` ATA, and Stellar native SDEX). |
-| **3. 1-Click Two-Way Reverse Off-Ramp (`Stock → USDC / XLM`)** | Live Base Mainnet `ParallaxBaseReverseRouter` v2 [`0xEf6A…5cf3`](https://basescan.org/address/0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3) (immutable, pinned KyberSwap, exact approval) · Live Mainnet Sell Tx [`0x26b4d1…72ffea`](https://basescan.org/tx/0x26b4d19d040b43c63a9d206e933331d7ae518935bc636053997dfa850672ffea) → Zero-Popup Stellar `CctpForwarder` Auto-Delivery [`19fb9e26…aa743d`](https://stellar.expert/explorer/public/tx/19fb9e26606b0127a1608f94b52ae8cb4e9c9942988c7523dcbb955c77aa743d) → `XLM` [`9191caed…07ab73`](https://stellar.expert/explorer/public/tx/9191caedad4438ff8b420f8c051824721a5e0397586d873c5f1d9396a507ab73) · Testnet `burn_stock_to_xlm` [`18990a…86058`](https://stellar.expert/explorer/testnet/tx/18990a640f3486ce5c7dc4998a51abb7d141910c3ea5df5dacce6347e7586058). |
-| **4. Agentic Multi-Recipient Batch Payouts (`ParallaxAgentPolicy` v2)** | Stellar Testnet [`CCFHQJ…R2ZU`](https://stellar.expert/explorer/testnet/contract/CCFHQJU4FPVP4CRYPJIGTOXV25POOSPLUK7REXOX53JFLBTBBT4RR2ZU) · Live Atomic Multi-Account Tx [`a6e4d0…246214`](https://stellar.expert/explorer/testnet/tx/a6e4d0312350452dbd71251f540a36ff7d358a5efc149671d015ecfd2a246214) · Natural-language batch planner [`/api/agent/batch`](https://web-mu-rosy-80.vercel.app/app/orbit) + CLI `pnpm parallax:cli batch`. |
-| **5. 3-Source Multi-Oracle Median Guard, Muxed Deposit Router & 5-Tx Atomic Batch Router** | Testnet `ParallaxOracle` v2 [`CDJLRU…LQ46`](https://stellar.expert/explorer/testnet/contract/CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46) · `ParallaxDepositRouter` [`CDIZM3…CJ4U`](https://stellar.expert/explorer/testnet/contract/CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U) · Zero-Admin `ParallaxBatchRouter` [`CA2FUX…RLET`](https://stellar.expert/explorer/testnet/contract/CA2FUX2SCMZD4Z525WKAZB2SE3WGIBMO43UHHXHHNUORM2EZXX22RLET) (`3.8 KB` WASM, `5`-tx `16,384`-byte event-safe cap) · Live API [`/api/oracle/guard?ticker=NVDA`](https://web-mu-rosy-80.vercel.app/api/oracle/guard?ticker=NVDA) |
-| **6. Stateless MCP Server, `llms.txt`, OpenAPI, `CctpForwarder` Auto-Claim & Judge Verifier** | Public AI-Agent MCP [`POST /mcp`](https://web-mu-rosy-80.vercel.app/mcp) · [`/llms.txt`](https://web-mu-rosy-80.vercel.app/llms.txt) · [`/api/openapi.json`](https://web-mu-rosy-80.vercel.app/api/openapi.json) · Zero-popup auto-relay & permissionless `CctpForwarder::mint_and_forward` claim at [`/app/claim`](https://web-mu-rosy-80.vercel.app/app/claim) · Root [`AGENTS.md`](AGENTS.md) + `pnpm verify:judge` |
+| **1. 1-Signature Stellar Mainnet Execution (`ParallaxCctpEntry` v2 + Dual-Mode Aquarius XLM→USDC→CCTP V2)** | Live Mainnet upgrade of [`CBI5…IZO3`](https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3) (Tx [`112ba8bf…1642`](https://stellar.expert/explorer/public/tx/112ba8bf6adc997001a13bc17c78187ff5073118ad287b62c5e7ea1ed5061642)) + pinned Aquarius XLM/USDC pool `CA6PU…CJBE` (Tx [`34a58cba…f214`](https://stellar.expert/explorer/public/tx/34a58cbaad64cfe7bfac0a4660dfa55263c9968dbf903e2d59d7394ee37ef214)). Stores `delivery_recipient: BytesN<32>` directly on-chain (eliminating SEP-53 popups on Mainnet) and supports **both** direct zero-custody swaps (`use_contract_swap = false`) and **zero-USDC-trustline XLM-only wallets** (`use_contract_swap = true`) in **1 Freighter signature**. Verified via `3/3` live read-only Mainnet simulations (`--send=no`) and `4/4` live Circle Iris-confirmed Testnet burns on sandbox [`CC5J…BGIA`](https://stellar.expert/explorer/testnet/contract/CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA). |
+| **2. Dedicated Stablecoin & Cross-Chain Swap (`/app/swap`)** | Single-card [`/app/swap`](https://web-mu-rosy-80.vercel.app/app/swap) powered by live Aquarius Soroban quotes [`/api/orbit/bridge-quote`](https://web-mu-rosy-80.vercel.app/api/orbit/bridge-quote?from=stellar&to=base&asset=XLM&amount=100) (`xlmPriceSource: "aquarius-soroban"`), fail-closed slippage floor, and 1-signature Stellar `XLM`/`USDC` ⇄ Base, BSC, Solana, and Stellar SDEX swaps. |
+| **3. 1-Click Two-Way Reverse Off-Ramp (`Stock → USDC / XLM`)** | Live Base Mainnet `ParallaxBaseReverseRouter` v2 [`0xEf6A…5cf3`](https://basescan.org/address/0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3) (immutable, zero-admin, pinned KyberSwap, exact approval) · Live Mainnet Sell Tx [`0x26b4d1…72ffea`](https://basescan.org/tx/0x26b4d19d040b43c63a9d206e933331d7ae518935bc636053997dfa850672ffea) → Zero-Popup Stellar `CctpForwarder` Auto-Delivery [`19fb9e26…aa743d`](https://stellar.expert/explorer/public/tx/19fb9e26606b0127a1608f94b52ae8cb4e9c9942988c7523dcbb955c77aa743d) → `XLM` [`9191caed…07ab73`](https://stellar.expert/explorer/public/tx/9191caedad4438ff8b420f8c051824721a5e0397586d873c5f1d9396a507ab73) · Testnet `burn_stock_to_xlm` [`18990a…86058`](https://stellar.expert/explorer/testnet/tx/18990a640f3486ce5c7dc4998a51abb7d141910c3ea5df5dacce6347e7586058). |
+| **4. Parallax Agent Multi-Account Batch Payouts (`ParallaxAgentPolicy` v2)** | Streamlined [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit) ("Tell the Agent to Send to Multiple Accounts at Once") backed by Testnet [`CCFHQJ…R2ZU`](https://stellar.expert/explorer/testnet/contract/CCFHQJU4FPVP4CRYPJIGTOXV25POOSPLUK7REXOX53JFLBTBBT4RR2ZU) · Live Atomic Multi-Account Tx [`a6e4d0…246214`](https://stellar.expert/explorer/testnet/tx/a6e4d0312350452dbd71251f540a36ff7d358a5efc149671d015ecfd2a246214) · Natural-language planner `/api/agent/batch` + CLI `pnpm parallax:cli batch`. |
+| **5. Zero-Admin 5-Tx Atomic Batch Router, MCP Server, `llms.txt`, OpenAPI & Auto-Claim** | Testnet Zero-Admin `ParallaxBatchRouter` [`CA2FUX…RLET`](https://stellar.expert/explorer/testnet/contract/CA2FUX2SCMZD4Z525WKAZB2SE3WGIBMO43UHHXHHNUORM2EZXX22RLET) (`3.8 KB` WASM, `5`-tx cap) · Public AI-Agent MCP [`POST /mcp`](https://web-mu-rosy-80.vercel.app/mcp) · [`/llms.txt`](https://web-mu-rosy-80.vercel.app/llms.txt) · [`/api/openapi.json`](https://web-mu-rosy-80.vercel.app/api/openapi.json) · Zero-popup auto-relay & permissionless `CctpForwarder::mint_and_forward` claim at [`/app/claim`](https://web-mu-rosy-80.vercel.app/app/claim). |
+| **6. Production UI Refresh & GSAP Motion System** | Cleaned stock detail & Agent pages, removed navbar wallet clutter, moved weighing charts full-width, and added 60fps GSAP (`@gsap/react` + `ScrollTrigger`) motion across Home, Shelf, Stock Detail, Swap, and Agent. |
+
+---
+
+## Honest Status & Scope Attribution
+
+Per the **Full Orbit** judging guidelines (*"If something is unfinished or mocked, say so"*):
+
+- **What is live on Stellar Mainnet today:** `ParallaxCctpEntry` v2 (`CBI5…IZO3`) upgraded and wired to live Aquarius pool `CA6PU…CJBE`, `ParallaxBaseReverseRouter` v2 (`0xEf6A…5cf3`), live Aquarius/KyberSwap/Jupiter/LI.FI quotes, live Base Mainnet auto-delivery (`NVDAc`…`wtQQQM`), live zero-popup Base→Stellar `CctpForwarder` delivery, and `/app/swap`, `/app`, `/app/t/[ticker]`, `/app/orbit`, `/app/claim`, and `POST /mcp`.
+- **What is verified via Mainnet read-only simulation + live Testnet burns (not yet a live Mainnet v2 user spend):** The brand-new v2 1-signature entry points (`buy_stock_cross_chain_v2` and `buy_stock_cross_chain_with_xlm`) are deployed on Mainnet `CBI5…IZO3` and verified with **3/3 live Stellar Mainnet read-only simulations** (`--send=no`, 1 auth entry each, real Aquarius `CA6PU…CJBE` + real Circle `CAE2G5Z…FTXL`) plus **4/4 live Circle Iris-confirmed Testnet burns** on sandbox `CC5J…BGIA` (including a 0-USDC-trustline pure-XLM wallet). The completed real-money Mainnet round-trip proof (`20 XLM → NVDAc → 19.08 XLM`, `2026-12-24`) ran right before the v2 upgrade.
+- **What is Testnet-only / Coming Soon:** Direct 1:1 Stellar-native stock holdings (`ParallaxBook`, `WrapperRegistry`, `ParallaxOracle` v2, `ParallaxDepositRouter`, `ParallaxAgentPolicy` v2, `ParallaxBatchRouter`) run on Stellar Testnet today because regulated native Stellar equity SACs are still rolling out (Stage 3). The npm package `@parallaxtoken/stellar-sdk` has v2 builders merged in workspace `packages/stellar-sdk` (not yet republished to npm above `0.1.0`).
 
 ---
 
@@ -68,8 +80,8 @@ To keep scope attribution transparent for judges, the Mainnet CCTP V2 cross-chai
 Tokenized US equities (`NVDA`, `AAPL`, `TSLA`, `MSFT`, `GOOGL`, `AMZN`, `META`, `SPY`, `QQQ`) trade across multiple issuers (**bStocks**, **Ondo**, **xStocks**, and **Base Mainnet `*c`**) at different token units, spreads, and liquidity depths.
 
 - **The Shelf (`/app`):** Compares tokenized equities in **real shares per dollar** using live on-chain unit multipliers and independent market feeds, with issuer color legends, clean sector filters, 7-day weighing charts, and Dark/Light mode.
-- **Non-Custodial Buy from Stellar (`/app/t/[ticker]`):** Connect **Freighter** on Stellar Mainnet, pay in **`USDC`** or native **`XLM`** (swapped atomically via Stellar's native SDEX `pathPaymentStrictSend` with automatic USDC trustline setup), sign a SEP-53 wallet intent, and receive verified tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) straight in your Base Mainnet wallet — or route to Solana (`xStocks`) and BNB Chain (`bStocks`).
-- **Recovery & Transparency (`/docs`, `/app/claim`):** Full protocol documentation, verified on-chain evidence links, and permissionless `/app/claim` settlement & recovery for any Stellar burn hash.
+- **1-Signature Non-Custodial Buy from Stellar (`/app/t/[ticker]`):** Connect **Freighter** on Stellar Mainnet, pay in **`USDC`** or native **`XLM`** (swapped atomically inside Soroban via Aquarius `CA6PU…CJBE` — works even on wallets with **no Circle USDC trustline**), and confirm **1 single Freighter signature** to burn USDC over Circle CCTP V2 and receive verified tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) straight in your Base Mainnet wallet — or route to Solana (`xStocks`) and BNB Chain (`bStocks`).
+- **Clean Swap (`/app/swap`), Parallax Agent (`/app/orbit`) & Recovery (`/app/claim`):** 1-signature cross-chain stablecoin/XLM swaps, natural-language multi-account agent payouts, and permissionless `/app/claim` settlement & recovery for any Stellar or Base CCTP burn hash.
 
 ---
 
@@ -77,16 +89,18 @@ Tokenized US equities (`NVDA`, `AAPL`, `TSLA`, `MSFT`, `GOOGL`, `AMZN`, `META`, 
 
 ```mermaid
 flowchart LR
-  U["Stellar Wallet (Freighter)"] -->|"1. Pay XLM (native SDEX) or USDC"| E["ParallaxCctpEntry (Soroban v27)"]
-  U -.->|"SEP-53 Signed Delivery Intent"| S["/api/cctp/intent & /settle"]
-  E -->|"2. Burn USDC via Circle CCTP V2"| C["Circle Iris Attestation & Forwarder"]
-  C -->|"3. Mint native USDC on Base (8453)"| S
+  U["Stellar Wallet (Freighter · 1 Signature)"] -->|"1. Pay XLM (Aquarius AMM) or USDC + on-chain delivery_recipient"| E["ParallaxCctpEntry v2 (Soroban Protocol 30)"]
+  E -->|"2. Atomic Burn via Circle CCTP V2"| C["Circle Iris Attestation & Forwarder"]
+  C -->|"3. Mint native USDC on Base (8453)"| S["/api/cctp/settle (reads on-chain delivery_recipient)"]
   S -->|"4. KyberSwap / LI.FI Base Auto-Swap"| W["Real Stock (NVDAc..wtQQQM) in User Wallet"]
 ```
 
-1. **Live Multi-Venue Quoting (`/api/cctp/quote`):** Aggregates live equity quotes (Jupiter Solana xStocks, LI.FI Base/BSC, Binance Web3), Pyth Hermes `XLM/USD`, and Circle Iris forwarding fees (protected by Convex serializable `irisBudget`).
-2. **Native Stellar `XLM` or `USDC` Entry:** Paying in `XLM` executes an atomic `Operation.pathPaymentStrictSend` on Stellar's built-in SDEX/AMM (adding a Circle USDC trustline if missing). Freighter then signs an off-chain **SEP-53** message binding the user's destination wallet before burning USDC on `ParallaxCctpEntry` (`@parallaxtoken/stellar-sdk`).
-3. **Automatic Real Stock Delivery (`/api/cctp/settle`):** Once Circle CCTP V2 confirms on Base Mainnet, the settler verifies the on-chain Soroban burn + SEP-53 signature and swaps USDC into real Base Mainnet stock (`NVDAc`…`wtQQQM`) via KyberSwap (with LI.FI fallback) directly into the user's wallet.
+1. **Live Multi-Venue Quoting (`/api/cctp/quote` & `/api/orbit/bridge-quote`):** Queries live Stellar Mainnet Aquarius (`CA6PU…CJBE`) `estimate_swap` for exact XLM→USDC rates (with SDEX/Pyth fallback and fail-closed client slippage protection), plus KyberSwap Base, Jupiter Solana, LI.FI BSC, and Circle Iris forwarding fees.
+2. **1-Signature Stellar `XLM` or `USDC` Entry:** On Mainnet, Freighter signs **one** Soroban transaction:
+   - `USDC` → `buy_stock_cross_chain_v2` (stores `delivery_recipient` directly on-chain, zero SEP-53 popup).
+   - `XLM` → `buy_stock_cross_chain_with_xlm` (atomically swaps XLM→USDC on pinned Aquarius pool `CA6PU…CJBE` and burns via Circle CCTP V2; automatically uses direct zero-custody `use_contract_swap = false` when the user has a USDC trustline, or `use_contract_swap = true` when they have zero USDC trustline).
+   - Legacy v1 (`buy_stock_cross_chain` + SEP-53) remains `100%` intact for backward compatibility.
+3. **Automatic Real Stock Delivery (`/api/cctp/settle`):** Once Circle CCTP V2 confirms on Base Mainnet, the settler decodes the cryptographically signed `delivery_recipient` directly from the Stellar transaction envelope (pinned to `CBI5…IZO3`) and swaps USDC into real Base Mainnet stock (`NVDAc`…`wtQQQM`) via KyberSwap (with LI.FI fallback) straight into the user's wallet.
 
 ---
 
@@ -94,9 +108,9 @@ flowchart LR
 
 Today, deep tokenized US equity liquidity lives primarily on Base Mainnet, Solana, and BNB Chain. Parallax brings real-world assets to Stellar in three deliberate stages:
 
-- **Stage 1 (Live Mainnet):** Pay `USDC` or `XLM` on Stellar Mainnet → automatic delivery of real tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) directly into your Base Mainnet wallet via Soroban + Circle CCTP V2.
-- **Stage 2 (In Rollout):** Expanded best-share multi-chain auto-delivery across Base Mainnet, Solana xStocks, and BNB Chain bStocks.
-- **Stage 3 (Coming Soon — Direct Ownership on Stellar Network):** Buy, hold, and own **1:1 Proof-of-Reserve backed US stocks and real-world assets directly inside your Stellar wallet** through Soroban `ParallaxBook`, `WrapperRegistry`, and SEP-40 oracles (all `6` Soroban contracts are already deployed & verified on Stellar Testnet in [`.deployments/testnet.json`](.deployments/testnet.json)).
+- **Stage 1 (Live Mainnet):** Pay `USDC` or `XLM` on Stellar Mainnet in **1 signature** → automatic delivery of real tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) directly into your Base Mainnet wallet via Soroban + Circle CCTP V2, and 1-click reverse off-ramp back to Stellar `USDC`/`XLM`.
+- **Stage 2 (Live / Expanding):** Best-share multi-chain execution across Base Mainnet, Solana xStocks, and BNB Chain bStocks.
+- **Stage 3 (Testnet Live · Mainnet Coming Soon):** Direct ownership of **1:1 Proof-of-Reserve backed US stocks directly inside your Stellar wallet** through Soroban `ParallaxBook`, `WrapperRegistry`, and `ParallaxOracle` v2 (already deployed & verified on Stellar Testnet in [`.deployments/testnet.json`](.deployments/testnet.json)).
 
 ---
 
@@ -104,49 +118,53 @@ Today, deep tokenized US equity liquidity lives primarily on Base Mainnet, Solan
 
 | Protocol | Primary Focus | How Parallax Complements & Differs |
 | :--- | :--- | :--- |
-| **Pods** *(SCF RWA)* | Permissioned Soroban RFQ settlement for allowlisted institutional market makers | Parallax unlocks **public, non-custodial US equity liquidity today** from Stellar Mainnet (`USDC` & `XLM`) into Base Mainnet, Solana, and BSC, normalizing every wrapper into true shares (`Wrappers quote. Shares decide.`). |
-| **DeFindex** *(SCF DeFi)* | Composable SEP-56 automated yield vault strategies | Parallax focuses on **cross-issuer tokenized-stock execution & share-floor protection** (not yield vaults) and ships a public TypeScript SDK (`@parallaxtoken/stellar-sdk`) on npm. |
-| **Raw Circle CCTP V2** | Base USDC burn/mint transport across chains | Raw CCTP only bridges USDC; Parallax adds **native SDEX `XLM` routing, SEP-53 signed-intent stock auto-delivery (`NVDAc`…`wtQQQM`), real-share normalization, 10-stroop canonical rounding, and `/app/claim` recovery**. |
+| **Pods** *(SCF RWA)* | Permissioned Soroban RFQ settlement for allowlisted institutional market makers | Parallax unlocks **public, non-custodial US equity liquidity today** from Stellar Mainnet (`USDC` & `XLM`, 1 signature) into Base Mainnet, Solana, and BSC, normalizing every wrapper into true shares (`Wrappers quote. Shares decide.`). |
+| **DeFindex** *(SCF DeFi)* | Composable SEP-56 automated yield vault strategies | Parallax focuses on **cross-issuer tokenized-stock execution & share-floor protection** (not yield vaults) and ships a public TypeScript SDK (`@parallaxtoken/stellar-sdk`) + MCP server (`POST /mcp`). |
+| **Raw Circle CCTP V2** | Base USDC burn/mint transport across chains | Raw CCTP only bridges USDC and requires a Circle USDC trustline; Parallax adds **1-signature atomic Aquarius `XLM → USDC → CCTP V2` (even with 0 USDC trustline), on-chain `delivery_recipient` stock auto-delivery, 1-click Base→Stellar reverse off-ramp, 10-stroop canonical rounding, and `/app/claim` recovery**. |
 
 ---
 
 ## SDK Integration
 
-Install the public TypeScript SDK from npm ([`@parallaxtoken/stellar-sdk`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk), source in [`packages/stellar-sdk`](packages/stellar-sdk/README.md)):
+Install the public TypeScript SDK ([`@parallaxtoken/stellar-sdk`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk), latest v2 builders in [`packages/stellar-sdk`](packages/stellar-sdk/README.md)):
 
 ```bash
 npm install @parallaxtoken/stellar-sdk
 ```
 
-- `ParallaxCctpClient` — prepares `buy_stock_cross_chain` Soroban transactions
-- `ParallaxRouterClient` — prepares `swap_asset_to_usdc` Soroban transactions
-- `ParallaxBookClient` & `WrapperRegistryClient` — standing order book and on-chain share multiplier clients
+- `ParallaxCctpClient` — prepares `buy_stock_cross_chain_v2` (1-sig USDC), `buy_stock_cross_chain_with_xlm` (1-sig dual-mode Aquarius XLM), and legacy v1 `buy_stock_cross_chain` Soroban transactions
+- `estimateAquariusXlmToUsdc` — read-only Soroban RPC simulation helper for live Mainnet Aquarius `CA6PU…CJBE` quotes
+- `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient` — standing order book, reverse off-ramp, and on-chain share multiplier clients
 - `Sep10Client` & `Sep38Client` — Stellar SEP-10 WebAuth and SEP-38 RFQ helpers
 
 ---
 
-## Run Locally
+## How to run
+
+> **Live demo (no setup required):** [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app)  
+> **Environment variables (no secrets required to run locally):** All pages, live quotes, Aquarius pricing, oracle guard, Parallax Agent planner, and `/mcp` run with **zero environment variables**. Optional server-only settlement/relayer variables are documented without secrets in [`.env.example`](.env.example) and [`AGENTS.md`](AGENTS.md#environment-variables-no-secrets-committed).
 
 ```bash
-# 1. Install dependencies
+# 1. Install workspace dependencies (Node 20+, pnpm 9+)
 pnpm install
 
-# 2. One-command judge & evaluator verification
-pnpm verify:judge
-
-# 3. Build @parallaxtoken/stellar-sdk & run test suites
-pnpm --filter @parallaxtoken/stellar-sdk build
-pnpm --filter @parallaxtoken/stellar-sdk test
-pnpm test:hygiene
-pnpm parallax:cli quote --ticker NVDA --amount 5 --pay USDC
-
-# 4. Start the web app (http://localhost:3000 & http://localhost:3000/app/orbit)
+# 2. Start the web app locally (one command — opens http://localhost:3000)
 pnpm dev
 
-# 5. Build & test Stellar Protocol 30 ("Bell") Soroban contracts (stellar-cli 30.0.1)
+# 3. Run the automated judge verification suite (manifests, live Mainnet proofs, APIs, MCP, WASM <= 128 KB)
+pnpm verify:judge
+
+# 4. Run all TypeScript SDK (99 tests), CCTP envelope parser (8 tests), typecheck & claims checks
+pnpm --filter @parallaxtoken/stellar-sdk build
+pnpm --filter @parallaxtoken/stellar-sdk test
+pnpm exec tsx --test apps/web/lib/__tests__/cctpEnvelope.test.ts
+pnpm --filter @parallax/web typecheck
+pnpm exec tsx scripts/check_claims.ts
+
+# 5. Build & test Stellar Protocol 30 ("Bell") Soroban contracts (19 Rust unit tests, stellar-cli 30.0.1)
 cd contracts/soroban
 cargo test --workspace
-stellar contract build
+stellar contract build --package parallax-cctp-entry --optimize
 ```
 
 ---
@@ -155,13 +173,13 @@ stellar contract build
 
 ```text
 apps/
-  web/                Next.js 15 app (Home, Shelf, Stock Buy, /docs, /app/claim, APIs, Convex)
+  web/                Next.js 15 app (Home, Shelf, Stock Buy, /app/swap, /app/orbit Agent, /app/claim, /mcp, APIs)
 contracts/
-  soroban/crates/     Soroban v27 Rust contracts (book, registry, router, oracle, cctp-entry, mock-cctp, types)
-  src/                EVM Solidity contracts (ParallaxBook.sol, WrapperRegistry.sol, ParallaxCctpReceiver.sol)
+  soroban/crates/     Soroban Protocol 30 Rust contracts (cctp-entry v2, book, registry, router, oracle, deposit-router, agent-policy, batch-router, mock-aquarius-pool, mock-cctp, types)
+  src/                EVM Solidity contracts (ParallaxBaseReverseRouter.sol, ParallaxCctpReceiver.sol, ParallaxBook.sol, WrapperRegistry.sol)
   solana/             Optional Anchor CCTP forwarder scaffold
 packages/
-  stellar-sdk/        Public @parallaxtoken/stellar-sdk TypeScript SDK on npm (integrated into apps/web)
+  stellar-sdk/        @parallaxtoken/stellar-sdk TypeScript SDK & CLI (integrated into apps/web)
   registry/           Asset catalog, Base/Solana/BSC verified stocks, Stellar Testnet/Mainnet config
   kernel/             Unit-safe fixed-point math, stroop conversions, session clock
   binance/            Binance Web3 & RWA market data client
