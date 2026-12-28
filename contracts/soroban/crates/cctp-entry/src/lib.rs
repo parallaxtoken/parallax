@@ -679,6 +679,17 @@ impl ParallaxCctpEntry {
         env.storage().instance().get(&EntryKey::Seq).unwrap_or(0)
     }
 
+    /// Computes a v1-compatible `BridgeQuote` (`wrapper_take`, `forward_fee`, and
+    /// 10-stroop canonical `net_burned = floor_10(amount - total_fee)`).
+    ///
+    /// Note on v1 vs v2/XLM `net_burned`:
+    /// - Legacy v1 (`buy_stock_cross_chain`) burns `q.net_burned`, leaving `forward_fee`
+    ///   in the user's wallet while Circle still deducts `forward_fee` on destination.
+    /// - 1-signature v2/XLM (`buy_stock_cross_chain_v2` and `buy_stock_cross_chain_with_xlm`)
+    ///   preserve this `quote()` calculation for fee validation (`fee`, `forward_fee`,
+    ///   `wrapper_take`) but burn the full remaining canonical `floor_10(amount - q.wrapper_take)`
+    ///   because Circle deducts `forward_fee` inside `net_burned` on destination, ensuring
+    ///   zero `forward_fee` USDC is ever left stranded in the contract or user's wallet.
     pub fn quote(
         env: Env,
         amount: i128,
