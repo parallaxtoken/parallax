@@ -58,8 +58,15 @@ pnpm dev
   - `set_xlm_swap_pool` Tx (`2026-12-28`): `34a58cbaad64cfe7bfac0a4660dfa55263c9968dbf903e2d59d7394ee37ef214`
 - **`ParallaxRouter`:** `CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6`
 - **Base Mainnet `ParallaxCctpReceiver` (`8453`):** `0x341C73CbD8703F57394c62882F490265392d55eF`
-- **Base Mainnet `ParallaxBaseReverseRouter` v2 (`8453`, 1-Click Atomic Stock → Stellar CCTP V2 Router, Immutable / Pinned KyberSwap Router):** `0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`
-- **Verified End-to-End Two-Way Mainnet Round-Trip Proof (`20 XLM → 0.01623505 NVDAc → 2.287046 USDC → 19.0812 XLM`, 3m 45s):**
+- **Base Mainnet `ParallaxBaseReverseRouter` v2 (`8453`, 1-Click Atomic Stock → Stellar CCTP V2 Router, Immutable / Pinned KyberSwap Router, EIP-5792 v2.0.0 batching):** `0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`
+- **Verified LIVE 1-Signature v2 Mainnet Round-Trip (`2026-12-28`, `20 XLM → 0.01528821 NVDAc → 2.1266 USDC → 19.3286 XLM`, 4m):**
+  - Forward 1 — **1-Signature Stellar Mainnet `XLM → Aquarius → CCTP` Burn (`20.00 XLM → 2.1923940 USDC`, zero SEP-53):** `b86a79c7b7c7cd91f898c726f23be8a7043eed26b77ba04da9db19c8727f0d84` (Ledger `66234932`, gas `0.00436 XLM`)
+  - Forward 2 — Circle CCTP V2 Base Mint (`2.128394 USDC` net): `0x200489852559e4363de7771b8ec1924f720951240651e2a19b05de20f5d32d65` (Block `76378906`)
+  - Forward 3 — Base Real Stock Auto-Delivery (`0.01528821 NVDAc` → `0x7BA4…F4B1`): `0x8ca6f2628333d366446877f81cd5f1bf1c66cf4c9e3ff48264f3939227ce907a` (Block `76378977`)
+  - Reverse 4 — `ParallaxBaseReverseRouter` v2 Sell (`0.01528821 NVDAc` → USDC burned to `CctpForwarder`): `0xe110187be249faf5dac9909e3d15afccb10992f89c652d7136ca48228e3000b7` (Block `76379626`)
+  - Reverse 5 — Zero-Popup Auto-Relayed Stellar `CctpForwarder::mint_and_forward` (`2.12657 USDC` → `GAUHMVC…IKH`): `2b79af81d483415e8f3b7381caf72cbb3eed31aa2d12ae794240ef59fc5df3f1` (Ledger `66234965`)
+  - Reverse 6 — Stellar SDEX (`2.12657 USDC → 19.3285931 XLM`): `197030d557fd400ce8c9b07a390547734df4cfa789138f49240b222c7ea72097` (Ledger `66234981`)
+- **Earlier Verified End-to-End Two-Way Mainnet Round-Trip Proof (`2026-12-24`, `20 XLM → 0.01623505 NVDAc → 2.287046 USDC → 19.0812 XLM`, 3m 45s):**
   - Forward 1 — Stellar SDEX (`20.00 XLM → 2.3939 USDC`): `236c6e90d91b20f22bc2e9a39c8850abe55fcb856b58b0e7d9e0349b889a3a76` (Ledger `66173260`)
   - Forward 2 — Stellar Burn (`2.3413 USDC`): `aa4645d675b81736871a3d8ba1f2e4d6faf55c390eb46a6dc666122b67889d56` (Ledger `66173264`)
   - Forward 3 — Circle CCTP V2 Base Mint (`2.288629 USDC`): `0xf3fc5a7597f4b5a3739166313adb613aa579c6cea17f89baeeec2ce3674e276c`

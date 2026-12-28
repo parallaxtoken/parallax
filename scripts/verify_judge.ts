@@ -67,8 +67,9 @@ async function main() {
     fail(`Manifest check failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  // 2. Verify Live Mainnet End-to-End Two-Way Round-Trip (Forward Burn + Reverse 1-Click Auto-Delivery)
+  // 2. Verify Live Mainnet End-to-End Two-Way Round-Trip (1-Sig v2 Burn + Historical Burns)
   for (const [label, burnHash] of [
+    ['1-Sig v2 XLM Buy Burn (2026-12-28)', 'b86a79c7b7c7cd91f898c726f23be8a7043eed26b77ba04da9db19c8727f0d84'],
     ['Historical Buy Burn', 'b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51'],
     ['Round-Trip Buy Burn', 'aa4645d675b81736871a3d8ba1f2e4d6faf55c390eb46a6dc666122b67889d56'],
   ] as const) {

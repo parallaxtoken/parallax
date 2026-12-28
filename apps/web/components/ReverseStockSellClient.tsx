@@ -32,6 +32,7 @@ import {
 import Link from 'next/link';
 import { StrKey, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
 import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
+import { sendEip5792AtomicBatch } from '@/lib/eip5792';
 import { signStellarTransactionXdr, swapMainnetUsdcToXlmViaSdex } from '@/lib/stellarWallet';
 import { useStellarWallet } from './StellarWalletProvider';
 
@@ -506,83 +507,22 @@ export function ReverseStockSellClient({
 
       let atomicTxHash = '';
 
-      // If 2 calls (exact approve + atomic_sell), try EIP-5792 wallet_sendCalls for 1-popup batching!
+      // If 2 calls (exact approve + atomic_sell), batch into 1 single popup via EIP-5792 v2.0.0 (MetaMask EIP-7702 / Smart Accounts) -> v1.0 fallback!
       let batchedVia5792 = false;
       let batchPendingHashless = false;
       if (built.transactions.length > 1 && walletClient) {
-        try {
-          setExecStatus('Confirm 1-click atomic batch in your Base wallet…');
-          const batchResult = (await (walletClient as unknown as {
-            request: (args: { method: string; params: unknown[] }) => Promise<unknown>;
-          }).request({
-            method: 'wallet_sendCalls',
-            params: [
-              {
-                version: '1.0',
-                chainId: '0x2105',
-                from: evmAddress,
-                calls: built.transactions.map((t) => ({ to: t.to, data: t.data, value: '0x0' })),
-              },
-            ],
-          })) as string | { id?: string };
-
-          const batchId = typeof batchResult === 'string' ? batchResult : batchResult?.id;
-          if (batchId) {
-            batchedVia5792 = true;
-            setExecStatus('Waiting for Base Mainnet batch confirmation…');
-            let batchConfirmed = false;
-            for (let i = 0; i < 35; i += 1) {
-              await new Promise((r) => setTimeout(r, 2_000));
-              const st = (await (walletClient as unknown as {
-                request: (args: { method: string; params: unknown[] }) => Promise<{
-                  status?: string | number;
-                  receipts?: Array<{ transactionHash?: string; status?: string }>;
-                }>;
-              }).request({
-                method: 'wallet_getCallsStatus',
-                params: [batchId],
-              })) as {
-                status?: string | number;
-                receipts?: Array<{ transactionHash?: string; status?: string }>;
-              };
-              const statusNum = typeof st?.status === 'number' ? st.status : Number(st?.status);
-              const isConfirmed = st?.status === 'CONFIRMED' || statusNum === 200;
-              const isFailed =
-                st?.status === 'FAILED' ||
-                (Number.isFinite(statusNum) && statusNum >= 400);
-
-              if (isFailed) {
-                throw new Error('Base atomic batch transaction reverted on-chain.');
-              }
-              if (isConfirmed && st.receipts?.length) {
-                const lastReceipt = st.receipts[st.receipts.length - 1];
-                if (lastReceipt?.status && lastReceipt.status !== '0x1' && lastReceipt.status !== 'success') {
-                  throw new Error('Base atomic sell call reverted inside batch.');
-                }
-                atomicTxHash = lastReceipt?.transactionHash ?? '';
-                batchConfirmed = true;
-                break;
-              }
-            }
-            if (!batchConfirmed) {
-              // H4 guard: batch was submitted to wallet — do NOT throw a generic retry error that could cause double-sell!
-              batchPendingHashless = true;
-            }
-          }
-        } catch (batchErr) {
-          // M7 guard: if user explicitly rejected/cancelled the popup, stop immediately (never open a 2nd popup!)
-          const errObj = batchErr as { code?: number; message?: string; shortMessage?: string };
-          const msg = `${errObj?.shortMessage || ''} ${errObj?.message || ''}`;
-          if (
-            batchedVia5792 ||
-            errObj?.code === 4001 ||
-            /user rejected|user denied|cancelled|canceled|rejected the request/i.test(msg)
-          ) {
-            throw batchErr;
-          }
-          // Wallet genuinely doesn't support EIP-5792 — seamlessly fall back to standard EOA tx(s)
-          batchedVia5792 = false;
-        }
+        setExecStatus('Confirm 1-click atomic sell in your Base wallet…');
+        const batchRes = await sendEip5792AtomicBatch({
+          walletClient,
+          from: evmAddress,
+          chainIdHex: '0x2105',
+          calls: built.transactions.map((t) => ({ to: t.to, data: t.data })),
+          onSubmitted: () => setExecStatus('Waiting for Base Mainnet atomic batch confirmation…'),
+          revertLabel: 'Base atomic sell',
+        });
+        batchedVia5792 = batchRes.batched;
+        batchPendingHashless = batchRes.pendingHashless;
+        if (batchRes.txHash) atomicTxHash = batchRes.txHash;
       }
 
       if (batchPendingHashless) {

@@ -53,6 +53,7 @@ import { buildDeliveryIntentMessage } from '@/lib/deliveryIntent';
 import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
 import { explainSorobanError } from '@/lib/errors';
 import { useStellarWallet } from './StellarWalletProvider';
+import { sendEip5792AtomicBatch } from '@/lib/eip5792';
 
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
 
@@ -608,69 +609,18 @@ export function StablecoinSwapClient() {
         let pendingHashless = false;
 
         if (built.transactions.length > 1 && walletClient) {
-          try {
-            setStatusMsg('Confirm 1-click Base USDC swap in wallet…');
-            const batchRes = (await (walletClient as unknown as {
-              request: (args: { method: string; params: unknown[] }) => Promise<unknown>;
-            }).request({
-              method: 'wallet_sendCalls',
-              params: [
-                {
-                  version: '1.0',
-                  chainId: '0x2105',
-                  from: evmAddress,
-                  calls: built.transactions.map((t) => ({ to: t.to, data: t.data, value: '0x0' })),
-                },
-              ],
-            })) as string | { id?: string };
-
-            const batchId = typeof batchRes === 'string' ? batchRes : batchRes?.id;
-            if (batchId) {
-              batched5792 = true;
-              setStatusMsg('Confirming Base Mainnet batch…');
-              let confirmed = false;
-              for (let i = 0; i < 35; i += 1) {
-                await new Promise((r) => setTimeout(r, 2_000));
-                const st = (await (walletClient as unknown as {
-                  request: (args: { method: string; params: unknown[] }) => Promise<{
-                    status?: string | number;
-                    receipts?: Array<{ transactionHash?: string; status?: string }>;
-                  }>;
-                }).request({
-                  method: 'wallet_getCallsStatus',
-                  params: [batchId],
-                })) as {
-                  status?: string | number;
-                  receipts?: Array<{ transactionHash?: string; status?: string }>;
-                };
-                const num = typeof st?.status === 'number' ? st.status : Number(st?.status);
-                if (st?.status === 'FAILED' || (Number.isFinite(num) && num >= 400)) {
-                  throw new Error('Base batch transaction reverted on-chain.');
-                }
-                if ((st?.status === 'CONFIRMED' || num === 200) && st.receipts?.length) {
-                  const last = st.receipts[st.receipts.length - 1];
-                  if (last?.status && last.status !== '0x1' && last.status !== 'success') {
-                    throw new Error('Base CCTP burn reverted inside batch.');
-                  }
-                  burnHash = last?.transactionHash ?? '';
-                  confirmed = true;
-                  break;
-                }
-              }
-              if (!confirmed) pendingHashless = true;
-            }
-          } catch (batchErr) {
-            const errObj = batchErr as { code?: number; message?: string; shortMessage?: string };
-            const msg = `${errObj?.shortMessage || ''} ${errObj?.message || ''}`;
-            if (
-              batched5792 ||
-              errObj?.code === 4001 ||
-              /user rejected|user denied|cancelled|canceled|rejected the request/i.test(msg)
-            ) {
-              throw batchErr;
-            }
-            batched5792 = false;
-          }
+          setStatusMsg('Confirm 1-click Base USDC swap in wallet…');
+          const batchRes = await sendEip5792AtomicBatch({
+            walletClient,
+            from: evmAddress,
+            chainIdHex: '0x2105',
+            calls: built.transactions.map((t) => ({ to: t.to, data: t.data })),
+            onSubmitted: () => setStatusMsg('Confirming Base Mainnet atomic batch…'),
+            revertLabel: 'Base CCTP burn',
+          });
+          batched5792 = batchRes.batched;
+          pendingHashless = batchRes.pendingHashless;
+          if (batchRes.txHash) burnHash = batchRes.txHash;
         }
 
         if (pendingHashless) {

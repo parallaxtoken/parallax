@@ -80,6 +80,26 @@
       "status": "option_b_active_anchor_program_optional_later"
     }
   },
+  "verifiedMainnetOneSigV2RoundTrip": {
+    "recordedAt": "2026-12-28T13:59:51Z",
+    "ticker": "NVDA",
+    "baseSymbol": "NVDAc",
+    "xlmSpent": "20.00",
+    "usdcSwappedAndBurned": "2.1923940",
+    "sharesDelivered": "0.01528821",
+    "xlmReturned": "19.3285931",
+    "forward": {
+      "stellarOneSigXlmAquariusCctpBurnTx": "b86a79c7b7c7cd91f898c726f23be8a7043eed26b77ba04da9db19c8727f0d84",
+      "stellarLedger": 66234932,
+      "baseCircleMintTx": "0x200489852559e4363de7771b8ec1924f720951240651e2a19b05de20f5d32d65",
+      "baseStockDeliveryTx": "0x8ca6f2628333d366446877f81cd5f1bf1c66cf4c9e3ff48264f3939227ce907a"
+    },
+    "reverse": {
+      "baseReverseRouterV2SellTx": "0xe110187be249faf5dac9909e3d15afccb10992f89c652d7136ca48228e3000b7",
+      "stellarAutoRelayedCctpForwarderTx": "2b79af81d483415e8f3b7381caf72cbb3eed31aa2d12ae794240ef59fc5df3f1",
+      "stellarSdexUsdcToXlmTx": "197030d557fd400ce8c9b07a390547734df4cfa789138f49240b222c7ea72097"
+    }
+  },
   "verifiedMainnetRoundTrip": {
     "recordedAt": "2026-12-25T00:19:18Z",
     "elapsedSeconds": 225,
