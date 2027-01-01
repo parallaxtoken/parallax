@@ -16,6 +16,8 @@ Most tokenized US stocks trade on other networks. A Stellar user who wants one h
 
 Parallax turns that into one purchase. The user pays in USDC or XLM and signs once in their Stellar wallet. A Soroban contract swaps XLM to USDC where needed and burns it through Circle CCTP V2, and the stock token arrives in the user's wallet on the destination network. Selling pays USDC or XLM back to their Stellar wallet.
 
+It is built for anyone with a Stellar wallet, wherever the stock's issuer serves them, and matters most where buying US stocks is hard today. Services such as MoneyGram, Yellow Card and Onafriq already move local money into USDC on Stellar in many countries; Parallax turns that USDC into US stocks and back.
+
 The product works today. This grant pays for what it needs before the public should rely on it: **shared control of the contract, delivery that does not pass through our server, and proof that people other than the team use it.**
 
 ---
@@ -48,6 +50,7 @@ The milestones below address each of these.
 - **It works from XLM alone.** A wallet with no USDC trustline can still buy.
 - **It gives Stellar USDC and XLM a new use.** Each purchase starts on Stellar, and sale proceeds return there.
 - **Other apps can build on it.** The contracts, the TypeScript SDK (`@parallaxtoken/stellar-sdk`) and the MCP server are open source.
+- **It leads to stocks on Stellar.** Standing orders already run on Stellar Testnet, and when regulated stock tokens are issued on Stellar, Parallax can trade them there directly. [ROADMAP.md](ROADMAP.md) sets out the stages; they are not part of this funding request.
 
 ---
 
