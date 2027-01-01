@@ -1,6 +1,7 @@
 import { kyberRoute } from '@/lib/server/kyber';
 import { PriceBusyError, lifiQuote } from '@/lib/server/lifi';
 import { refuseThinMarket } from '@/lib/server/thinMarket';
+import { gasTopUpMicro, robinhoodEthBalance } from '@/lib/server/gasTopUp';
 import { NextResponse } from 'next/server';
 import {
   BASE_VERIFIED_STOCKS,
@@ -426,6 +427,7 @@ async function venueQuoteResponse(
   payAsset: 'XLM' | 'USDC',
   payAmount: number,
   slippageBps: number,
+  recipient: string | null,
 ) {
   const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status });
   if (!venuesFor(ticker).includes(venue)) return fail(400, `${ticker} is not listed on ${ORDER_VENUE_LABELS[venue]}.`);
@@ -451,16 +453,28 @@ async function venueQuoteResponse(
   }
   if (q.netUsdcBridged < 1) return fail(400, 'Enter at least $2.');
 
+  // A Robinhood wallet without ETH gets a little of it out of the order, as the settler does on delivery.
+  const gasTopUpUsd =
+    venue === 'robinhood'
+      ? Number(
+          gasTopUpMicro(
+            BigInt(Math.floor(q.netUsdcBridged * 1_000_000)),
+            recipient && /^0x[0-9a-f]{40}$/i.test(recipient) ? await robinhoodEthBalance(recipient) : null,
+          ),
+        ) / 1_000_000
+      : 0;
+  const stockUsd = q.netUsdcBridged - gasTopUpUsd;
+
   let live: Awaited<ReturnType<typeof fetchVenueOut>>;
   try {
-    live = await fetchVenueOut(ticker, venue, q.netUsdcBridged);
+    live = await fetchVenueOut(ticker, venue, stockUsd);
   } catch (e) {
     return fail(429, e instanceof Error ? e.message : 'Live prices are unavailable. Try again shortly.');
   }
   if (!live) return fail(503, `No route for ${ticker} on ${ORDER_VENUE_LABELS[venue]} right now.`);
   const shareUsd = await marketShareUsd(ticker);
   try {
-    refuseThinMarket({ ticker, venue, side: 'buy', valueIn: q.netUsdcBridged, valueOut: shareUsd ? live.outShares * shareUsd : null });
+    refuseThinMarket({ ticker, venue, side: 'buy', valueIn: stockUsd, valueOut: shareUsd ? live.outShares * shareUsd : null });
   } catch (e) {
     return fail(422, (e as Error).message);
   }
@@ -469,7 +483,7 @@ async function venueQuoteResponse(
   const floorBps = payAsset === 'XLM' ? Math.max(slippageBps, 350) : slippageBps;
   q.estimatedRealShares = live.outShares;
   q.recommendedMinShares = live.outShares * (1 - floorBps / 10_000);
-  q.referenceSharePriceUsd = q.netUsdcBridged / live.outShares;
+  q.referenceSharePriceUsd = stockUsd / live.outShares;
   return NextResponse.json({
     ok: true,
     mode: process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet' ? 'mainnet' : 'testnet',
@@ -480,6 +494,7 @@ async function venueQuoteResponse(
     xlmPriceUsd: xlmLive?.price ?? 0,
     xlmPriceSource: xlmLive?.source ?? 'unused',
     stockPriceUsd: q.referenceSharePriceUsd,
+    gasTopUpUsd,
     liveRobinhoodMarket: venue === 'robinhood' ? { isTradingHalt: live.isTradingHalt } : null,
     quotes: [q],
   });
@@ -496,6 +511,7 @@ export async function GET(req: Request) {
       (searchParams.get('payAsset') || 'USDC').toUpperCase() === 'XLM' ? 'XLM' : 'USDC',
       Math.max(0, Number(searchParams.get('amount') || '100') || 0),
       Math.min(1000, Math.max(25, Number(searchParams.get('slippageBps') || '250') || 250)),
+      searchParams.get('recipient'),
     );
   }
   if (!(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {

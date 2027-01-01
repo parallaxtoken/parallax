@@ -63,6 +63,9 @@ interface QuoteApiResponse {
   xlmPriceUsd: number;
   xlmPriceSource?: string;
   stockPriceUsd: number;
+  /** The part of a Robinhood order that arrives as ETH, when the wallet has too little for gas. */
+  gasTopUpUsd?: number;
+  recipient?: string;
   liveSolanaMarket?: {
     usdPrice: number;
     liquidityUsd: number;
@@ -230,7 +233,8 @@ export function CrossChainBuyClient({
   }, [recipient, networkId, ticker, checkAttempt]);
   const addressReady = Boolean(recipientCheck?.valid);
 
-  // Debounced live quote from the venue that would deliver.
+  // Debounced live quote from the venue that would deliver. On Robinhood it depends on the wallet too.
+  const quoteRecipient = networkId === 'robinhood' && addressReady ? recipient.trim() : '';
   useEffect(() => {
     const amt = Number(amountStr);
     setQuoteError(null);
@@ -239,13 +243,13 @@ export function CrossChainBuyClient({
     setQuoteLoading(true);
     const timer = setTimeout(() => {
       fetch(
-        `/api/cctp/quote?ticker=${encodeURIComponent(ticker)}&venue=${networkId}&payAsset=${payAsset}&amount=${encodeURIComponent(String(amt))}`,
+        `/api/cctp/quote?ticker=${encodeURIComponent(ticker)}&venue=${networkId}&payAsset=${payAsset}&amount=${encodeURIComponent(String(amt))}${quoteRecipient && `&recipient=${quoteRecipient}`}`,
         { cache: 'no-store' }
       )
         .then((r) => r.json())
         .then((d: QuoteApiResponse & { error?: string }) => {
           if (cancelled) return;
-          if (d.ok) setQuoteData({ ...d, venue: networkId });
+          if (d.ok) setQuoteData({ ...d, venue: networkId, recipient: quoteRecipient });
           else setQuoteError(d.error ?? 'No live price right now.');
         })
         .catch(() => {
@@ -259,7 +263,7 @@ export function CrossChainBuyClient({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ticker, networkId, payAsset, amountStr]);
+  }, [ticker, networkId, payAsset, amountStr, quoteRecipient]);
 
   const parsedAmount = Number(amountStr);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
@@ -270,6 +274,7 @@ export function CrossChainBuyClient({
     quoteData.venue === networkId &&
     quoteData.ticker === ticker &&
     quoteData.payAsset === payAsset &&
+    quoteData.recipient === quoteRecipient &&
     Math.abs(quoteData.payAmount - validAmount) < 1e-6
       ? (quoteData.quotes.find((q) => q.networkId === networkId) ?? null)
       : null;
@@ -944,6 +949,12 @@ export function CrossChainBuyClient({
                 {activeQuote ? `$${(activeQuote.forwardFeeUsd + activeQuote.wrapperFeeUsd).toFixed(4)}` : '–'}
               </span>
             </div>
+            {activeQuote && Boolean(quoteData?.gasTopUpUsd) && (
+              <div className="flex items-center justify-between">
+                <span className="text-graphite">ETH for gas, sent to you</span>
+                <span className="num font-mono text-ink">${quoteData!.gasTopUpUsd!.toFixed(2)}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between border-t border-rule pt-1.5 text-sm font-semibold text-net">
               <span className="inline-flex items-center gap-1.5">
                 You get about

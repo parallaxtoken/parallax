@@ -47,6 +47,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { base } from 'viem/chains';
 import { acquireIrisBudget } from './iris';
 import { minRawForShares, slippageBpsForFloor } from '@/lib/shareFloor';
+import { GAS_TOP_UP_MICRO, MIN_GAS_WEI, gasRowKey, gasTopUpMicro, payGasTopUp, robinhoodEthBalance } from './gasTopUp';
 
 const STELLAR_MAINNET_PASSPHRASE = 'Public Global Stellar Network ; September 2015';
 const STELLAR_MAINNET_RPC = 'https://mainnet.sorobanrpc.com';
@@ -1036,6 +1037,123 @@ export async function settleCrossChainStockTx(
       transport: http(BASE_MAINNET_RPC),
     });
 
+    // A USDC -> ETH transfer to the buyer on Robinhood Chain, or null when LI.FI has no route worth taking.
+    const ethTopUpTransfer = async (): Promise<{ to: Address; data: Hex } | null> => {
+      try {
+        const params = new URLSearchParams({
+          fromChain: '8453',
+          toChain: '4663',
+          fromToken: BASE_USDC_ADDRESS,
+          toToken: '0x0000000000000000000000000000000000000000',
+          fromAmount: GAS_TOP_UP_MICRO.toString(),
+          fromAddress: baseAcc.address,
+          toAddress: userEvmRecipient,
+          slippage: '0.03',
+        });
+        const res = await fetch(`https://li.quest/v1/quote?${params}`, {
+          headers: process.env.LIFI_API_KEY ? { 'x-lifi-api-key': process.env.LIFI_API_KEY } : {},
+          signal: AbortSignal.timeout(10_000),
+          cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        const quote = (await res.json()) as {
+          estimate?: { approvalAddress?: string; toAmountMin?: string };
+          transactionRequest?: { to?: string; data?: string; value?: string };
+        };
+        const { to, data, value } = quote.transactionRequest ?? {};
+        const spender = quote.estimate?.approvalAddress;
+        if (!to || !data || !spender || BigInt(value ?? '0') > 0n) return null;
+        if (!BASE_ALLOWED_SWAP_ROUTERS.has(to.toLowerCase()) || !BASE_ALLOWED_SWAP_ROUTERS.has(spender.toLowerCase())) return null;
+        if (BigInt(quote.estimate?.toAmountMin ?? '0') < MIN_GAS_WEI) return null;
+        return { to: getAddress(to), data: data as Hex };
+      } catch {
+        return null;
+      }
+    };
+    const writeGasRow = (swapHash: string, row: { status: string; coin: string; hash: string; rawTx?: string }) =>
+      writeConvexSettlement({
+        txHash: gasRowKey(swapHash),
+        userAddress: userEvmRecipient,
+        ticker: row.coin,
+        destinationNetwork: targetChainLabel,
+        destinationDomain: 6,
+        stockTxHash: row.hash,
+        settlerAddress: baseAcc.address,
+        amountUsdc: Number(GAS_TOP_UP_MICRO) / 1e6,
+        stockAmount: '0',
+        status: row.status,
+        rawTx: row.rawTx,
+      });
+    const payReservedGas = (swapHash: string) =>
+      payGasTopUp<{ to: Address; data: Hex }>({
+        read: async () => {
+          const url = process.env.CONVEX_URL || process.env.NEXT_PUBLIC_CONVEX_URL;
+          if (!url) throw new Error('The order log is not configured.');
+          const row = await new ConvexHttpClient(url).query(getTransferByIdRef, { transferId: gasRowKey(swapHash) });
+          return row && { status: row.status, coin: row.ticker, hash: row.routeMode, updatedAtMs: row.updatedAtMs };
+        },
+        claim: async () => {
+          const res = await acquireConvexSettlementLock({
+            txHash: gasRowKey(swapHash),
+            userAddress: userEvmRecipient,
+            ticker: 'ETH',
+            destinationNetwork: targetChainLabel,
+            destinationDomain: 6,
+            settlerAddress: baseAcc.address,
+            amountUsdc: Number(GAS_TOP_UP_MICRO) / 1e6,
+          });
+          return res.ok ? { acquired: true } : { acquired: false, hash: res.existingSwapHash, rawTx: res.existingRawTx };
+        },
+        ethTransfer: async () => {
+          const tx = await ethTopUpTransfer();
+          if (!tx) return null;
+          const allowance = await publicClient.readContract({
+            address: BASE_USDC_ADDRESS,
+            abi: erc20Abi,
+            functionName: 'allowance',
+            args: [baseAcc.address, tx.to],
+          });
+          if (allowance < GAS_TOP_UP_MICRO) {
+            const approveHash = await walletClient.writeContract({
+              address: BASE_USDC_ADDRESS,
+              abi: erc20Abi,
+              functionName: 'approve',
+              args: [tx.to, GAS_TOP_UP_MICRO],
+            });
+            await publicClient.waitForTransactionReceipt({ hash: approveHash, timeout: 15_000 });
+          }
+          return tx;
+        },
+        usdcTransfer: () => ({
+          to: BASE_USDC_ADDRESS,
+          data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [userEvmRecipient, GAS_TOP_UP_MICRO] }),
+        }),
+        sign: async (tx) => {
+          const rawTx = await walletClient.signTransaction(await walletClient.prepareTransactionRequest(tx));
+          return { hash: keccak256(rawTx), rawTx };
+        },
+        store: (row) => writeGasRow(swapHash, row),
+        broadcast: async (rawTx) => {
+          await publicClient.sendRawTransaction({ serializedTransaction: rawTx as Hex });
+        },
+        receipt: async (hash, wait) => {
+          try {
+            const r = wait
+              ? await publicClient.waitForTransactionReceipt({ hash: hash as Hex, timeout: 15_000 })
+              : await publicClient.getTransactionReceipt({ hash: hash as Hex });
+            return r.status;
+          } catch {
+            return null;
+          }
+        },
+      });
+    const gasNote = (coin: 'ETH' | 'USDC' | 'none') =>
+      coin === 'none' ? '' : ` Also sent $${(Number(GAS_TOP_UP_MICRO) / 1e6).toFixed(2)} of ${coin === 'ETH' ? 'ETH for gas' : 'USDC on Base'}.`;
+    const gasPending = (swapHash: string): { status: number; body: SettleResult } => ({
+      status: 202,
+      body: { ok: true, state: 'SETTLING', txHash: cleanHash, settlementTxHash: swapHash, note: 'Shares sent. Sending ETH for gas…' },
+    });
+
     const lock = await acquireConvexSettlementLock({
       txHash: cleanHash,
       userAddress: userEvmRecipient,
@@ -1101,6 +1219,8 @@ export async function settleCrossChainStockTx(
           });
           if (prevReceipt.status === 'success') {
             const finalState = isRefundReconcile ? 'REFUNDED' : 'SETTLED';
+            const gas = isRobinhood && !isRefundReconcile ? await payReservedGas(lock.existingSwapHash) : 'none';
+            if (gas === 'pending') return gasPending(lock.existingSwapHash);
             const reconciled: SettleResult = {
               ok: true,
               state: finalState,
@@ -1120,7 +1240,7 @@ export async function settleCrossChainStockTx(
                   : `https://scan.li.fi/tx/${lock.existingSwapHash}`,
               note: isRefundReconcile
                 ? `Confirmed Base USDC refund tx ${lock.existingSwapHash.slice(0, 10)}… directly to ${userEvmRecipient}.`
-                : `Confirmed previously broadcast settlement tx ${lock.existingSwapHash.slice(0, 10)}….`,
+                : `Confirmed previously broadcast settlement tx ${lock.existingSwapHash.slice(0, 10)}….${gasNote(gas)}`,
             };
             localSettlementCache.set(cleanHash, reconciled);
             await writeConvexSettlement({
@@ -1179,11 +1299,16 @@ export async function settleCrossChainStockTx(
     const sendStored = async (
       tx: { to: Address; data: Hex; value?: bigint },
       status: 'SETTLING' | 'REFUNDING',
-      stockAmount: string
+      stockAmount: string,
+      reserveGas = false
     ): Promise<Hex> => {
       const request = await walletClient.prepareTransactionRequest(tx);
       const rawTx = await walletClient.signTransaction(request);
       const hash = keccak256(rawTx);
+      // Reserved under this exact delivery, so the top-up is owed only if these shares land.
+      if (reserveGas && !(await writeGasRow(hash, { status: 'RESERVED', coin: 'ETH', hash: '' }))) {
+        throw new Error('Could not reserve the ETH for gas; nothing was broadcast.');
+      }
       const stored = await writeConvexSettlement({
         txHash: cleanHash,
         userAddress: userEvmRecipient,
@@ -1399,7 +1524,7 @@ export async function settleCrossChainStockTx(
         }
       };
 
-      const fetchLifiCandidate = async (slippageBps = 300): Promise<SwapRouteCandidate | null> => {
+      const fetchLifiCandidate = async (slippageBps = 300, amountMicro = netUsdcMicro): Promise<SwapRouteCandidate | null> => {
         try {
           const lifiHeaders: Record<string, string> = process.env.LIFI_API_KEY
             ? { 'x-lifi-api-key': process.env.LIFI_API_KEY }
@@ -1408,7 +1533,7 @@ export async function settleCrossChainStockTx(
           const quoteUrl =
             `https://li.quest/v1/quote?fromChain=8453&toChain=${toChainId}` +
             `&fromToken=${BASE_USDC_ADDRESS}&toToken=${targetTokenAddress}` +
-            `&fromAmount=${netUsdcMicro.toString()}&fromAddress=${baseAcc.address}` +
+            `&fromAmount=${amountMicro.toString()}&fromAddress=${baseAcc.address}` +
             `&toAddress=${userEvmRecipient}&slippage=${slippageBps / 10_000}`;
           const quoteRes = await fetch(quoteUrl, {
             headers: lifiHeaders,
@@ -1433,7 +1558,7 @@ export async function settleCrossChainStockTx(
           if (outBig <= 0n) return null;
           if (BigInt(quote.estimate?.toAmountMin ?? '0') < floorRaw) {
             const tighter = slippageBpsForFloor(outBig, floorRaw, 300);
-            return tighter !== null && tighter < slippageBps ? fetchLifiCandidate(tighter) : null;
+            return tighter !== null && tighter < slippageBps ? fetchLifiCandidate(tighter, amountMicro) : null;
           }
           return {
             venue: 'lifi',
@@ -1449,12 +1574,21 @@ export async function settleCrossChainStockTx(
         }
       };
 
+      // The shares come first: the ETH is left out when either route is missing or the signed floor would be missed.
+      const gasMicro =
+        isRobinhood && !isUsdcStablecoin ? gasTopUpMicro(netUsdcMicro, await robinhoodEthBalance(userEvmRecipient)) : 0n;
+      const [withGas, gasRoute] =
+        gasMicro > 0n
+          ? await Promise.all([fetchLifiCandidate(300, netUsdcMicro - gasMicro), ethTopUpTransfer()])
+          : [null, null];
+      const reserveGas = withGas !== null && gasRoute !== null;
+
       // Best-execution multi-venue race: compare KyberSwap & LI.FI in parallel on Base and pick strictly MORE shares
       const candidates = isDirectBase
         ? (await Promise.all([fetchKyberCandidate(), fetchLifiCandidate()])).filter(
             (c): c is SwapRouteCandidate => c !== null
           )
-        : (await Promise.all([fetchLifiCandidate()])).filter(
+        : [reserveGas ? withGas : await fetchLifiCandidate()].filter(
             (c): c is SwapRouteCandidate => c !== null
           );
 
@@ -1525,7 +1659,7 @@ export async function settleCrossChainStockTx(
       }
 
       const stockAmt = (Number(expectedOutRaw) / 10 ** targetDecimals).toFixed(6);
-      const swapHash = await sendStored({ to: txTo, data: txData, value: txValue }, 'SETTLING', stockAmt);
+      const swapHash = await sendStored({ to: txTo, data: txData, value: txValue }, 'SETTLING', stockAmt, reserveGas);
 
       let receipt;
       try {
@@ -1536,6 +1670,8 @@ export async function settleCrossChainStockTx(
       if (receipt.status !== 'success') {
         return await refundBaseUsdc(`${targetChainLabel} swap reverted on-chain (${swapHash.slice(0, 10)}…).`);
       }
+      const gas = reserveGas ? await payReservedGas(swapHash) : 'none';
+      if (gas === 'pending') return gasPending(swapHash);
 
       const stockExplorerUrl = isDirectBase
         ? `https://basescan.org/tx/${swapHash}`
@@ -1560,7 +1696,7 @@ export async function settleCrossChainStockTx(
         settlementTxHash: swapHash,
         stockExplorerUrl,
         walletTokenUrl,
-        note: `Delivered ≈ ${stockAmt} ${targetSymbol} directly to ${userEvmRecipient} on ${isDirectBase ? 'Base Mainnet' : isRobinhood ? 'Robinhood Chain (4663)' : 'BNB Chain'}.`,
+        note: `Delivered ≈ ${stockAmt} ${targetSymbol} directly to ${userEvmRecipient} on ${isDirectBase ? 'Base Mainnet' : isRobinhood ? 'Robinhood Chain (4663)' : 'BNB Chain'}.${gasNote(gas)}`,
       };
       localSettlementCache.set(cleanHash, settled);
       await writeConvexSettlement({
