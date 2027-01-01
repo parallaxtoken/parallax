@@ -581,22 +581,17 @@ export function ReverseStockSellClient({
 
           <div>
             <label htmlFor="sell-recipient" className={label}>
-              Stellar wallet
+              Stellar wallet address
             </label>
             <input
               id="sell-recipient"
               type="text"
               value={recipientInput ?? headerStellarWallet?.publicKey ?? ''}
               onChange={(e) => setRecipientInput(e.target.value)}
-              placeholder="G…"
+              placeholder="Paste your G… address"
               className={field}
             />
             {recipient && !recipientValid && <p className="mt-1 text-xs text-gross">That is not a Stellar address. It should start with G.</p>}
-            {!recipient && (
-              <button type="button" onClick={() => void connectFreighter()} className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-net hover:underline">
-                <Wallet className="size-3.5" /> Use my Freighter wallet
-              </button>
-            )}
           </div>
 
           <div>

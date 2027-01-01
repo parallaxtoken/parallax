@@ -75,11 +75,13 @@ p { text-wrap: pretty; }
   animation: live-beacon 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
-/* App background: the four networks in orbit, each trailed by a green arc. */
+/* App background: Stellar and the four networks in orbit, each trailed by a green arc. */
 @keyframes orbit { from { rotate: var(--a); } to { rotate: calc(var(--a) + 360deg); } }
 @keyframes orbit-upright { from { rotate: calc(-1 * var(--a)); } to { rotate: calc(-1 * var(--a) - 360deg); } }
 .orbit { position: absolute; left: 50%; top: 52%; translate: -50% -50%; }
 .orbit {
+  --d: var(--size);
+  --t: var(--turn);
   width: var(--d);
   height: var(--d);
   border: 1px solid rgb(from var(--color-graphite) r g b / .22);
@@ -87,6 +89,8 @@ p { text-wrap: pretty; }
   rotate: var(--a);
   animation: orbit var(--t) linear infinite;
 }
+/* On phones the card fills the width, so the orbits draw in to pass just above and below it. */
+@media (max-width: 640px) { .orbit { --d: calc(var(--size) * .4 + 330px); --t: calc(var(--turn) * .55); } }
 .orbit::before {
   content: "";
   position: absolute;
