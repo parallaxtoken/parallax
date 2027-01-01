@@ -1,7 +1,7 @@
 import 'server-only';
 import { PublicRwaClient } from '@parallax/binance';
 import { wrappersFor } from '@parallax/registry';
-import { fetchRobinhoodAssetsMap } from './robinhood';
+import { fetchRobinhoodAssetsForPage } from './robinhood';
 import { venueListings, type VenueListing } from './venueListings';
 
 export interface StockRow {
@@ -18,7 +18,7 @@ const companyLogo = (ticker: string) => `https://financialmodelingprep.com/image
 
 /** Name, icon and networks for each stock. */
 export async function stockRows(tickers: readonly string[]): Promise<StockRow[]> {
-  const robinhood = await fetchRobinhoodAssetsMap();
+  const robinhood = await fetchRobinhoodAssetsForPage();
   return Promise.all(
     tickers.map(async (ticker): Promise<StockRow> => {
       const first = wrappersFor(ticker)[0];

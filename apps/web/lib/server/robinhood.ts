@@ -76,31 +76,32 @@ async function cachedFetch<T>(key: string, ttlMs: number, loader: () => Promise<
   return value;
 }
 
-/**
- * Fetches all active Stock Tokens on Robinhood Chain (4663) from `GET /rhj/assets`.
- * Cached for 60s to respect Robinhood's rate limits (60 req/s) and cache guidance.
- */
-export async function fetchRobinhoodAssetsMap(): Promise<Map<string, RobinhoodAsset>> {
-  return cachedFetch('rhj:assets:map', 60_000, async () => {
-    const map = new Map<string, RobinhoodAsset>();
-    try {
-      const res = await fetch(`${ROBINHOOD_CHAIN_SPEC.apiBase}/assets`, {
-        signal: AbortSignal.timeout(8_000),
-        cache: 'no-store',
-      });
-      if (!res.ok) return map;
-      const json = (await res.json()) as { assets?: RobinhoodAsset[] };
-      for (const asset of json.assets ?? []) {
-        if (asset.status !== 'ASSET_STATUS_ACTIVE') continue;
-        const onChain4663 = asset.deployments?.some((d) => d.chainId === ROBINHOOD_CHAIN_SPEC.id);
-        if (!onChain4663) continue;
-        map.set(asset.tokenSymbol.toUpperCase(), asset);
-      }
-    } catch {
-      /* degrade gracefully — never break Shelf if upstream times out */
+/** All active Stock Tokens on Robinhood Chain (4663) from `GET /rhj/assets`. Empty when it cannot be read. */
+async function loadAssets(caching: RequestInit): Promise<Map<string, RobinhoodAsset>> {
+  const map = new Map<string, RobinhoodAsset>();
+  try {
+    const res = await fetch(`${ROBINHOOD_CHAIN_SPEC.apiBase}/assets`, { signal: AbortSignal.timeout(8_000), ...caching });
+    if (!res.ok) return map;
+    const json = (await res.json()) as { assets?: RobinhoodAsset[] };
+    for (const asset of json.assets ?? []) {
+      if (asset.status !== 'ASSET_STATUS_ACTIVE') continue;
+      if (!asset.deployments?.some((d) => d.chainId === ROBINHOOD_CHAIN_SPEC.id)) continue;
+      map.set(asset.tokenSymbol.toUpperCase(), asset);
     }
-    return map;
-  });
+  } catch {
+    /* an empty map: callers fall back to what the registry knows */
+  }
+  return map;
+}
+
+/** For prices and orders: at most 60s old, which respects Robinhood's rate limits. */
+export async function fetchRobinhoodAssetsMap(): Promise<Map<string, RobinhoodAsset>> {
+  return cachedFetch('rhj:assets:map', 60_000, () => loadAssets({ cache: 'no-store' }));
+}
+
+/** For names on saved pages, which Next.js cannot refresh if they read anything marked `no-store`. Never for orders. */
+export async function fetchRobinhoodAssetsForPage(): Promise<Map<string, RobinhoodAsset>> {
+  return loadAssets({ next: { revalidate: 300 } });
 }
 
 export async function fetchRobinhoodAsset(symbol: string): Promise<RobinhoodAsset | null> {
