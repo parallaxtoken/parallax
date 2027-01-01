@@ -69,8 +69,7 @@ export default async function ShelfPage() {
       <ScrollReveal immediate y={14}>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p className="font-mono text-xs uppercase tracking-widest text-graphite">{rows.length} stocks</p>
-            <h1 className="h2 mt-1">The Shelf</h1>
+            <h1 className="h2">The Shelf</h1>
           </div>
           <div
             aria-label="Stock wrapper issuer colors"

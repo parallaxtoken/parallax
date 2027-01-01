@@ -151,7 +151,7 @@ export function NetworkSelect<T extends NetworkLogoId>({
               )}
             </span>
             {selected.subtitle && !compact && (
-              <span className="block truncate text-[11px] text-graphite">{selected.subtitle}</span>
+              <span className="line-clamp-2 text-[11px] leading-snug text-graphite">{selected.subtitle}</span>
             )}
           </span>
         </span>

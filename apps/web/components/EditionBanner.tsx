@@ -51,15 +51,18 @@ export function EditionBanner() {
     : s.session === 'CORPORATE_ACTION'
       ? 'Corporate action in progress.'
       : closed
-        ? `US markets closed (${hoursAgo(s.referenceAgeSec)}) · Cross-chain swaps live 24/7`
+        ? `US markets closed (${hoursAgo(s.referenceAgeSec)})`
         : s.session === 'OVERNIGHT'
-          ? 'US overnight session · Cross-chain swaps live'
+          ? 'US overnight session'
           : `US markets open (${s.session.toLowerCase()})`;
+  const swapsNote =
+    s.session === 'OVERNIGHT' ? ' · Cross-chain swaps live' : closed && s.session !== 'CORPORATE_ACTION' ? ' · Cross-chain swaps live 24/7' : '';
 
   if (!text) return <div className="mx-auto mt-3 h-2 w-[min(1180px,calc(100%-24px))]" aria-hidden />;
   return (
-    <p className="mx-auto mt-3 w-[min(1180px,calc(100%-24px))] px-2 text-center font-mono text-xs text-graphite" role="status">
+    <p className="mx-auto mt-5 w-[min(1180px,calc(100%-24px))] px-2 text-center font-mono text-xs text-graphite" role="status">
       {text}
+      {swapsNote && <span className="hidden sm:inline">{swapsNote}</span>}
     </p>
   );
 }

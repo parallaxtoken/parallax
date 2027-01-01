@@ -22,6 +22,7 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
+  Wallet,
 } from 'lucide-react';
 import {
   BASE_VERIFIED_STOCKS,
@@ -808,7 +809,7 @@ export function ReverseStockSellClient({
               {connectingSolana ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : (
-                <ChainLogo id={sourceChain} className="size-4" />
+                <Wallet className="size-4" />
               )}
               <span>Connect Wallet</span>
             </button>
@@ -870,7 +871,6 @@ export function ReverseStockSellClient({
           {
             id: 'base',
             name: 'Base',
-            subtitle: '1-Click Reverse Router -> Direct Stellar Deposit',
             rightPrimary:
               evmConnected && activeBaseStock
                 ? `${activeBaseStock.formatted.toFixed(activeBaseStock.formatted > 0 && activeBaseStock.formatted < 0.01 ? 6 : 4)} ${BASE_VERIFIED_STOCKS[ticker].symbol}`
@@ -880,7 +880,6 @@ export function ReverseStockSellClient({
           {
             id: 'robinhood',
             name: 'Robinhood',
-            subtitle: 'Robinhood Chain (4663) · ERC-8056 Stock Tokens',
             rightPrimary:
               evmConnected && rhUiBalanceFormatted > 0
                 ? `${rhUiBalanceFormatted.toFixed(rhUiBalanceFormatted < 0.01 ? 6 : 4)} ${ticker} (RH)`
@@ -890,16 +889,8 @@ export function ReverseStockSellClient({
           {
             id: 'solana',
             name: 'Solana',
-            subtitle: 'xStocks -> Jupiter USDC -> Stellar',
             rightPrimary: `${ticker}x`,
             rightSecondary: '~110s',
-          },
-          {
-            id: 'stellar',
-            name: 'Stellar Native',
-            subtitle: 'Direct 1:1 Stellar Equity SACs',
-            badge: 'Coming Soon',
-            disabled: true,
           },
         ]}
       />

@@ -6,6 +6,7 @@ import { WeighingChart } from '@/components/WeighingChart';
 import { TickerIcon } from '@/components/TickerIcon';
 import { ScrollReveal } from '@/components/Motion';
 import { getShelf } from '@/lib/server/shelf';
+import { fetchRobinhoodAsset } from '@/lib/server/robinhood';
 
 export const revalidate = 20;
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -22,7 +23,12 @@ export default async function TickerPage({ params }: { params: Promise<{ ticker:
   const ticker = raw.toUpperCase();
   const ws = wrappersFor(ticker);
   if (ws.length === 0) notFound();
-  const [shelf, meta] = await Promise.all([getShelf(ticker, 50).catch(() => null), rwa.meta(ws[0]!.token)]);
+  const [shelf, meta, rhAsset] = await Promise.all([
+    getShelf(ticker, 50).catch(() => null),
+    rwa.meta(ws[0]!.token),
+    fetchRobinhoodAsset(ticker),
+  ]);
+  const robinhoodAddress = rhAsset?.deployments?.find((d) => d.chainId === 4663)?.contractAddress ?? null;
   const m = meta.ok ? meta.data : null;
 
   return (
@@ -141,7 +147,11 @@ export default async function TickerPage({ params }: { params: Promise<{ ticker:
         </div>
         <aside className="order-first min-w-0 lg:order-none lg:sticky lg:top-24 lg:self-start">
           <ScrollReveal immediate delay={0.12} y={18}>
-            <TradePanel ticker={ticker} />
+            <TradePanel
+              ticker={ticker}
+              bnbTokens={ws.map((w) => ({ symbol: w.symbol, token: w.token }))}
+              robinhoodAddress={robinhoodAddress}
+            />
           </ScrollReveal>
         </aside>
       </div>

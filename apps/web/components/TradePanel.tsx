@@ -9,9 +9,18 @@ if (typeof window !== 'undefined') {
 }
 import { CrossChainBuyClient } from './CrossChainBuyClient';
 import { ReverseStockSellClient } from './ReverseStockSellClient';
+import { IssuerNetworks, type IssuerToken } from './IssuerNetworks';
 import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
 
-export function TradePanel({ ticker }: { ticker: string }) {
+export function TradePanel({
+  ticker,
+  bnbTokens,
+  robinhoodAddress,
+}: {
+  ticker: string;
+  bnbTokens: IssuerToken[];
+  robinhoodAddress: string | null;
+}) {
   const [panelTab, setPanelTab] = useState<'buy' | 'sell'>('buy');
   const isFlagship = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(ticker.toUpperCase());
   const panelBodyRef = useRef<HTMLDivElement>(null);
@@ -45,7 +54,7 @@ export function TradePanel({ ticker }: { ticker: string }) {
         <h2 id="trade" className="font-display text-xl font-semibold text-ink">
           {panelTab === 'buy' ? `Buy ${ticker}` : `Sell ${ticker}`}
         </h2>
-        {isFlagship ? (
+        {isFlagship && (
           <div className="inline-flex rounded-full border border-rule bg-paper p-0.5 text-[11px] font-semibold">
             <button
               type="button"
@@ -66,15 +75,13 @@ export function TradePanel({ ticker }: { ticker: string }) {
               Sell
             </button>
           </div>
-        ) : (
-          <span className="rounded-full bg-net/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-net">
-            Stellar
-          </span>
         )}
       </div>
 
       <div ref={panelBodyRef}>
-        {panelTab === 'buy' || !isFlagship ? (
+        {!isFlagship ? (
+          <IssuerNetworks ticker={ticker} bnbTokens={bnbTokens} robinhoodAddress={robinhoodAddress} />
+        ) : panelTab === 'buy' ? (
           <CrossChainBuyClient embeddedTicker={ticker} />
         ) : (
           <ReverseStockSellClient ticker={ticker.toUpperCase() as FlagshipStockTicker} compact />

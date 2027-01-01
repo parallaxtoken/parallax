@@ -73,9 +73,9 @@ const NETWORK_NAMES: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>,
 
 const RECIPIENT_LABELS: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
   solana: 'Solana wallet address',
-  bsc: 'Binance / BNB Chain wallet (0x…)',
-  base: 'Base wallet address (0x…)',
-  robinhood: 'Robinhood Chain (4663) wallet (0x…)',
+  bsc: 'BNB Chain wallet',
+  base: 'Base wallet address',
+  robinhood: 'Robinhood Chain wallet',
 };
 
 function cleanAssetCode(code: string): string {
@@ -967,30 +967,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         )}
       </div>
 
-      {/* Stock selector only when current ticker isn't in flagship cross-chain list */}
-      {!matchedFlagship && (
-        <div>
-          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
-            Stock
-          </label>
-          <select
-            value={ticker}
-            onChange={(e) => {
-              setMinSharesEdited(false);
-              setTicker(e.target.value as FlagshipStockTicker);
-            }}
-            className="w-full rounded-xl border border-rule bg-paper px-3 py-2 text-sm font-medium text-ink outline-none focus:border-net"
-          >
-            {FLAGSHIP_STOCK_TICKERS.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {/* Destination Network Dropdown (with Logos + Stellar Coming Soon) */}
+      {/* Destination Network Dropdown */}
       <NetworkSelect<NetworkLogoId>
         label="Select Destination Network"
         value={networkId}
@@ -1010,29 +987,13 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
                   : id === 'solana'
                     ? `${ticker}x`
                     : `${ticker}B`;
-            const sub =
-              id === 'base'
-                ? 'Base Mainnet (8453) · 1-Hop CCTP V2'
-                : id === 'robinhood'
-                  ? 'Robinhood Chain (4663) · ERC-8056 Stock Tokens'
-                  : id === 'solana'
-                    ? 'Solana Mainnet · xStocks via Jupiter'
-                    : 'BNB Smart Chain (56) · bStocks';
             return {
               id,
               name: NETWORK_NAMES[id],
-              subtitle: sub,
               rightPrimary: q ? `≈ ${q.estimatedRealShares.toFixed(4)} ${sym}` : sym,
               rightSecondary: q ? `~${q.estimatedSeconds}s` : undefined,
             };
           }),
-          {
-            id: 'stellar',
-            name: 'Stellar Native',
-            subtitle: 'Direct 1:1 Stellar Equity SACs',
-            badge: 'Coming Soon',
-            disabled: true,
-          },
         ]}
       />
 
@@ -1046,7 +1007,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             <button
               type="button"
               onClick={() => void handleFillPhantomAddress()}
-              className="text-[11px] font-semibold text-net hover:underline"
+              className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-net hover:underline"
             >
               Connect Phantom
             </button>
@@ -1055,7 +1016,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               type="button"
               disabled={evmConnecting}
               onClick={() => void handleConnectPasskeyBaseWallet()}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-net hover:underline disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-net hover:underline disabled:opacity-50"
               title="Create or connect a Coinbase Passkey Smart Wallet (no browser extension or seed phrase) — also enables 1-click EIP-5792 atomic Sell."
             >
               <KeyRound className="size-3" />
@@ -1083,7 +1044,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           </p>
         )}
         {useAutoStockSettle && (
-          <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-net/30 bg-net/10 px-2.5 py-0.5 text-[11px] font-medium text-net">
+          <div className="mt-1.5 rounded-lg border border-net/30 bg-net/10 px-2.5 py-1.5 text-[11px] font-medium leading-snug text-net">
             <span>
               Auto-Delivery: Real{' '}
               {networkId === 'base'

@@ -1,5 +1,6 @@
 'use client';
 
+import { FLAGSHIP_STOCK_TICKERS } from '@parallax/registry';
 import Link from 'next/link';
 import { useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
@@ -100,7 +101,6 @@ export function ShelfBrowser({ rows, concepts }: { rows: ShelfRowData[]; concept
                 <span className="flex items-center gap-2 font-display text-lg font-semibold">{r.ticker}
                   <span className="flex gap-1">{r.issuers.map((i) => <span key={i} title={NAME[i]} className={`size-2.5 rounded-[3px] ${CHIP[i]}`} />)}</span>
                 </span>
-                <span className="block truncate text-sm text-graphite">{r.company ?? 'Tokenized equity'}</span>
               </span>
               <span className="flex items-center gap-3 text-right text-sm">
                 {r.live?.usdPerShare ? (
@@ -109,7 +109,7 @@ export function ShelfBrowser({ rows, concepts }: { rows: ShelfRowData[]; concept
                   </span>
                 ) : null}
                 <span className="rounded-xl bg-net px-4 py-2 text-xs font-semibold text-white transition group-hover:scale-[1.03] group-hover:opacity-95">
-                  Buy
+                  {(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(r.ticker) ? 'Buy' : 'View'}
                 </span>
               </span>
             </Link>

@@ -1372,7 +1372,7 @@ export function StablecoinSwapClient() {
                   ? 'Solana Base58 wallet address'
                   : toChain === 'stellar'
                     ? 'G... (Stellar wallet address)'
-                    : '0x... (Base / BNB Chain wallet address)'
+                    : `0x… (${CHAIN_LABELS[toChain]} wallet address)`
               }
               className="w-full rounded-xl border border-rule bg-paper px-3 py-2.5 font-mono text-xs text-ink outline-none focus:border-net"
             />
