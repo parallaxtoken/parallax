@@ -36,6 +36,11 @@ describe('620 Protocol Hygiene & Integrity Test Suite', () => {
     const tradePanelPath = path.join(ROOT_DIR, 'apps/web/components/TradePanel.tsx');
     const tradePanelSrc = fs.existsSync(tradePanelPath) ? fs.readFileSync(tradePanelPath, 'utf8') : '';
 
+    const read = (rel: string) => fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
+    const buySrc = read('apps/web/components/CrossChainBuyClient.tsx');
+    const sellSrc = read('apps/web/components/ReverseStockSellClient.tsx');
+    const walletSrc = read('apps/web/lib/stellarWallet.ts');
+
     const ordersPath = path.join(ROOT_DIR, 'apps/web/lib/server/orders.ts');
     const ordersSrc = fs.existsSync(ordersPath) ? fs.readFileSync(ordersPath, 'utf8') : '';
 
@@ -47,15 +52,17 @@ describe('620 Protocol Hygiene & Integrity Test Suite', () => {
       expect(tradePanelSrc).not.toMatch(/0x[a-f0-9]{64}.*mock/i);
     });
 
-    it('[H1-003] TradePanel imports live STELLAR_TESTNET RPC config', () => {
-      expect(tradePanelSrc).toContain('STELLAR_TESTNET');
+    it('[H1-003] Buy panel imports live STELLAR_TESTNET config', () => {
+      expect(buySrc).toContain('STELLAR_TESTNET');
     });
 
-    it('[H1-004] TradePanel prepares, approves, signs, and polls real Soroban transactions (never fakes raw JSON-RPC getLatestLedger receipts)', () => {
-      expect(tradePanelSrc).toContain('prepareTransaction');
-      expect(tradePanelSrc).toContain('pollTransaction');
-      expect(tradePanelSrc).toContain('approve');
-      expect(tradePanelSrc).not.toContain("method: 'getLatestLedger'");
+    it('[H1-004] Buy and Sell panels sign, submit and poll real Stellar transactions (never fake getLatestLedger receipts)', () => {
+      for (const src of [buySrc, sellSrc]) {
+        expect(src).toContain('signStellarTransactionXdr(');
+        expect(src).toContain('server.sendTransaction(');
+        expect(src).toContain('server.pollTransaction(');
+        expect(src).not.toContain("method: 'getLatestLedger'");
+      }
     });
 
     it('[H1-005] orders.ts dynamically queries Soroban testnet RPC via simulateTransaction', () => {
@@ -67,20 +74,20 @@ describe('620 Protocol Hygiene & Integrity Test Suite', () => {
       expect(ordersSrc).not.toContain('ledger: 123456');
     });
 
-    it('[H1-007] TradePanel provides Freighter wallet connect interaction', () => {
-      expect(tradePanelSrc).toContain('freighter');
+    it('[H1-007] Sell panel provides Freighter wallet connect interaction', () => {
+      expect(sellSrc).toContain('await connectFreighter()');
     });
 
-    it('[H1-008] TradePanel supports standing limit order placement mode', () => {
-      expect(tradePanelSrc).toContain('standing');
+    it('[H1-008] TradePanel renders the live Sell panel', () => {
+      expect(tradePanelSrc).toContain('<ReverseStockSellClient');
     });
 
-    it('[H1-009] TradePanel supports instant-buy order execution mode', () => {
-      expect(tradePanelSrc).toContain('instant-buy');
+    it('[H1-009] TradePanel renders the live Buy panel', () => {
+      expect(tradePanelSrc).toContain('<CrossChainBuyClient');
     });
 
-    it('[H1-010] TradePanel binds to Next.js public RPC env configuration', () => {
-      expect(tradePanelSrc).toContain('process.env.NEXT_PUBLIC_STELLAR_RPC_URL');
+    it('[H1-010] Stellar wallet binds to the public RPC env configuration', () => {
+      expect(walletSrc).toContain('process.env.NEXT_PUBLIC_STELLAR_RPC_URL');
     });
 
     // Tests H1-011 through H1-100: Systematic file-level mock, secret, and honesty scans

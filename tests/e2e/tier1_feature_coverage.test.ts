@@ -370,16 +370,16 @@ describe('Tier 1: Feature Coverage (F1 to F18)', () => {
       expect(STELLAR_TESTNET.horizonUrl).toBe('https://horizon-testnet.stellar.org');
     });
 
-    it('[F8-04] verifies Freighter wallet connection handler in TradePanel', () => {
-      const tradePanelCode = readFileSync('apps/web/components/TradePanel.tsx', 'utf8');
-      expect(tradePanelCode).toContain('connectFreighter');
-      expect(tradePanelCode).toContain('stellarAddress');
+    it('[F8-04] verifies Freighter wallet connection handler in the Sell panel', () => {
+      const src = readFileSync('apps/web/components/ReverseStockSellClient.tsx', 'utf8');
+      expect(src).toContain('await connectFreighter()');
+      expect(src).toContain('headerStellarWallet');
     });
 
-    it('[F8-05] confirms standing order submission mode options exist in TradePanel', () => {
-      const tradePanelCode = readFileSync('apps/web/components/TradePanel.tsx', 'utf8');
-      expect(tradePanelCode).toContain('standing-buy');
-      expect(tradePanelCode).toContain('standing-sell');
+    it('[F8-05] confirms TradePanel offers the live Buy and Sell panels', () => {
+      const src = readFileSync('apps/web/components/TradePanel.tsx', 'utf8');
+      expect(src).toContain('<CrossChainBuyClient');
+      expect(src).toContain('<ReverseStockSellClient');
     });
   });
 

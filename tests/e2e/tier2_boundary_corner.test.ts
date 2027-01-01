@@ -341,14 +341,14 @@ WEB_AUTH_ENDPOINT = "https://auth.example.com"
   // F8: Live UI Surface Zero-Mock
   // ==========================================
   describe('F8: Live UI Surface Zero-Mock (Boundaries)', () => {
-    it('[F8-B01] confirms TradePanel handles wallet not connected boundary', () => {
-      const tradePanel = readFileSync('apps/web/components/TradePanel.tsx', 'utf8');
-      expect(tradePanel).toContain('!stellarAddress');
+    it('[F8-B01] confirms the Sell form is hidden until a wallet is connected', () => {
+      const src = readFileSync('apps/web/components/ReverseStockSellClient.tsx', 'utf8');
+      expect(src).toContain('{activeSourceAddress && (');
     });
 
-    it('[F8-B02] confirms TradePanel handles zero amount input boundary', () => {
-      const tradePanel = readFileSync('apps/web/components/TradePanel.tsx', 'utf8');
-      expect(tradePanel).toContain('amount');
+    it('[F8-B02] confirms the Buy and Sell panels reject a zero amount', () => {
+      expect(readFileSync('apps/web/components/CrossChainBuyClient.tsx', 'utf8')).toContain('validAmount <= 0');
+      expect(readFileSync('apps/web/components/ReverseStockSellClient.tsx', 'utf8')).toContain('validShares <= 0');
     });
 
     it('[F8-B03] verifies TradePanel does not hardcode static mainnet contract IDs in testnet mode', () => {
@@ -356,14 +356,14 @@ WEB_AUTH_ENDPOINT = "https://auth.example.com"
       expect(typeof tradePanel).toBe('string');
     });
 
-    it('[F8-B04] checks tolerance input boundary validation in TradePanel', () => {
-      const tradePanel = readFileSync('apps/web/components/TradePanel.tsx', 'utf8');
-      expect(tradePanel).toContain('tol');
+    it('[F8-B04] checks the Buy panel sends a slippage tolerance', () => {
+      const src = readFileSync('apps/web/components/CrossChainBuyClient.tsx', 'utf8');
+      expect(src).toContain('slippageBps');
     });
 
-    it('[F8-B05] verifies floor price input validation in TradePanel', () => {
-      const tradePanel = readFileSync('apps/web/components/TradePanel.tsx', 'utf8');
-      expect(tradePanel).toContain('floor');
+    it('[F8-B05] verifies the Buy panel rejects a missing minimum share floor', () => {
+      const src = readFileSync('apps/web/components/CrossChainBuyClient.tsx', 'utf8');
+      expect(src).toContain('minSharesNum <= 0');
     });
   });
 
