@@ -43,6 +43,7 @@ import {
 } from '@/lib/eip5792';
 import { signStellarTransactionXdr, swapMainnetUsdcToXlmViaSdex } from '@/lib/stellarWallet';
 import { useStellarWallet } from './StellarWalletProvider';
+import { ChainLogo, NetworkSelect, type NetworkLogoId } from './NetworkSelect';
 
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
 
@@ -94,7 +95,7 @@ interface ReverseQuoteResponse {
   ok: boolean;
   ticker: FlagshipStockTicker;
   shares: number;
-  sourceChain: 'base' | 'solana';
+  sourceChain: 'base' | 'robinhood' | 'solana';
   stockSymbol: string;
   routeVenue: string;
   usdcOutGross: number;
@@ -127,7 +128,7 @@ export function ReverseStockSellClient({
   const { data: walletClient } = useWalletClient({ chainId: base.id });
   const basePublicClient = usePublicClient({ chainId: base.id });
 
-  const [sourceChain, setSourceChain] = useState<'base' | 'solana'>('base');
+  const [sourceChain, setSourceChain] = useState<'base' | 'robinhood' | 'solana'>('base');
   const [solanaAddress, setSolanaAddress] = useState<string | null>(null);
   const [connectingSolana, setConnectingSolana] = useState(false);
   const [walletConnectError, setWalletConnectError] = useState<string | null>(null);
@@ -406,8 +407,14 @@ export function ReverseStockSellClient({
       : StrKey.isValidEd25519PublicKey(trimmedRecipient) || StrKey.isValidMed25519PublicKey(trimmedRecipient);
 
   const validShares = Number(shares);
-  const stockLabel = sourceChain === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : `${ticker}x`;
-  const activeSourceAddress = sourceChain === 'base' ? (evmConnected ? evmAddress ?? null : null) : solanaAddress;
+  const stockLabel =
+    sourceChain === 'base'
+      ? BASE_VERIFIED_STOCKS[ticker].symbol
+      : sourceChain === 'robinhood'
+        ? `${ticker} (RH)`
+        : `${ticker}x`;
+  const activeSourceAddress =
+    sourceChain === 'solana' ? solanaAddress : evmConnected ? evmAddress ?? null : null;
 
   const insufficientBaseStock =
     sourceChain === 'base' &&
@@ -760,12 +767,14 @@ export function ReverseStockSellClient({
           {activeSourceAddress ? (
             <>
               <span className="flex flex-1 items-center gap-2 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
-                {sourceChain === 'base' ? <BaseLogo className="size-4 shrink-0" /> : <SolanaLogo className="size-4 shrink-0" />}
+                <ChainLogo id={sourceChain} className="size-4 shrink-0" />
                 <span className="truncate">
                   {activeSourceAddress.slice(0, 6)}…{activeSourceAddress.slice(-4)}
                   {sourceChain === 'base' && activeBaseStock
                     ? ` · ${activeBaseStock.formatted.toFixed(activeBaseStock.formatted > 0 && activeBaseStock.formatted < 0.01 ? 6 : 4)} ${stockLabel}`
-                    : ''}
+                    : sourceChain === 'robinhood'
+                      ? ` · ${rhUiBalanceFormatted.toFixed(rhUiBalanceFormatted > 0 && rhUiBalanceFormatted < 0.01 ? 6 : 4)} ${stockLabel}`
+                      : ''}
                 </span>
               </span>
               {sourceChain === 'base' && (
@@ -798,12 +807,16 @@ export function ReverseStockSellClient({
             >
               {connectingSolana ? (
                 <Loader2 className="size-4 animate-spin" />
-              ) : sourceChain === 'base' ? (
-                <BaseLogo className="size-4" />
               ) : (
-                <SolanaLogo className="size-4" />
+                <ChainLogo id={sourceChain} className="size-4" />
               )}
-              <span>{sourceChain === 'base' ? 'Connect Base Wallet' : 'Connect Solana Wallet'}</span>
+              <span>
+                {sourceChain === 'base'
+                  ? 'Connect Base Wallet'
+                  : sourceChain === 'robinhood'
+                    ? 'Connect Robinhood Chain Wallet'
+                    : 'Connect Solana Wallet'}
+              </span>
             </button>
           )}
         </div>
@@ -847,65 +860,55 @@ export function ReverseStockSellClient({
         )}
       </div>
 
-      {/* Source Network — Base / Solana with Logos */}
-      <div>
-        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
-          Source Network
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          {(
-            [
-              {
-                id: 'base' as const,
-                name: 'Base',
-                sym: BASE_VERIFIED_STOCKS[ticker].symbol,
-                eta: '~45s · 1-Click',
-                bal: evmConnected && activeBaseStock ? activeBaseStock.formatted : null,
-              },
-              {
-                id: 'solana' as const,
-                name: 'Solana',
-                sym: `${ticker}x`,
-                eta: '~110s',
-                bal: null,
-              },
-            ] as const
-          ).map((net) => {
-            const selected = sourceChain === net.id;
-            return (
-              <button
-                key={net.id}
-                type="button"
-                onClick={() => {
-                  setWalletConnectError(null);
-                  setMinEdited(false);
-                  setUserEditedAmount(false);
-                  setExactMaxRaw(null);
-                  setSourceChain(net.id);
-                }}
-                className={`rounded-xl border p-2.5 text-left transition ${
-                  selected
-                    ? 'border-net bg-net/10 ring-1 ring-net/40'
-                    : 'border-rule bg-paper hover:border-net/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    {net.id === 'base' ? <BaseLogo className="size-4" /> : <SolanaLogo className="size-4" />}
-                    {net.name}
-                  </span>
-                  <span className="font-mono text-[10px] text-graphite">{net.eta}</span>
-                </div>
-                <div className="mt-1 font-mono text-[11px] font-semibold text-net">
-                  {net.bal !== null
-                    ? `${net.bal.toFixed(net.bal > 0 && net.bal < 0.01 ? 6 : 4)} ${net.sym}`
-                    : net.sym}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {/* Source Network Dropdown with Chain Logos */}
+      <NetworkSelect<NetworkLogoId>
+        label="Select Source Network"
+        value={sourceChain}
+        onChange={(id) => {
+          if (id === 'stellar' || id === 'bsc') return;
+          setWalletConnectError(null);
+          setMinEdited(false);
+          setUserEditedAmount(false);
+          setExactMaxRaw(null);
+          setSourceChain(id);
+        }}
+        options={[
+          {
+            id: 'base',
+            name: 'Base',
+            subtitle: '1-Click Reverse Router -> Direct Stellar Deposit',
+            rightPrimary:
+              evmConnected && activeBaseStock
+                ? `${activeBaseStock.formatted.toFixed(activeBaseStock.formatted > 0 && activeBaseStock.formatted < 0.01 ? 6 : 4)} ${BASE_VERIFIED_STOCKS[ticker].symbol}`
+                : BASE_VERIFIED_STOCKS[ticker].symbol,
+            rightSecondary: '~45s',
+          },
+          {
+            id: 'robinhood',
+            name: 'Robinhood',
+            subtitle: 'Robinhood Chain (4663) · ERC-8056 Stock Tokens',
+            rightPrimary:
+              evmConnected && rhUiBalanceFormatted > 0
+                ? `${rhUiBalanceFormatted.toFixed(rhUiBalanceFormatted < 0.01 ? 6 : 4)} ${ticker} (RH)`
+                : `${ticker} (RH)`,
+            rightSecondary: '~60s · LI.FI',
+          },
+          {
+            id: 'solana',
+            name: 'Solana',
+            subtitle: 'xStocks -> Jupiter USDC -> Stellar',
+            rightPrimary: `${ticker}x`,
+            rightSecondary: '~110s',
+          },
+          {
+            id: 'stellar',
+            name: 'Stellar Native',
+            subtitle: 'Direct 1:1 Stellar Equity SACs',
+            badge: 'Coming Soon',
+            disabled: true,
+          },
+        ]}
+      />
 
       {/* Recipient Stellar Wallet Address */}
       <div>
@@ -1047,14 +1050,16 @@ export function ReverseStockSellClient({
         </div>
         <div className="flex items-center justify-between gap-2">
           <span className="text-graphite">Execution</span>
-          <span className="font-mono text-right text-net">
+          <span className="truncate font-mono text-right text-net">
             {sourceChain === 'base'
               ? atomicMode === 'atomic'
-                ? `1-Click EIP-5792 Atomic + Direct Stellar ${receiveAsset} (0 Stellar clicks)`
+                ? `1-Click Atomic -> Direct ${receiveAsset}`
                 : atomicMode === 'sequential'
-                  ? `2-Step EOA Approve & Sell + Direct Stellar ${receiveAsset} (0 Stellar clicks)`
-                  : `1-Click Atomic (Smart Wallet) / 2-Step EOA + Direct Stellar ${receiveAsset}`
-              : 'Jupiter Verified Mint Swap (External)'}
+                  ? `Approve & Sell -> Direct ${receiveAsset}`
+                  : `Direct Stellar ${receiveAsset} (0 Stellar clicks)`
+              : sourceChain === 'robinhood'
+                ? 'LI.FI Chain 4663 -> Base USDC'
+                : 'Jupiter xStock -> USDC'}
           </span>
         </div>
         <div className="flex items-center justify-between">
@@ -1213,6 +1218,17 @@ export function ReverseStockSellClient({
             </>
           )}
         </button>
+      ) : sourceChain === 'robinhood' ? (
+        <a
+          href={`https://jumper.exchange/?fromChain=4663&fromToken=${rhStockSpec.address}&toChain=8453&toToken=${BASE_USDC}`}
+          target="_blank"
+          rel="noreferrer"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90"
+        >
+          <ChainLogo id="robinhood" className="size-4" />
+          <span>Swap {ticker} (RH) → Base USDC via LI.FI</span>
+          <ExternalLink className="size-4" />
+        </a>
       ) : (
         <a
           href={`https://jup.ag/swap/${SOLANA_VERIFIED_XSTOCKS[ticker].mint}-${SOLANA_USDC_MINT}`}

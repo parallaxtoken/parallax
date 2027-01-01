@@ -3,12 +3,14 @@ import {
   BASE_VERIFIED_STOCKS,
   CCTP_DOMAIN,
   FLAGSHIP_STOCK_TICKERS,
+  ROBINHOOD_VERIFIED_STOCKS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import { StrKey } from '@stellar/stellar-sdk';
+import { fetchRobinhoodAsset, fetchRobinhoodPrice } from '@/lib/server/robinhood';
 
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
@@ -75,7 +77,9 @@ export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const rawTicker = (searchParams.get('ticker') || 'NVDA').trim().toUpperCase();
   const shares = Number(searchParams.get('shares') || '0.05');
-  const sourceChain = (searchParams.get('sourceChain') || 'base').toLowerCase() === 'solana' ? 'solana' : 'base';
+  const rawSource = (searchParams.get('sourceChain') || 'base').toLowerCase();
+  const sourceChain: 'base' | 'robinhood' | 'solana' =
+    rawSource === 'solana' ? 'solana' : rawSource === 'robinhood' ? 'robinhood' : 'base';
   const stellarRecipient = (searchParams.get('stellarRecipient') || '').trim();
 
   const isStablecoinUsdc = rawTicker === 'USDC';
@@ -151,6 +155,47 @@ export async function GET(req: Request) {
       } catch {
         /* ignore */
       }
+    }
+  } else if (sourceChain === 'robinhood') {
+    const ticker = rawTicker as FlagshipStockTicker;
+    const spec = ROBINHOOD_VERIFIED_STOCKS[ticker];
+    stockSymbol = `${spec.symbol} (RH)`;
+    stockTokenAddress = spec.address;
+    const [rhAsset, rhPrice] = await Promise.all([
+      fetchRobinhoodAsset(ticker),
+      fetchRobinhoodPrice(ticker),
+    ]);
+    const multNum = Number(rhAsset?.currentMultiplier ?? '1');
+    const uiMult = Number.isFinite(multNum) && multNum > 0 ? multNum : 1;
+    // User enters underlying UI shares -> raw ERC-20 token units = shares / uiMultiplier
+    const rawTokenAmount = shares / uiMult;
+    const rawUnits = BigInt(Math.max(1, Math.floor(rawTokenAmount * 1e9))) * 1_000_000_000n;
+    stockAmountRaw = rawUnits.toString();
+
+    try {
+      const lifiHeaders: Record<string, string> = process.env.LIFI_API_KEY
+        ? { 'x-lifi-api-key': process.env.LIFI_API_KEY }
+        : {};
+      const res = await fetch(
+        `https://li.quest/v1/quote?fromChain=4663&toChain=8453` +
+          `&fromToken=${spec.address}&toToken=${BASE_USDC}` +
+          `&fromAmount=${stockAmountRaw}&fromAddress=0x70997970C51812dc3A010C7d01b50e0d17dc79C8&slippage=0.03`,
+        { headers: lifiHeaders, signal: AbortSignal.timeout(8_000), cache: 'no-store' }
+      );
+      if (res.ok) {
+        const j = (await res.json()) as { tool?: string; estimate?: { toAmount?: string } };
+        const outRaw = Number(j.estimate?.toAmount ?? 0);
+        if (outRaw > 0) {
+          usdcOutGross = outRaw / 1e6;
+          routeVenue = `LI.FI (${j.tool || 'lifiIntents'}) Robinhood Chain 4663 → Base USDC`;
+        }
+      }
+    } catch {
+      /* fallback to live RHJ bid */
+    }
+    if (usdcOutGross <= 0 && rhPrice?.bid && Number(rhPrice.bid) > 0) {
+      usdcOutGross = shares * Number(rhPrice.bid) * 0.995;
+      routeVenue = 'Robinhood Chain (4663) RHJ Live Bid Reference';
     }
   } else {
     const ticker = rawTicker as FlagshipStockTicker;

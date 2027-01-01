@@ -15,7 +15,7 @@ import { estimateAquariusXlmToUsdc } from '@parallaxtoken/stellar-sdk';
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
 
-type BridgeChainId = 'base' | 'solana' | 'arbitrum' | 'bsc' | 'xlayer' | 'stellar';
+type BridgeChainId = 'base' | 'robinhood' | 'solana' | 'arbitrum' | 'bsc' | 'xlayer' | 'stellar';
 
 const CHAIN_META: Record<
   BridgeChainId,
@@ -35,6 +35,14 @@ const CHAIN_META: Record<
     forwardFeeUsd: 0.05,
     estSeconds: 90,
     rail: 'Stellar ParallaxCctpEntry -> Circle CCTP V2 (Domain 6) -> Base Wallet',
+  },
+  robinhood: {
+    label: 'Robinhood Chain (4663 · USDG)',
+    addressKind: 'evm',
+    cctpDomain: CCTP_DOMAIN.base,
+    forwardFeeUsd: 0.06,
+    estSeconds: 95,
+    rail: 'Stellar ParallaxCctpEntry -> Circle CCTP V2 -> LI.FI Across -> Robinhood Chain (4663) USDG',
   },
   solana: {
     label: 'Solana Mainnet',
@@ -284,6 +292,22 @@ export async function GET(req: Request) {
         const lj = (await lifiRes.json()) as { estimate?: { toAmount?: string } };
         const toRaw = Number(lj.estimate?.toAmount ?? 0);
         if (toRaw > 0) estimatedReceiveAmount = toRaw / 1e18;
+      }
+    } catch {
+      /* keep netUsdc estimate */
+    }
+  } else if (destChainRaw === 'robinhood' && (destAssetRaw === 'USDC' || destAssetRaw === 'USDG') && netUsdc >= 1) {
+    // Live Base USDC -> Robinhood Chain (4663) USDG quote via LI.FI Across (~0-6s)
+    receiveSymbol = 'USDG';
+    try {
+      const lifiRes = await fetch(
+        `https://li.quest/v1/quote?fromChain=8453&toChain=4663&fromToken=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913&toToken=0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168&fromAmount=${Math.floor(netUsdc * 1_000_000)}&fromAddress=0xA4327C2dE0e95a02F2171606d0EF554B63Af3bF3`,
+        { signal: AbortSignal.timeout(7_000), cache: 'no-store' }
+      );
+      if (lifiRes.ok) {
+        const lj = (await lifiRes.json()) as { estimate?: { toAmount?: string } };
+        const toRaw = Number(lj.estimate?.toAmount ?? 0);
+        if (toRaw > 0) estimatedReceiveAmount = toRaw / 1e6;
       }
     } catch {
       /* keep netUsdc estimate */

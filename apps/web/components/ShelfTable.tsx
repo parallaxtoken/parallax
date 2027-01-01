@@ -37,18 +37,18 @@ export function ShelfTable({ shelf, compact = false }: { shelf: ShelfView; compa
             const meta = ISSUER[w.issuer];
             return (
               <tr key={w.token} className={`bg-paper-2/70 ${best ? 'glow-net' : ''}`}>
-                <td className="rounded-l-[12px] px-3 py-2">
+                <td className="whitespace-nowrap rounded-l-[12px] px-3 py-2.5">
                   <span className="flex items-center gap-2">
-                    <span className={`size-3 rounded-[4px] ${meta?.chip ?? 'bg-graphite'}`} aria-hidden />
-                    <span className="font-medium">{w.symbol}</span>
-                    <span className="text-xs text-graphite">{meta?.name}</span>
+                    <span className={`size-3 shrink-0 rounded-[4px] ${meta?.chip ?? 'bg-graphite'}`} aria-hidden />
+                    <span className="font-medium whitespace-nowrap">{w.symbol}</span>
+                    <span className="text-xs text-graphite whitespace-nowrap">{meta?.name}</span>
                     {w.unitPaused ? <span className="rounded bg-gross px-1.5 py-0.5 text-[10px] text-white">paused</span> : null}
                     {w.contractReceive === 'REFUSED' ? <span className="rounded bg-ink px-1.5 py-0.5 text-[10px] text-paper">instant only</span> : null}
                   </span>
                 </td>
-                <td className="num px-3 py-2 font-mono text-xs">{w.unitWad ? dec(w.unitWad, 6) : w.unitError ? <span className="text-gross">unread</span> : '–'}</td>
-                {!compact && <td className="num px-3 py-2">{w.apiTokenPriceUsd ? `$${Number(w.apiTokenPriceUsd).toFixed(2)}` : '–'}</td>}
-                <td className="num px-3 py-2">
+                <td className="num whitespace-nowrap px-3 py-2.5 font-mono text-xs">{w.unitWad ? dec(w.unitWad, 6) : w.unitError ? <span className="text-gross">unread</span> : '–'}</td>
+                {!compact && <td className="num whitespace-nowrap px-3 py-2.5">{w.apiTokenPriceUsd ? `$${Number(w.apiTokenPriceUsd).toFixed(2)}` : '–'}</td>}
+                <td className="num whitespace-nowrap px-3 py-2.5">
                   {w.quote ? (
                     w.quote.brokenQuote ? (
                       <span className="text-graphite" title="Excluded: pool liquidity is too thin for safe execution">–</span>
@@ -59,11 +59,11 @@ export function ShelfTable({ shelf, compact = false }: { shelf: ShelfView; compa
                     <span className="text-graphite" title={w.quoteNote ?? undefined}>no route</span>
                   )}
                 </td>
-                <td className="num px-3 py-2">
+                <td className="num whitespace-nowrap px-3 py-2.5">
                   {w.quote ? (
                     w.quote.brokenQuote ? (
                       <span
-                        className="rounded bg-paper-2 border border-rule px-1.5 py-0.5 text-[11px] text-graphite"
+                        className="inline-block whitespace-nowrap rounded border border-rule bg-paper-2 px-1.5 py-0.5 text-[11px] text-graphite"
                         title="Excluded from best-share routing: pool liquidity is too thin for reliable execution."
                       >
                         thin pool · excluded
@@ -74,15 +74,17 @@ export function ShelfTable({ shelf, compact = false }: { shelf: ShelfView; compa
                   ) : '–'}
                 </td>
                 {!compact && (
-                  <td className="num px-3 py-2 text-xs text-graphite">
-                    {w.depth
-                      ? `${w.depth.pools} ${w.depth.pools === 1 ? 'pool' : 'pools'}${w.depth.protocols.length ? ` · ${w.depth.protocols.slice(0, 2).join(', ')}` : ''}`
-                      : w.deepestPoolUsd && w.deepestPoolUsd > 0
-                        ? `$${Math.round(w.deepestPoolUsd).toLocaleString('en-US')}`
-                        : '–'}
+                  <td className="num whitespace-nowrap px-3 py-2.5 text-xs text-graphite">
+                    {w.issuer === 'ROBINHOOD'
+                      ? 'LI.FI · Uniswap'
+                      : w.depth
+                        ? `${w.depth.pools} ${w.depth.pools === 1 ? 'pool' : 'pools'}`
+                        : w.deepestPoolUsd && w.deepestPoolUsd > 0
+                          ? `$${Math.round(w.deepestPoolUsd).toLocaleString('en-US')}`
+                          : '–'}
                   </td>
                 )}
-                <td className="num rounded-r-[12px] px-3 py-2 font-medium">
+                <td className="num whitespace-nowrap rounded-r-[12px] px-3 py-2.5 font-medium">
                   {w.quote && !w.quote.brokenQuote ? dec(w.quote.sharesWad, 4) : '–'}
                 </td>
               </tr>

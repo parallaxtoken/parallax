@@ -8,9 +8,12 @@ import {
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
   encodeSolanaRecipient32,
+  robinhoodRawToUnderlyingSharesWad,
   wrappersFor,
   type FlagshipStockTicker,
 } from '@parallax/registry';
+import { wadFromDecimal } from '@parallax/kernel';
+import { fetchRobinhoodAsset } from './robinhood';
 import { Keypair, StrKey, rpc } from '@stellar/stellar-sdk';
 import {
   base58Encode,
@@ -1385,15 +1388,24 @@ export async function settleCrossChainStockTx(
       }
 
       // H2: Enforce user's signed on-chain min_shares_wad floor (18-decimal WAD) — refund if breached
+      // For Robinhood Chain (4663) ERC-8056 Stock Tokens, scale raw tokens by `uiMultiplier()` so
+      // underlying shares are compared apples-to-apples (prevents false refunds after dividends/splits).
       if (intent.minSharesWad && intent.minSharesWad > 0n && /^\d+$/.test(expectedOutRaw)) {
         const outBig = BigInt(expectedOutRaw);
-        const expectedWad =
+        let expectedWad =
           targetDecimals <= 18
             ? outBig * 10n ** BigInt(18 - targetDecimals)
             : outBig / 10n ** BigInt(targetDecimals - 18);
+        if (isRobinhood && !isUsdcStablecoin) {
+          const rhAsset = await fetchRobinhoodAsset(intent.ticker);
+          const multStr = rhAsset?.currentMultiplier;
+          if (multStr && /^\d+(\.\d+)?$/.test(multStr) && Number(multStr) > 0) {
+            expectedWad = robinhoodRawToUnderlyingSharesWad(expectedWad, wadFromDecimal(multStr));
+          }
+        }
         if (expectedWad < intent.minSharesWad) {
           return await refundBaseUsdc(
-            `Quote output (${(Number(outBig) / 10 ** targetDecimals).toFixed(6)} ${targetSymbol}) fell below your signed min_shares_wad floor.`
+            `Quote output (${(Number(expectedWad) / 1e18).toFixed(6)} ${targetSymbol} shares) fell below your signed min_shares_wad floor.`
           );
         }
       }

@@ -48,6 +48,7 @@ import {
 import { buildDeliveryIntentMessage } from '@/lib/deliveryIntent';
 import { useStellarWallet } from './StellarWalletProvider';
 import { explainSorobanError } from '@/lib/errors';
+import { NetworkSelect, type NetworkLogoId, type NetworkOption } from './NetworkSelect';
 import {
   connectSolanaWalletAddress,
   executeSolanaJupiterSwap,
@@ -989,52 +990,51 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
       )}
 
-      {/* Destination Network */}
-      <div>
-        <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
-          Destination Network
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          {DESTINATIONS.map((id) => {
+      {/* Destination Network Dropdown (with Logos + Stellar Coming Soon) */}
+      <NetworkSelect<NetworkLogoId>
+        label="Select Destination Network"
+        value={networkId}
+        onChange={(id) => {
+          if (id === 'stellar') return;
+          setMinSharesEdited(false);
+          setNetworkId(id);
+        }}
+        options={[
+          ...DESTINATIONS.map((id): NetworkOption<NetworkLogoId> => {
             const q = liveQuotes ? liveQuotes[id] : null;
-            const selected = networkId === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => {
-                  setMinSharesEdited(false);
-                  setNetworkId(id);
-                }}
-                className={`rounded-xl border p-2.5 text-left transition ${
-                  selected
-                    ? 'border-net bg-net/10 ring-1 ring-net/40'
-                    : 'border-rule bg-paper hover:border-net/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-semibold text-ink">{NETWORK_NAMES[id]}</span>
-                  {q && <span className="font-mono text-[10px] text-graphite">~{q.estimatedSeconds}s</span>}
-                </div>
-                {q && (
-                  <div className="mt-0.5 font-mono text-[11px] font-semibold text-net">
-                    ≈ {q.estimatedRealShares.toFixed(4)}{' '}
-                    {id === 'base'
-                      ? BASE_VERIFIED_STOCKS[ticker].symbol
-                      : id === 'robinhood'
-                        ? `${ticker} (RH)`
-                        : ticker}
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <div className="mt-2 flex items-center justify-between rounded-xl border border-rule/70 bg-paper-2 px-3 py-2 text-[11px]">
-          <span className="font-medium text-graphite">Stellar Native</span>
-          <span className="rounded-full bg-session/20 px-2 py-0.5 font-semibold text-ink">Coming Soon</span>
-        </div>
-      </div>
+            const sym =
+              id === 'base'
+                ? BASE_VERIFIED_STOCKS[ticker].symbol
+                : id === 'robinhood'
+                  ? `${ticker} (RH)`
+                  : id === 'solana'
+                    ? `${ticker}x`
+                    : `${ticker}B`;
+            const sub =
+              id === 'base'
+                ? 'Base Mainnet (8453) · 1-Hop CCTP V2'
+                : id === 'robinhood'
+                  ? 'Robinhood Chain (4663) · ERC-8056 Stock Tokens'
+                  : id === 'solana'
+                    ? 'Solana Mainnet · xStocks via Jupiter'
+                    : 'BNB Smart Chain (56) · bStocks';
+            return {
+              id,
+              name: NETWORK_NAMES[id],
+              subtitle: sub,
+              rightPrimary: q ? `≈ ${q.estimatedRealShares.toFixed(4)} ${sym}` : sym,
+              rightSecondary: q ? `~${q.estimatedSeconds}s` : undefined,
+            };
+          }),
+          {
+            id: 'stellar',
+            name: 'Stellar Native',
+            subtitle: 'Direct 1:1 Stellar Equity SACs',
+            badge: 'Coming Soon',
+            disabled: true,
+          },
+        ]}
+      />
 
       {/* Destination Wallet */}
       <div>

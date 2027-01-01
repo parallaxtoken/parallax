@@ -54,11 +54,12 @@ import { connectSolanaWalletAddress } from '@/lib/solanaSwap';
 import { explainSorobanError } from '@/lib/errors';
 import { useStellarWallet } from './StellarWalletProvider';
 import { sendEip5792AtomicBatch } from '@/lib/eip5792';
+import { ChainLogo, NetworkSelect, type NetworkLogoId } from './NetworkSelect';
 
 const BASE_USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' as Address;
 
 type FromChain = 'stellar' | 'base';
-type ToChain = 'base' | 'bsc' | 'solana' | 'stellar';
+type ToChain = 'base' | 'robinhood' | 'bsc' | 'solana' | 'stellar';
 type SwapAsset = 'USDC' | 'XLM';
 
 function StellarLogo({ className = 'size-4' }: { className?: string }) {
@@ -150,16 +151,14 @@ interface SettlerReadiness {
 
 const CHAIN_LABELS: Record<ToChain, string> = {
   base: 'Base',
+  robinhood: 'Robinhood',
   bsc: 'Binance (BSC)',
   solana: 'Solana',
   stellar: 'Stellar',
 };
 
 function ChainIcon({ chain, className = 'size-4' }: { chain: ToChain; className?: string }) {
-  if (chain === 'base') return <BaseLogo className={className} />;
-  if (chain === 'bsc') return <BscLogo className={className} />;
-  if (chain === 'solana') return <SolanaLogo className={className} />;
-  return <StellarLogo className={className} />;
+  return <ChainLogo id={chain} className={className} />;
 }
 
 export function StablecoinSwapClient() {
@@ -286,7 +285,7 @@ export function StablecoinSwapClient() {
   useEffect(() => {
     if (fromChain === 'stellar' && toChain === 'stellar') {
       setToAsset(fromAsset === 'XLM' ? 'USDC' : 'XLM');
-    } else if (toChain === 'base' || toChain === 'bsc' || toChain === 'solana') {
+    } else if (toChain === 'base' || toChain === 'robinhood' || toChain === 'bsc' || toChain === 'solana') {
       setToAsset('USDC');
     }
   }, [fromChain, toChain, fromAsset]);
@@ -726,8 +725,11 @@ export function StablecoinSwapClient() {
       );
       return;
     }
-    if (toChain === 'bsc' && (!settlerInfo?.baseAutoSettleReady || !settlerInfo.baseSettlerAddress)) {
-      setError('Binance (BSC) bridge relayer is temporarily unavailable; try Base or Solana.');
+    if (
+      (toChain === 'bsc' || toChain === 'robinhood') &&
+      (!settlerInfo?.baseAutoSettleReady || !settlerInfo.baseSettlerAddress)
+    ) {
+      setError(`${CHAIN_LABELS[toChain]} bridge relayer is temporarily unavailable; try Base or Solana.`);
       return;
     }
 
@@ -752,7 +754,7 @@ export function StablecoinSwapClient() {
           ? encodeSolanaRecipient32(recipientCheck.usdcTokenAccount!)
           : encodeEvmRecipient32(recipient.trim());
       const mintRecipient32 =
-        toChain === 'bsc'
+        toChain === 'bsc' || toChain === 'robinhood'
           ? encodeEvmRecipient32(settlerInfo!.baseSettlerAddress!)
           : deliveryRecipient32;
 
@@ -933,12 +935,16 @@ export function StablecoinSwapClient() {
       setSourceTxHash(sent.hash);
       setSourceTxUrl(`https://stellar.expert/explorer/${mainnet ? 'public' : 'testnet'}/tx/${sent.hash}`);
 
-      if (toChain === 'bsc' && (mainnet || signedIntentProof)) {
+      if ((toChain === 'bsc' || toChain === 'robinhood') && (mainnet || signedIntentProof)) {
         setPendingBscSettle({
           txHash: sent.hash,
           signedIntent: mainnet ? null : signedIntentProof,
         });
-        setStatusMsg('Stellar burn confirmed! Bridging Circle CCTP V2 → BNB Chain USDC (~90s)…');
+        setStatusMsg(
+          toChain === 'robinhood'
+            ? 'Stellar burn confirmed! Bridging Circle CCTP V2 → Robinhood Chain (4663) USDG (~95s)…'
+            : 'Stellar burn confirmed! Bridging Circle CCTP V2 → BNB Chain USDC (~90s)…'
+        );
       } else {
         setStatusMsg(
           `Confirmed on Stellar! Circle CCTP V2 is delivering native USDC directly to your ${CHAIN_LABELS[toChain]} wallet (~${spec.estimatedSeconds}s).`
@@ -1045,7 +1051,10 @@ export function StablecoinSwapClient() {
 
   const fromConnected = fromChain === 'stellar' ? Boolean(stellarWallet) : Boolean(evmConnected && evmAddress);
   const needsRecipient = !(fromChain === 'stellar' && toChain === 'stellar');
-  const toChainOptions: ToChain[] = fromChain === 'stellar' ? ['base', 'bsc', 'solana', 'stellar'] : ['stellar'];
+  const toChainOptions: ToChain[] =
+    fromChain === 'stellar' ? ['base', 'robinhood', 'bsc', 'solana', 'stellar'] : ['stellar'];
+
+  const receiveTickerLabel = toChain === 'robinhood' ? 'USDG' : toAsset;
 
   const ctaLabel = !fromConnected
     ? fromChain === 'stellar'
@@ -1053,7 +1062,7 @@ export function StablecoinSwapClient() {
       : 'Connect Base Wallet'
     : fromChain === 'stellar' && toChain === 'stellar'
       ? `Swap ${fromAsset} → ${toAsset} on Stellar`
-      : `Swap ${fromAsset} → ${CHAIN_LABELS[toChain]} ${toAsset}`;
+      : `Swap ${fromAsset} → ${CHAIN_LABELS[toChain]} ${receiveTickerLabel}`;
 
   return (
     <div ref={swapRef} className="mx-auto w-[min(480px,calc(100%-24px))] py-12">
@@ -1254,30 +1263,30 @@ export function StablecoinSwapClient() {
 
         {/* TO CARD */}
         <div data-swap="to-box" className="rounded-2xl border border-rule bg-paper p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-graphite">To</span>
-            <div className="flex flex-wrap gap-1">
-              {toChainOptions.map((ch) => (
-                <button
-                  key={ch}
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setToChain(ch);
-                    if (ch !== 'stellar') setToAsset('USDC');
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
-                    toChain === ch
-                      ? 'border-net bg-net/15 text-net'
-                      : 'border-rule bg-paper-3 text-graphite hover:text-ink'
-                  }`}
-                >
-                  <ChainIcon chain={ch} className="size-3.5" />
-                  <span>{ch === 'bsc' ? 'BSC' : CHAIN_LABELS[ch]}</span>
-                </button>
-              ))}
-            </div>
-          </div>
+          <NetworkSelect<NetworkLogoId>
+            label="To Destination Network"
+            compact
+            value={toChain}
+            onChange={(ch) => {
+              setError(null);
+              setToChain(ch as ToChain);
+              if (ch !== 'stellar') setToAsset('USDC');
+            }}
+            options={toChainOptions.map((ch) => ({
+              id: ch,
+              name: CHAIN_LABELS[ch],
+              subtitle:
+                ch === 'base'
+                  ? 'Base Mainnet · USDC'
+                  : ch === 'robinhood'
+                    ? 'Robinhood Chain (4663) · USDG'
+                    : ch === 'bsc'
+                      ? 'BNB Smart Chain · USDC'
+                      : ch === 'solana'
+                        ? 'Solana Mainnet · USDC'
+                        : 'Stellar Mainnet · XLM / USDC',
+            }))}
+          />
 
           <div className="flex items-center justify-between gap-3">
             <div className="num font-mono text-2xl font-semibold text-net">
@@ -1306,7 +1315,7 @@ export function StablecoinSwapClient() {
                   }`}
                 >
                   {asset === 'USDC' ? <UsdcLogo className="size-3.5" /> : <StellarLogo className="size-3.5" />}
-                  <span>{asset}</span>
+                  <span>{toChain === 'robinhood' ? 'USDG' : asset}</span>
                 </button>
               ))}
             </div>
@@ -1333,7 +1342,9 @@ export function StablecoinSwapClient() {
                   Connect Phantom
                 </button>
               )}
-              {(toChain === 'base' || toChain === 'bsc') && evmAddress && recipient.trim() !== evmAddress && (
+              {(toChain === 'base' || toChain === 'bsc' || toChain === 'robinhood') &&
+                evmAddress &&
+                recipient.trim() !== evmAddress && (
                 <button
                   type="button"
                   onClick={() => setRecipient(evmAddress)}
@@ -1398,7 +1409,9 @@ export function StablecoinSwapClient() {
                     ? 'Circle CCTP V2 → CctpForwarder'
                     : toChain === 'bsc'
                       ? 'Circle CCTP V2 → Across (BSC)'
-                      : `Circle CCTP V2 → ${CHAIN_LABELS[toChain]}`}
+                      : toChain === 'robinhood'
+                        ? 'Circle CCTP V2 → Across (Chain 4663)'
+                        : `Circle CCTP V2 → ${CHAIN_LABELS[toChain]}`}
               </span>
             </div>
           </div>

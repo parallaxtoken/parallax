@@ -25,6 +25,10 @@ test('ERC-8056 robinhoodRawToUnderlyingSharesWad computes exact fixed-point shar
   assert.equal(robinhoodRawToUnderlyingSharesWad(WAD, mult), mult);
   // 10 raw tokens at 1.005 multiplier = 10.05 shares
   assert.equal(robinhoodRawToUnderlyingSharesWad(10n * WAD, 1_005000000000000000n), 10_050000000000000000n);
+  // Post 4-for-1 split: 1.0 raw token * 4.0 multiplier = 4.0 underlying shares (passes 3.9 minSharesWad floor!)
+  const splitShares = robinhoodRawToUnderlyingSharesWad(WAD, 4n * WAD);
+  assert.equal(splitShares, 4n * WAD);
+  assert.ok(splitShares >= 3_900000000000000000n);
   // Zero / negative guards
   assert.equal(robinhoodRawToUnderlyingSharesWad(0n, mult), 0n);
 });
