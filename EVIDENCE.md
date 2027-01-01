@@ -2,6 +2,24 @@
 
 Organization: Parallax Protocol. Maintainer: warlock-netizen. Updated after every deployment and transaction. Amounts are small by design.
 
+## Stellar Mainnet ↔ Robinhood Chain (4663): first live `AAPL` round trip (2027-01-01)
+
+Checked against Stellar Horizon, the Base and Robinhood Chain RPCs, Circle Iris, and the LI.FI and NEAR Intents status APIs.
+
+| Step | Time (UTC) | Transaction | Result |
+|---|---|---|---|
+| 1. Buy on Stellar | `19:02:56` | [`fee993ec…3ea9`](https://stellar.expert/explorer/public/tx/fee993ec307f9ba6d17f0b5bcd405b21929639c63c24cd015a42f7d4b4463ea9) (Ledger `66307727`) | `20 XLM` swapped to `2.151848 USDC` and burned through Circle CCTP V2 |
+| 2. USDC on Base | | [`0xb98122…28f6`](https://basescan.org/tx/0xb98122466230417cc9e52ca3f0427772c455a2b84373afe6b430e97222d828f6) (Block `78199058`) | `2.087848 USDC` minted after Circle's `0.064 USDC` forwarding fee |
+| 3. Bridge to Robinhood | | [`0xf2a1dd…50a0`](https://basescan.org/tx/0xf2a1ddaffe781059cdac3e92ba6c86c08f348b137dcf770ce2f216d6b2bc50a0) (Block `78199151`) | `2.087848 USDC` sent through LI.FI |
+| 4. Stock delivered | `19:03:32` | [`0x6ae16a…70e8`](https://robinhoodchain.blockscout.com/tx/0x6ae16a7f815fb4faab5194bb702edb597ef5f3c2c080d60f91c56725e91270e8) (Block `151297405`) | **`0.00615195 AAPL`** in the buyer's wallet, `36` seconds after step 1 |
+| 5. Gas top-up | `19:08:46` | [`0x94432e…c880`](https://robinhoodchain.blockscout.com/tx/0x94432ec59c994aa51c239f50d1a47e4e336d7ac89c6c5fafb9a882a4ad8ac880) (Block `151299824`) | The wallet held no ETH, so a relayer turned `0.00074086 AAPL` into `0.00014553 ETH` for gas. This is not a Parallax transaction |
+| 6. Sell on Robinhood | `19:11:10` | [`0xb2480a…636f`](https://robinhoodchain.blockscout.com/tx/0xb2480a0d19df40db956e92ea8ca9626c24f20c7a44ada904cedcaed85529636f) (Block `151300986`) | The remaining `0.00541109 AAPL` sold for `1.820117 USDG` and sent to NEAR Intents in one transaction |
+| 7. Paid on Stellar | `19:13:01` | [`889e496e…91e3`](https://stellar.expert/explorer/public/tx/889e496e89cdb2c24a510b8356ec8c1ebdc5c646a8e0f0c3c2b27534017f91e3) (Ledger `66307848`) | **`16.7403669 XLM`** received, `1m 51s` after step 6 |
+
+- Nothing was left behind: steps 5 and 6 add up to the whole `0.00615195 AAPL`, and the wallet's `AAPL` and `USDG` balances are zero.
+- NEAR Intents reports `SUCCESS` and names step 6 as the origin transaction and step 7 as the destination transaction.
+- `20 XLM` went in and `16.7403669 XLM` came back. About `12%` of the shares went to the gas top-up, which mostly reflects the small order. The rest is the forwarding fee, swap fees and price movement.
+
 ## Stellar Hacks: Full Orbit (Dec 14–28, 2026) — 1-Signature v2 Mainnet Upgrade, Aquarius Pool & Two-Way Round-Trip
 
 | Item | Value |

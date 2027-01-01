@@ -80,6 +80,32 @@
       "status": "option_b_active_anchor_program_optional_later"
     }
   },
+  "verifiedMainnetRobinhoodRoundTrip": {
+    "recordedAt": "2027-01-01T19:13:01Z",
+    "ticker": "AAPL",
+    "chainId": 4663,
+    "xlmSpent": "20.0000000",
+    "usdcSwappedAndBurned": "2.1518480",
+    "usdcMintedOnBase": "2.087848",
+    "sharesDelivered": "0.00615195024150047",
+    "sharesSwappedForGas": "0.00074086",
+    "sharesSold": "0.00541109024150047",
+    "usdgFromSale": "1.820117",
+    "xlmReturned": "16.7403669",
+    "forward": {
+      "stellarBurnTx": "fee993ec307f9ba6d17f0b5bcd405b21929639c63c24cd015a42f7d4b4463ea9",
+      "stellarLedger": 66307727,
+      "baseCircleMintTx": "0xb98122466230417cc9e52ca3f0427772c455a2b84373afe6b430e97222d828f6",
+      "baseLifiBridgeTx": "0xf2a1ddaffe781059cdac3e92ba6c86c08f348b137dcf770ce2f216d6b2bc50a0",
+      "robinhoodStockDeliveryTx": "0x6ae16a7f815fb4faab5194bb702edb597ef5f3c2c080d60f91c56725e91270e8"
+    },
+    "reverse": {
+      "walletGasTopUpTx": "0x94432ec59c994aa51c239f50d1a47e4e336d7ac89c6c5fafb9a882a4ad8ac880",
+      "robinhoodSellTx": "0xb2480a0d19df40db956e92ea8ca9626c24f20c7a44ada904cedcaed85529636f",
+      "stellarXlmPayoutTx": "889e496e89cdb2c24a510b8356ec8c1ebdc5c646a8e0f0c3c2b27534017f91e3",
+      "stellarLedger": 66307848
+    }
+  },
   "verifiedMainnetZeroPopupXlmRoundTrip": {
     "recordedAt": "2026-12-28T14:50:57Z",
     "elapsedSeconds": 145,
