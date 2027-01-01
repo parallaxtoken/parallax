@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   FLAGSHIP_STOCK_TICKERS,
   SOLANA_USDC_MINT,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   encodeSolanaRecipient32,
   type FlagshipStockTicker,
 } from '@parallax/registry';
@@ -18,7 +18,7 @@ interface SwapRequestBody {
 }
 
 /**
- * Solana Option B: Live Jupiter Swap v1 transaction builder (USDC -> verified xStock).
+ * Solana Option B: Live Jupiter Swap v1 transaction builder (USDC -> stock).
  * Non-custodial: builds an unsigned VersionedTransaction for the user's own Phantom/Solflare
  * wallet to sign once CCTP-minted USDC arrives on Solana ($0 Solana program rent).
  */
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
     }
 
     const ticker = rawTicker as FlagshipStockTicker;
-    const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
+    const spec = SOLANA_VERIFIED_STOCKS[ticker];
     const usdcAmount = Number(body.usdcAmount);
     if (!Number.isFinite(usdcAmount) || usdcAmount <= 0 || usdcAmount > 1_000_000) {
       return NextResponse.json({ ok: false, error: 'Enter a valid USDC amount (> 0).' }, { status: 400 });
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
       ...(jupKey ? { 'x-api-key': jupKey } : {}),
     };
 
-    // 1. Live Jupiter Quote (USDC -> verified xStock)
+    // 1. Live Jupiter Quote (USDC -> stock)
     const quoteUrl =
       `https://api.jup.ag/swap/v1/quote?inputMint=${SOLANA_USDC_MINT}` +
       `&outputMint=${spec.mint}&amount=${amountRaw}&slippageBps=${slippageBps}`;

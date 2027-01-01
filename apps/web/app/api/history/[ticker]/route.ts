@@ -15,7 +15,7 @@ const chain = makeClient(process.env.BSC_RPC_URL);
  */
 export async function GET(_: Request, ctx: { params: Promise<{ ticker: string }> }) {
   const { ticker } = await ctx.params;
-  const ws = wrappersFor(ticker);
+  const ws = wrappersFor(ticker).filter((w) => w.issuer === 'BSTOCKS');
   if (!ws.length) return NextResponse.json({ error: 'unknown ticker' }, { status: 404 });
   type Degraded = { symbol: string; issuer: string; points: never[]; note: string };
   type Live = { symbol: string; issuer: string; unit: number; base: string; raw: { time: number; value: number }[] };
@@ -26,7 +26,7 @@ export async function GET(_: Request, ctx: { params: Promise<{ ticker: string }>
       const unit = u ? Number(u.unit) / 1e18 : null;
       if (unit === null) return { symbol: w.symbol, issuer: w.issuer, points: [] as never[], note: 'unit unreadable, series withheld' };
       const raw = k.data.map((c) => ({ time: Math.floor(c.openTime / 1000), value: Number(c.close) / unit }));
-      return { symbol: w.symbol, issuer: w.issuer, unit, base: w.issuer === 'XSTOCKS' ? 'balance is share units' : 'close divided by the current on-chain unit', raw };
+      return { symbol: w.symbol, issuer: w.issuer, unit, base: 'close divided by the current on-chain unit', raw };
     }),
   );
   // Points more than five percent from the cross-wrapper median are broken quotes (E12) and are withheld, with a count.

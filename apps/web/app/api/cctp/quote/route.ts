@@ -1,3 +1,6 @@
+import { kyberRoute } from '@/lib/server/kyber';
+import { PriceBusyError, lifiQuote } from '@/lib/server/lifi';
+import { refuseThinMarket } from '@/lib/server/thinMarket';
 import { NextResponse } from 'next/server';
 import {
   BASE_VERIFIED_STOCKS,
@@ -6,7 +9,7 @@ import {
   FLAGSHIP_STOCK_TICKERS,
   ROBINHOOD_VERIFIED_STOCKS,
   SOLANA_USDC_MINT,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   STELLAR_MAINNET_CCTP,
   computeCrossChainStockQuote,
   ORDER_VENUE_LABELS,
@@ -21,7 +24,7 @@ import {
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import { acquireIrisBudget } from '@/lib/server/iris';
-import { fetchRobinhoodAsset, fetchRobinhoodPrice } from '@/lib/server/robinhood';
+import { fetchRobinhoodAsset, fetchRobinhoodPrice, marketShareUsd } from '@/lib/server/robinhood';
 import { estimateAquariusXlmToUsdc } from '@parallaxtoken/stellar-sdk';
 
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -51,7 +54,7 @@ interface LiveBaseKyberQuote {
 }
 
 async function fetchLiveJupiterStock(ticker: FlagshipStockTicker): Promise<LiveJupiterStockData | null> {
-  const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
+  const spec = SOLANA_VERIFIED_STOCKS[ticker];
   const jupKey = process.env.JUPITER_API_KEY;
   const headers: Record<string, string> = jupKey ? { 'x-api-key': jupKey } : {};
 
@@ -128,7 +131,7 @@ async function fetchLiveJupiterSwapQuote(
   netUsdcAmount: number
 ): Promise<{ outShares: number; priceImpactPct: number } | null> {
   if (netUsdcAmount < 1) return null;
-  const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
+  const spec = SOLANA_VERIFIED_STOCKS[ticker];
   const jupKey = process.env.JUPITER_API_KEY;
   const headers: Record<string, string> = jupKey ? { 'x-api-key': jupKey } : {};
   const rawUsdc = Math.floor(netUsdcAmount * 1_000_000); // 6-dec Solana USDC
@@ -358,7 +361,7 @@ async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | 
  * - Zero hardcoded or synthetic stock prices.
  * - Reads live Base Mainnet stock output from KyberSwap (so wtSPYM/wtQQQM & all 9 Base tokens
  *   have exact Base share counts and safe min_shares_wad floors, even if Jupiter hiccups).
- * - Reads live verified Solana Mainnet xStocks prices & swap output from Jupiter API.
+ * - Reads live verified Solana Mainnet stock prices & swap output from Jupiter API.
  * - Reads live XLM/USD price from Pyth Hermes & Circle CCTP V2 fees from Circle Iris.
  */
 /** One live quote from the venue that would deliver: the same route the settler buys through. */
@@ -368,29 +371,42 @@ async function fetchVenueOut(
   netUsdc: number,
 ): Promise<{ outShares: number; isTradingHalt: boolean } | null> {
   const token: VenueToken | null =
-    venue === 'base' ? baseTokenFor(ticker) : venue === 'robinhood' ? robinhoodTokenFor(ticker) : bscTokenFor(ticker, venue);
+    venue === 'base' ? baseTokenFor(ticker) : venue === 'robinhood' ? robinhoodTokenFor(ticker) : bscTokenFor(ticker);
   if (!token) return null;
   const amount = Math.floor(netUsdc * 1_000_000);
   try {
     if (venue === 'base') {
-      const res = await fetch(
-        `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=${BASE_USDC_ADDRESS}&tokenOut=${token.address}&amountIn=${amount}`,
-        { signal: AbortSignal.timeout(8_000), cache: 'no-store' },
-      );
-      if (!res.ok) return null;
-      const json = (await res.json()) as { code?: number; data?: { routeSummary?: { amountOut?: string } } };
-      const out = Number(json.data?.routeSummary?.amountOut ?? 0) / 10 ** token.decimals;
-      return json.code === 0 && out > 0 ? { outShares: out, isTradingHalt: false } : null;
+      const route = await kyberRoute('base', BASE_USDC_ADDRESS, token.address, BigInt(amount)).catch((e) => {
+        if (e instanceof PriceBusyError) return null;
+        throw e;
+      });
+      const direct = route
+        ? route.amountOut
+        : (
+            await lifiQuote<{ estimate?: { toAmount?: string } }>({
+              fromChain: '8453',
+              toChain: '8453',
+              fromToken: BASE_USDC_ADDRESS,
+              toToken: token.address,
+              fromAmount: String(amount),
+              fromAddress: QUOTE_PREVIEW_EVM,
+              slippage: '0.03',
+              skipSimulation: 'true',
+            })
+          )?.estimate?.toAmount;
+      const out = Number(direct ?? 0) / 10 ** token.decimals;
+      return out > 0 ? { outShares: out, isTradingHalt: false } : null;
     }
-    const lifiKey = process.env.LIFI_API_KEY;
-    const toChain = venue === 'robinhood' ? 4663 : 56;
-    const res = await fetch(
-      `https://li.quest/v1/quote?fromChain=8453&toChain=${toChain}&fromToken=${BASE_USDC_ADDRESS}` +
-        `&toToken=${token.address}&fromAmount=${amount}&fromAddress=${QUOTE_PREVIEW_EVM}&slippage=0.03`,
-      { headers: lifiKey ? { 'x-lifi-api-key': lifiKey } : {}, signal: AbortSignal.timeout(9_000), cache: 'no-store' },
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as { estimate?: { toAmount?: string } };
+    const data = await lifiQuote<{ estimate?: { toAmount?: string } }>({
+      fromChain: '8453',
+      toChain: venue === 'robinhood' ? '4663' : '56',
+      fromToken: BASE_USDC_ADDRESS,
+      toToken: token.address,
+      fromAmount: String(amount),
+      fromAddress: QUOTE_PREVIEW_EVM,
+      slippage: '0.03',
+    });
+    if (!data) return null;
     const raw = Number(data.estimate?.toAmount ?? 0) / 10 ** token.decimals;
     if (!(raw > 0)) return null;
     if (venue !== 'robinhood') return { outShares: raw, isTradingHalt: false };
@@ -398,7 +414,8 @@ async function fetchVenueOut(
     const [asset, price] = await Promise.all([fetchRobinhoodAsset(ticker), fetchRobinhoodPrice(ticker)]);
     const multiplier = Number(asset?.currentMultiplier ?? 1);
     return multiplier > 0 ? { outShares: raw * multiplier, isTradingHalt: Boolean(price?.isTradingHalt) } : null;
-  } catch {
+  } catch (e) {
+    if (e instanceof PriceBusyError) throw e;
     return null;
   }
 }
@@ -416,7 +433,7 @@ async function venueQuoteResponse(
   const [xlmLive, irisFee] = await Promise.all([fetchLiveXlmUsd(), fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.base)]);
   if (payAsset === 'XLM' && !xlmLive) return fail(503, 'Live XLM price is unavailable. Try again shortly.');
 
-  const networkId: DestinationNetworkId = venue === 'base' || venue === 'robinhood' ? venue : 'bsc';
+  const networkId: DestinationNetworkId = venue;
   const q = computeCrossChainStockQuote({
     networkId,
     ticker,
@@ -434,8 +451,19 @@ async function venueQuoteResponse(
   }
   if (q.netUsdcBridged < 1) return fail(400, 'Enter at least $2.');
 
-  const live = await fetchVenueOut(ticker, venue, q.netUsdcBridged);
+  let live: Awaited<ReturnType<typeof fetchVenueOut>>;
+  try {
+    live = await fetchVenueOut(ticker, venue, q.netUsdcBridged);
+  } catch (e) {
+    return fail(429, e instanceof Error ? e.message : 'Live prices are unavailable. Try again shortly.');
+  }
   if (!live) return fail(503, `No route for ${ticker} on ${ORDER_VENUE_LABELS[venue]} right now.`);
+  const shareUsd = await marketShareUsd(ticker);
+  try {
+    refuseThinMarket({ ticker, venue, side: 'buy', valueIn: q.netUsdcBridged, valueOut: shareUsd ? live.outShares * shareUsd : null });
+  } catch (e) {
+    return fail(422, (e as Error).message);
+  }
 
   // Extra buffer on XLM pay so minor SDEX price movement doesn't cause a false refund.
   const floorBps = payAsset === 'XLM' ? Math.max(slippageBps, 350) : slippageBps;
@@ -484,12 +512,14 @@ export async function GET(req: Request) {
   const payAmount = Math.max(0, Number(searchParams.get('amount') || '100') || 0);
   const slippageBps = Math.min(1000, Math.max(25, Number(searchParams.get('slippageBps') || '250') || 250));
 
+  // A Solana order needs none of the other networks' prices.
+  const solanaOnly = venue === 'solana';
   const [stockLive, xlmLive, baseIrisFee, solIrisFee, baseRefQuote] = await Promise.all([
     fetchLiveJupiterStock(ticker),
     fetchLiveXlmUsd(),
     fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.base),
     fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.solana),
-    fetchLiveBaseKyberQuote(ticker, 10),
+    solanaOnly ? null : fetchLiveBaseKyberQuote(ticker, 10),
   ]);
 
   if (!stockLive && !baseRefQuote) {
@@ -549,10 +579,10 @@ export async function GET(req: Request) {
   const solQuote = quotes.find((q) => q.networkId === 'solana');
   const bscQuote = quotes.find((q) => q.networkId === 'bsc');
   const [liveBaseSwap, liveRobinhoodSwap, liveSolSwap, liveLifiBsc] = await Promise.all([
-    baseQuote ? fetchLiveBaseKyberQuote(ticker, baseQuote.netUsdcBridged) : Promise.resolve(null),
-    rhQuote ? fetchLiveLifiRobinhoodQuote(ticker, rhQuote.netUsdcBridged) : Promise.resolve(null),
+    baseQuote && !solanaOnly ? fetchLiveBaseKyberQuote(ticker, baseQuote.netUsdcBridged) : Promise.resolve(null),
+    rhQuote && !solanaOnly ? fetchLiveLifiRobinhoodQuote(ticker, rhQuote.netUsdcBridged) : Promise.resolve(null),
     solQuote ? fetchLiveJupiterSwapQuote(ticker, solQuote.netUsdcBridged) : Promise.resolve(null),
-    bscQuote ? fetchLiveLifiBscQuote(ticker, bscQuote.netUsdcBridged) : Promise.resolve(null),
+    bscQuote && !solanaOnly ? fetchLiveLifiBscQuote(ticker, bscQuote.netUsdcBridged) : Promise.resolve(null),
   ]);
 
   // Extra buffer on XLM pay so minor SDEX price movement doesn't cause false refund on Base

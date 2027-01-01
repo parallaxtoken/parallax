@@ -5,7 +5,7 @@ import {
   FLAGSHIP_STOCK_TICKERS,
   ROBINHOOD_VERIFIED_STOCKS,
   SOLANA_USDC_MINT,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   STELLAR_MAINNET_CCTP,
   type FlagshipStockTicker,
 } from '@parallax/registry';
@@ -199,7 +199,7 @@ export async function GET(req: Request) {
     }
   } else {
     const ticker = rawTicker as FlagshipStockTicker;
-    const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
+    const spec = SOLANA_VERIFIED_STOCKS[ticker];
     stockSymbol = spec.symbol;
     stockTokenAddress = spec.mint;
     const rawUnits = BigInt(Math.max(1, Math.floor(shares * 10 ** spec.decimals)));
@@ -232,7 +232,7 @@ export async function GET(req: Request) {
           const m = arr.find((x) => x.id === spec.mint) ?? arr[0];
           if (typeof m?.usdPrice === 'number' && m.usdPrice > 0) {
             usdcOutGross = shares * m.usdPrice * 0.996;
-            routeVenue = 'Jupiter Solana xStocks Indicative Reference';
+            routeVenue = 'Jupiter Solana Indicative Reference';
           }
         }
       } catch {

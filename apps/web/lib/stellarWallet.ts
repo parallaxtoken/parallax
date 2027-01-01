@@ -10,14 +10,13 @@ import {
 } from '@stellar/stellar-sdk';
 import { STELLAR_TESTNET } from '@parallax/registry';
 
-export type StellarSignerMode = 'freighter' | 'instant-testnet';
+export type StellarSignerMode = 'freighter';
 
 export interface ActiveStellarWallet {
   publicKey: string;
   mode: StellarSignerMode;
 }
 
-const STORAGE_KEY = 'parallax_instant_testnet_secret_v1';
 const TESTNET_ISSUER = 'GAUE4N72VRMLJQ6Q2UVM3WO3NG7RUUIJQP66BHGTERQG2M6W2OZAYANK';
 const MAINNET_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
 
@@ -43,114 +42,6 @@ export function getNetworkPassphrase(): string {
     : STELLAR_TESTNET.networkPassphrase;
 }
 
-/** Reads an already-created Instant Testnet Wallet from localStorage (never active on Mainnet). */
-export function loadInstantTestnetWallet(): ActiveStellarWallet | null {
-  if (typeof window === 'undefined' || isMainnetMode()) return null;
-  try {
-    const secret = window.localStorage.getItem(STORAGE_KEY);
-    if (!secret) return null;
-    const kp = Keypair.fromSecret(secret);
-    return { publicKey: kp.publicKey(), mode: 'instant-testnet' };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Creates (or loads) a real Ed25519 Stellar Testnet keypair in localStorage,
- * funds it with 10,000 XLM via Friendbot, and opens pUSDC + stock trustlines
- * so anyone can test real on-chain Stellar transactions with zero browser extension.
- */
-export async function createAndFundInstantTestnetWallet(
-  onProgress?: (msg: string) => void
-): Promise<ActiveStellarWallet> {
-  if (isMainnetMode()) {
-    throw new Error('Instant browser wallet is disabled on Mainnet. Please use Freighter.');
-  }
-
-  let secret = window.localStorage.getItem(STORAGE_KEY);
-  let kp: Keypair;
-  if (secret) {
-    kp = Keypair.fromSecret(secret);
-  } else {
-    kp = Keypair.random();
-    secret = kp.secret();
-    window.localStorage.setItem(STORAGE_KEY, secret);
-  }
-  const publicKey = kp.publicKey();
-
-  // 1. Check if account exists on Horizon; if not, fund via Friendbot (10,000 XLM)
-  onProgress?.('Funding instant Stellar Testnet wallet via Friendbot (10,000 XLM)...');
-  const acctCheck = await fetch(`${getHorizonUrl()}/accounts/${publicKey}`);
-  if (!acctCheck.ok) {
-    const fb = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(publicKey)}`);
-    if (!fb.ok) {
-      throw new Error('Stellar Friendbot failed to fund the Testnet account. Please retry.');
-    }
-  }
-
-  // 2. Ensure trustlines exist for pUSDC + Testnet stock SACs so SAC balances & swaps work seamlessly
-  onProgress?.('Opening pUSDC and Testnet stock trustlines on-chain...');
-  await ensureTestnetTrustlines(kp);
-
-  // 3. Request Testnet pUSDC faucet if configured on server (optional; XLM->pUSDC swap works even without it!)
-  try {
-    onProgress?.('Checking Testnet pUSDC faucet...');
-    await fetch('/api/testnet/faucet', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address: publicKey }),
-    });
-  } catch {
-    // Non-fatal: user still has 10,000 XLM and can swap XLM -> pUSDC directly on ParallaxRouter!
-  }
-
-  return { publicKey, mode: 'instant-testnet' };
-}
-
-async function ensureTestnetTrustlines(kp: Keypair): Promise<void> {
-  const pub = kp.publicKey();
-  const res = await fetch(`${getHorizonUrl()}/accounts/${pub}`);
-  if (!res.ok) return;
-  const data = (await res.json()) as {
-    balances?: Array<{ asset_code?: string; asset_issuer?: string }>;
-  };
-  const existing = new Set(
-    (data.balances ?? [])
-      .filter((b) => b.asset_code && b.asset_issuer)
-      .map((b) => `${b.asset_code}:${b.asset_issuer}`)
-  );
-
-  const neededCodes = ['pUSDC', 'pNVDA', 'pAAPL', 'pTSLA', 'pMSFT'].filter(
-    (code) => !existing.has(`${code}:${TESTNET_ISSUER}`)
-  );
-  if (neededCodes.length === 0) return;
-
-  const server = new rpc.Server(getRpcUrl());
-  const source = await server.getAccount(pub);
-  const builder = new TransactionBuilder(source, {
-    fee: '100000',
-    networkPassphrase: getNetworkPassphrase(),
-  });
-  for (const code of neededCodes) {
-    builder.addOperation(
-      Operation.changeTrust({ asset: new Asset(code, TESTNET_ISSUER) })
-    );
-  }
-  const tx = builder.setTimeout(60).build();
-  tx.sign(kp);
-  const sent = await server.sendTransaction(tx);
-  if (sent.status !== 'ERROR') {
-    await server.pollTransaction(sent.hash, { attempts: 15 });
-  }
-}
-
-export function clearInstantTestnetWallet(): void {
-  if (typeof window !== 'undefined') {
-    window.localStorage.removeItem(STORAGE_KEY);
-  }
-}
-
 function extractFreighterError(err: unknown, fallback: string): string {
   if (!err) return fallback;
   if (typeof err === 'string') return err;
@@ -166,7 +57,7 @@ export async function connectFreighterWallet(): Promise<ActiveStellarWallet> {
   const connected = await freighter.isConnected();
   if (!connected?.isConnected) {
     throw new Error(
-      'Freighter extension not detected. Install Freighter (freighter.app) or click "Instant Testnet Wallet" to transact immediately.'
+      'Freighter was not found. Install the Freighter browser extension, then try again.'
     );
   }
   const access = await freighter.requestAccess();
@@ -176,23 +67,11 @@ export async function connectFreighterWallet(): Promise<ActiveStellarWallet> {
   return { publicKey: access.address, mode: 'freighter' };
 }
 
-/** Signs a prepared XDR transaction using either Freighter or the Instant Testnet Browser Wallet. */
+/** Signs a prepared XDR transaction with Freighter. */
 export async function signStellarTransactionXdr(
   xdr: string,
   wallet: ActiveStellarWallet
 ): Promise<string> {
-  if (wallet.mode === 'instant-testnet') {
-    if (isMainnetMode()) {
-      throw new Error('Instant browser wallet cannot sign on Mainnet.');
-    }
-    const secret = window.localStorage.getItem(STORAGE_KEY);
-    if (!secret) throw new Error('Instant Testnet Wallet key not found in browser storage.');
-    const kp = Keypair.fromSecret(secret);
-    const tx = TransactionBuilder.fromXDR(xdr, getNetworkPassphrase());
-    tx.sign(kp);
-    return tx.toXDR();
-  }
-
   const freighter = await import('@stellar/freighter-api');
   const signed = await freighter.signTransaction(xdr, {
     networkPassphrase: getNetworkPassphrase(),
@@ -213,26 +92,13 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /**
- * Signs an off-chain SEP-53 message using Freighter (`signMessage`) or the Instant Testnet Wallet.
+ * Signs an off-chain SEP-53 message using Freighter (`signMessage`).
  * Normalizes both Freighter v3 (Buffer/Uint8Array) and v4 (base64 string) responses.
  */
 export async function signStellarMessageSep53(
   message: string,
   wallet: ActiveStellarWallet
 ): Promise<{ signatureBase64: string; signerAddress: string }> {
-  if (wallet.mode === 'instant-testnet') {
-    if (isMainnetMode()) {
-      throw new Error('Instant browser wallet cannot sign on Mainnet.');
-    }
-    const secret = window.localStorage.getItem(STORAGE_KEY);
-    if (!secret) throw new Error('Instant Testnet Wallet key not found in browser storage.');
-    const kp = Keypair.fromSecret(secret);
-    const encoded = new TextEncoder().encode(`Stellar Signed Message:\n${message}`);
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoded));
-    const sig = kp.sign(Buffer.from(digest));
-    return { signatureBase64: bytesToBase64(sig), signerAddress: kp.publicKey() };
-  }
-
   const freighter = await import('@stellar/freighter-api');
   if (typeof freighter.signMessage !== 'function') {
     throw new Error('Your Freighter version does not support SEP-53 signMessage. Please update Freighter.');

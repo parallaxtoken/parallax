@@ -1,6 +1,6 @@
 'use client';
 
-import { SOLANA_VERIFIED_XSTOCKS, type FlagshipStockTicker } from '@parallax/registry';
+import type { FlagshipStockTicker } from '@parallax/registry';
 
 interface InjectedSolanaProvider {
   isPhantom?: boolean;
@@ -60,11 +60,6 @@ export function getInjectedSolanaProvider(): InjectedSolanaProvider | null {
   return null;
 }
 
-export function getJupiterFallbackUrl(ticker: FlagshipStockTicker): string {
-  const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
-  return `https://jup.ag/swap/USDC-${spec.mint}`;
-}
-
 export async function connectSolanaWalletAddress(): Promise<string> {
   const provider = getInjectedSolanaProvider();
   if (!provider) {
@@ -76,6 +71,18 @@ export async function connectSolanaWalletAddress(): Promise<string> {
   return pub;
 }
 
+/** Has the connected Phantom or Solflare wallet sign and send a base64 transaction. */
+export async function signAndSendSolana(transactionBase64: string): Promise<string> {
+  const provider = getInjectedSolanaProvider();
+  if (!provider) throw new Error('No Solana wallet detected. Install Phantom or Solflare.');
+  const sent = await provider.request({
+    method: 'signAndSendTransaction',
+    params: { message: bytesToBase58(base64ToBytes(transactionBase64)) },
+  });
+  if (!sent?.signature) throw new Error('The Solana wallet did not return a transaction signature.');
+  return sent.signature;
+}
+
 export interface SolanaSwapResult {
   signature: string;
   solscanUrl: string;
@@ -84,7 +91,7 @@ export interface SolanaSwapResult {
 }
 
 /**
- * Executes a 1-click non-custodial Jupiter swap (USDC -> verified xStock) signed directly
+ * Executes a 1-click non-custodial Jupiter swap (USDC -> stock) signed directly
  * by the user's Phantom or Solflare wallet via standard `signAndSendTransaction` RPC.
  */
 export async function executeSolanaJupiterSwap(params: {
@@ -122,22 +129,11 @@ export async function executeSolanaJupiterSwap(params: {
     throw new Error(data.error || 'Could not build Jupiter swap transaction.');
   }
 
-  const txBytes = base64ToBytes(data.swapTransactionBase64);
-  const txBase58 = bytesToBase58(txBytes);
-
-  const sent = await provider.request({
-    method: 'signAndSendTransaction',
-    params: { message: txBase58 },
-  });
-
-  if (!sent?.signature) {
-    throw new Error('Solana wallet did not return a transaction signature.');
-  }
-
+  const signature = await signAndSendSolana(data.swapTransactionBase64);
   return {
-    signature: sent.signature,
-    solscanUrl: `https://solscan.io/tx/${sent.signature}`,
-    outputSymbol: data.outputSymbol || `${params.ticker}x`,
+    signature,
+    solscanUrl: `https://solscan.io/tx/${signature}`,
+    outputSymbol: data.outputSymbol || params.ticker,
     expectedOutTokens: Number(data.expectedOutTokens ?? 0),
   };
 }

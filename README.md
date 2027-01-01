@@ -94,10 +94,11 @@ Per the **Full Orbit** judging guidelines (*"If something is unfinished or mocke
 
 ## What Parallax Does
 
-Tokenized US equities (`NVDA`, `AAPL`, `TSLA`, `MSFT`, `GOOGL`, `AMZN`, `META`, `SPY`, `QQQ`) trade across multiple issuers (**bStocks**, **Ondo**, **xStocks**, and **Base Mainnet `*c`**) at different token units, spreads, and liquidity depths.
+Tokenized US equities (`NVDA`, `AAPL`, `TSLA`, `MSFT`, `GOOGL`, `AMZN`, `META`, `SPY`, `QQQ`) trade on **Base**, **Solana**, **Robinhood** and **Binance** (bStocks) at different token units, spreads, and liquidity depths.
 
-- **The Shelf (`/app`):** Compares tokenized equities in **real shares per dollar** using live on-chain unit multipliers and independent market feeds, with issuer color legends, clean sector filters, 7-day weighing charts, and Dark/Light mode.
-- **1-Signature Buy from Stellar (`/app/t/[ticker]`):** Connect **Freighter** on Stellar Mainnet, pay in **`USDC`** or native **`XLM`** (swapped atomically inside Soroban via Aquarius `CA6PU…CJBE` — works even on wallets with **no Circle USDC trustline**), and confirm **1 single Freighter signature** to burn USDC over Circle CCTP V2 and receive verified tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) straight in your Base Mainnet wallet — or route to Solana (`xStocks`) and BNB Chain (`bStocks`).
+- **The Shelf (`/app`):** Lists every stock and the networks it can be bought and sold on, with a filter for each network.
+- **1-Signature Buy from Stellar (`/app/t/[ticker]`):** Connect **Freighter** on Stellar Mainnet, pay in **`USDC`** or native **`XLM`** (swapped atomically inside Soroban via Aquarius `CA6PU…CJBE` — works even on wallets with **no Circle USDC trustline**), and confirm **1 single Freighter signature** to burn USDC over Circle CCTP V2 and receive verified tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) straight in your Base Mainnet wallet — or route to Solana, Robinhood Chain and BNB Chain (`bStocks`).
+- **Sell to Stellar:** Every listed stock can be sold on its own network for `USDC` or `XLM` on Stellar. Base sells in one contract call through the reverse router; Robinhood, Binance and Solana sell in one transaction that swaps the stock (KyberSwap or Jupiter) and pays the seller's Stellar wallet through NEAR Intents.
 - **Clean Swap (`/app/swap`), Parallax Agent (`/app/orbit`) & Recovery (`/app/claim`):** 1-signature cross-chain stablecoin/XLM swaps, natural-language multi-account agent payouts, and permissionless `/app/claim` settlement & recovery for any Stellar or Base CCTP burn hash.
 
 ---
@@ -126,7 +127,7 @@ flowchart LR
 Today, deep tokenized US equity liquidity lives primarily on Base Mainnet, Solana, and BNB Chain. Parallax brings real-world assets to Stellar in three deliberate stages:
 
 - **Stage 1 (Live Mainnet):** Pay `USDC` or `XLM` on Stellar Mainnet in **1 signature** → automatic delivery of real tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) directly into your Base Mainnet wallet via Soroban + Circle CCTP V2, and 1-click reverse off-ramp back to Stellar `USDC`/`XLM`.
-- **Stage 2 (Live / Expanding):** Best-share multi-chain execution across Base Mainnet, Solana xStocks, and BNB Chain bStocks.
+- **Stage 2 (Live / Expanding):** Best-share multi-chain execution across Base Mainnet, Solana, Robinhood Chain, and BNB Chain bStocks.
 - **Stage 3 (Testnet Live · Mainnet Coming Soon):** Direct ownership of **1:1 Proof-of-Reserve backed US stocks directly inside your Stellar wallet** through Soroban `ParallaxBook`, `WrapperRegistry`, and `ParallaxOracle` v2 (already deployed & verified on Stellar Testnet in [`.deployments/testnet.json`](.deployments/testnet.json)).
 
 ---

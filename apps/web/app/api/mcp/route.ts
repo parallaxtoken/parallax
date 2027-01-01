@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic';
  * addresses, numbers and order ids, so there is no server-side request forgery surface.
  */
 const TOOLS = [
-  { name: 'parallax_shelf', description: 'Every wrapper of a ticker (bStocks, Ondo, xStocks) with unit, session, route and net premium, in shares.', inputSchema: { type: 'object', properties: { ticker: { type: 'string', enum: TICKERS } }, required: ['ticker'] } },
+  { name: 'parallax_shelf', description: 'The bStocks and Robinhood tokens of a ticker with unit, session, route and net premium, in shares.', inputSchema: { type: 'object', properties: { ticker: { type: 'string', enum: TICKERS } }, required: ['ticker'] } },
   { name: 'parallax_decompose', description: 'Split one wrapper price into gross, unit and net against the equity reference.', inputSchema: { type: 'object', properties: { wrapper: { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' } }, required: ['wrapper'] } },
   { name: 'parallax_best_route', description: 'The wrapper delivering the most real shares for an amount in USD, with the plan calls an agent wallet can preview.', inputSchema: { type: 'object', properties: { ticker: { type: 'string', enum: TICKERS }, usd: { type: 'number', minimum: 1, maximum: 100000 } }, required: ['ticker', 'usd'] } },
   { name: 'parallax_verify_fill', description: 'Recompute a ParallaxBook fill from chain logs: unit at the block, shares, floor, recipient, single fill.', inputSchema: { type: 'object', properties: { orderId: { type: 'integer', minimum: 0 } }, required: ['orderId'] } },

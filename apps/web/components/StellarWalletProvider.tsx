@@ -4,11 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import {
   type ActiveStellarWallet,
   type StellarAssetHolding,
-  clearInstantTestnetWallet,
   connectFreighterWallet,
-  createAndFundInstantTestnetWallet,
   fetchStellarWalletBalances,
-  loadInstantTestnetWallet,
 } from '@/lib/stellarWallet';
 
 export interface StellarBalances {
@@ -26,7 +23,6 @@ interface StellarWalletContextValue {
   error: string | null;
   clearError: () => void;
   connectFreighter: () => Promise<void>;
-  connectInstantWallet: () => Promise<void>;
   disconnect: () => void;
   refreshBalances: (pub?: string) => Promise<void>;
 }
@@ -73,14 +69,6 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    const saved = loadInstantTestnetWallet();
-    if (saved) {
-      setWallet(saved);
-      void fetchStellarWalletBalances(saved.publicKey).then((b) =>
-        setBalances(toStellarBalances(b))
-      );
-      return;
-    }
     try {
       const savedFreighter = window.localStorage.getItem(FREIGHTER_SESSION_KEY);
       if (savedFreighter && /^G[A-Z2-7]{55}$/.test(savedFreighter)) {
@@ -118,28 +106,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const connectInstantWallet = useCallback(async () => {
-    setError(null);
-    setBusy(true);
-    setStatusMsg('Creating & funding Testnet wallet…');
-    try {
-      const w = await createAndFundInstantTestnetWallet((msg) => setStatusMsg(msg));
-      setWallet(w);
-      await fetchStellarWalletBalances(w.publicKey).then((b) =>
-        setBalances(toStellarBalances(b))
-      );
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Instant wallet setup failed.');
-    } finally {
-      setBusy(false);
-      setStatusMsg(null);
-    }
-  }, []);
-
   const disconnect = useCallback(() => {
-    if (wallet?.mode === 'instant-testnet') {
-      clearInstantTestnetWallet();
-    }
     try {
       window.localStorage.removeItem(FREIGHTER_SESSION_KEY);
     } catch {
@@ -148,7 +115,7 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
     setWallet(null);
     setBalances(EMPTY_BALANCES);
     setError(null);
-  }, [wallet?.mode]);
+  }, []);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -162,7 +129,6 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
         error,
         clearError,
         connectFreighter,
-        connectInstantWallet,
         disconnect,
         refreshBalances,
       }}

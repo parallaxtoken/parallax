@@ -66,7 +66,7 @@ export interface Plan {
 export type PlanError = { ok: false; code: 'BAD_REQUEST' | 'BOOK_NOT_DEPLOYED' | 'NO_WRAPPER' | 'DEGRADED' | 'NO_REFERENCE' | 'REFERENCE_DISAGREE'; message: string };
 
 const MASK: Record<WrapperRecord['issuer'], number> = { BSTOCKS: 1, ONDO: 2, XSTOCKS: 4 };
-const maskOf = (issuers?: WrapperRecord['issuer'][]) => (issuers && issuers.length ? issuers.reduce((m, i) => m | MASK[i], 0) : 7);
+const maskOf = (issuers?: WrapperRecord['issuer'][]) => (issuers && issuers.length ? issuers.reduce((m, i) => m | MASK[i], 0) : MASK.BSTOCKS);
 const bps = (n: number) => BigInt(Math.max(0, Math.min(10_000, Math.round(n)))) * (WAD / 10_000n);
 
 function validAddr(a: string): a is Address {

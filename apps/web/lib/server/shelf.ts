@@ -111,7 +111,7 @@ export interface ShelfView {
   referenceUsdPerShare: string | null;
   referenceNote: string;
   independent: IndependentView;
-  /** The Ondo equity feed value when the ticker has one, before any second-opinion fallback. */
+  /** The issuer equity feed value when the ticker has one, before any second-opinion fallback. */
   issuerReferenceUsdPerShare: string | null;
   wrappers: WrapperView[];
   /** registry index of the wrapper that delivers the most shares for the quote size, if any is not broken */
@@ -179,8 +179,8 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
     if (ondoDyn && 'stockPrice' in ondoDyn && ondoDyn.stockPrice) {
       referenceUsdPerShare = wadFromDecimal(ondoDyn.stockPrice);
       referenceNote = referenceIsLive(session)
-        ? 'Equity reference from the Ondo equity feed, live.'
-        : `Equity reference from the Ondo equity feed. New York is closed; it is ${Math.round(session.referenceAgeSec / 3600)}h old.`;
+        ? 'Equity reference from the issuer feed, live.'
+        : `Equity reference from the issuer feed. New York is closed; it is ${Math.round(session.referenceAgeSec / 3600)}h old.`;
     } else if (ondoDyn && 'kind' in ondoDyn) {
       degraded = degraded ?? ondoDyn;
       referenceNote = 'The reference could not be read: the data source is unreachable.';
@@ -194,7 +194,7 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
     if (verdict.status === 'AGREE' && src) {
       referenceNote += ` Cross-checked against the ${src}: ${verdict.disagreeBps} bps apart.`;
     } else if (verdict.status === 'DISAGREE' && src) {
-      referenceNote = `The Ondo equity feed and the ${src} disagree by ${verdict.disagreeBps} bps (limit ${REFERENCE_MAX_BPS}). Parallax will not plan against either.`;
+      referenceNote = `The issuer feed and the ${src} disagree by ${verdict.disagreeBps} bps (limit ${REFERENCE_MAX_BPS}). Parallax will not plan against either.`;
     } else if (verdict.status === 'SINGLE_SOURCE' && src && issuerRef === null && ind.ok) {
       referenceUsdPerShare = ind.usdPerShare;
       referenceNote = `No issuer reference exists for this ticker. Equity reference from the ${src}, ${ind.intraday?.at ?? ind.asOf}.`;
@@ -208,6 +208,7 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
     const views: WrapperView[] = [];
     await Promise.all(
       ws.map(async (w, i) => {
+        if (w.issuer !== 'BSTOCKS') return; // the app trades only bStocks on BNB Chain
         const dyn = dyns[i];
         let unit: bigint | null = null;
         let paused: boolean | null = null;
@@ -222,7 +223,7 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
         const apiMult = dyn && 'sharesMultiplier' in dyn ? dyn.sharesMultiplier : null;
         const apiPrice = dyn && 'tokenPrice' in dyn ? dyn.tokenPrice : null;
         let apiMatches: boolean | null = null;
-        if (apiMult && unit !== null && w.issuer !== 'XSTOCKS') apiMatches = Math.abs(Number(wadFromDecimal(apiMult) - unit)) < 1e3;
+        if (apiMult && unit !== null) apiMatches = Math.abs(Number(wadFromDecimal(apiMult) - unit)) < 1e3;
 
         let quote: WrapperView['quote'] = null;
         let quoteNote: string | null = null;
@@ -241,7 +242,7 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
               brokenQuote: net !== null && (net < 0n ? -net : net) > BROKEN_QUOTE_THRESHOLD,
             };
           } else {
-            quoteNote = w.issuer === 'ONDO' ? 'Ondo names fill by owner-signed RFQ through the aggregator; no direct pool has depth.' : 'No direct pool route.';
+            quoteNote = 'No direct pool route.';
           }
         }
         let depth: DepthView | null = null;

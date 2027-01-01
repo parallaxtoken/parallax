@@ -1,8 +1,10 @@
-import type { Address, Hex } from 'viem';
+import { numberToHex, type Address, type Hex } from 'viem';
 
 export interface Eip5792Call {
   to: Address;
   data: Hex;
+  /** Native coin to send, in wei, as a decimal string. */
+  value?: string;
 }
 
 export interface Eip5792BatchResult {
@@ -101,7 +103,11 @@ export async function sendEip5792AtomicBatch(params: {
   }
 
   const client = walletClient as Eip1193WalletClient;
-  const formattedCalls = calls.map((c) => ({ to: c.to, data: c.data }));
+  const formattedCalls = calls.map((c) => ({
+    to: c.to,
+    data: c.data,
+    ...(BigInt(c.value ?? 0) > 0n ? { value: numberToHex(BigInt(c.value!)) } : {}),
+  }));
 
   // Try EIP-5792 v2.0.0 (MetaMask EIP-7702 / modern smart accounts) first, then v1.0 fallback.
   const payloads: Array<Record<string, unknown>> = [
@@ -116,7 +122,7 @@ export async function sendEip5792AtomicBatch(params: {
       version: '1.0',
       from,
       chainId: chainIdHex,
-      calls: formattedCalls.map((c) => ({ ...c, value: '0x0' })),
+      calls: formattedCalls.map((c) => ({ value: '0x0', ...c })),
     },
   ];
 

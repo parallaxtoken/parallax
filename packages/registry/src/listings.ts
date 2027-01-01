@@ -1,11 +1,11 @@
 /**
- * Every stock a buyer can order from Stellar, and where each one is delivered.
+ * Every stock that can be traded from Stellar, and the network each one settles on.
  * Base and Robinhood tokens come from listings.generated.json (scripts/gen-listings.py);
- * bStocks, Ondo and xStocks are the BNB Chain wrappers in the registry.
+ * Binance uses the bStocks tokens in the registry.
  */
 import generated from './wrappers.generated.json';
 import listed from './listings.generated.json';
-import { BASE_VERIFIED_STOCKS, SOLANA_VERIFIED_XSTOCKS } from './cctp';
+import { BASE_VERIFIED_STOCKS, SOLANA_VERIFIED_STOCKS } from './cctp';
 import { ROBINHOOD_VERIFIED_STOCKS } from './robinhood';
 
 export interface VenueToken {
@@ -15,24 +15,29 @@ export interface VenueToken {
   decimals: number;
 }
 
-export type BscIssuer = 'BSTOCKS' | 'ONDO' | 'XSTOCKS';
-export type OrderVenue = 'base' | 'robinhood' | 'solana' | BscIssuer;
+export interface SolanaVenueToken {
+  symbol: string;
+  mint: string;
+  decimals: number;
+}
+
+export type OrderVenue = 'base' | 'solana' | 'robinhood' | 'bsc';
+
+/** In the order they are shown. */
+export const ORDER_VENUES: readonly OrderVenue[] = ['base', 'solana', 'robinhood', 'bsc'];
 
 export const ORDER_VENUE_LABELS: Record<OrderVenue, string> = {
   base: 'Base',
-  BSTOCKS: 'bStocks',
-  ONDO: 'Ondo',
-  XSTOCKS: 'xStocks',
-  robinhood: 'Robinhood',
   solana: 'Solana',
+  robinhood: 'Robinhood',
+  bsc: 'Binance',
 };
 
 const LISTINGS = listed.listings as unknown as Record<string, { base?: VenueToken; robinhood?: VenueToken }>;
 const NO_ROUTE = new Set<string>(listed.bscNoRoute);
-const BSC_WRAPPERS = generated.wrappers as unknown as Array<{ ticker: string; issuer: BscIssuer; symbol: string; token: `0x${string}`; decimals: number }>;
-
-/** Registry stocks first (in registry order), then stocks only Base or Robinhood offers. */
-export const ORDERABLE_TICKERS: string[] = Array.from(new Set([...BSC_WRAPPERS.map((w) => w.ticker), ...Object.keys(LISTINGS)]));
+const BSTOCKS = (
+  generated.wrappers as unknown as Array<{ ticker: string; issuer: string; symbol: string; token: `0x${string}`; decimals: number }>
+).filter((w) => w.issuer === 'BSTOCKS');
 
 const pick = <T>(map: Record<string, T>, key: string): T | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
 
@@ -46,35 +51,42 @@ export function robinhoodTokenFor(ticker: string): VenueToken | null {
   return pick<VenueToken>(ROBINHOOD_VERIFIED_STOCKS, t) ?? pick(LISTINGS, t)?.robinhood ?? null;
 }
 
-export function bscTokenFor(ticker: string, issuer: BscIssuer): VenueToken | null {
+export function bscTokenFor(ticker: string): VenueToken | null {
   const t = ticker.toUpperCase();
-  if (NO_ROUTE.has(`${t}:${issuer}`)) return null;
-  const w = BSC_WRAPPERS.find((x) => x.ticker === t && x.issuer === issuer);
+  if (NO_ROUTE.has(t)) return null;
+  const w = BSTOCKS.find((x) => x.ticker === t);
   return w ? { symbol: w.symbol, name: w.symbol, address: w.token, decimals: w.decimals } : null;
 }
 
-export function venuesFor(ticker: string): OrderVenue[] {
-  const venues: OrderVenue[] = [];
-  if (baseTokenFor(ticker)) venues.push('base');
-  for (const issuer of ['BSTOCKS', 'ONDO', 'XSTOCKS'] as const) if (bscTokenFor(ticker, issuer)) venues.push(issuer);
-  if (robinhoodTokenFor(ticker)) venues.push('robinhood');
-  if (Object.hasOwn(SOLANA_VERIFIED_XSTOCKS, ticker.toUpperCase())) venues.push('solana');
-  return venues;
+export function solanaTokenFor(ticker: string): SolanaVenueToken | null {
+  return pick<SolanaVenueToken>(SOLANA_VERIFIED_STOCKS, ticker.toUpperCase()) ?? null;
 }
+
+const TOKEN_FOR: Record<OrderVenue, (ticker: string) => unknown> = {
+  base: baseTokenFor,
+  solana: solanaTokenFor,
+  robinhood: robinhoodTokenFor,
+  bsc: bscTokenFor,
+};
+
+export function venuesFor(ticker: string): OrderVenue[] {
+  return ORDER_VENUES.filter((v) => TOKEN_FOR[v](ticker) !== null);
+}
+
+/** Registry stocks first (in registry order), then stocks only Base or Robinhood offers. */
+export const ORDERABLE_TICKERS: string[] = Array.from(
+  new Set([...BSTOCKS.map((w) => w.ticker), ...Object.keys(LISTINGS)]),
+).filter((t) => venuesFor(t).length > 0);
 
 /**
  * The name written into the Stellar order. A Soroban symbol allows only letters, digits and `_`,
- * so `BRK.B` is written `BRK_B`, and an issuer other than bStocks is added as `__ONDO` / `__XSTOCKS`.
+ * so `BRK.B` is written `BRK_B`.
  */
-export function orderSymbol(ticker: string, venue: OrderVenue): string {
-  const base = ticker.toUpperCase().replaceAll('.', '_');
-  return venue === 'ONDO' || venue === 'XSTOCKS' ? `${base}__${venue}` : base;
+export function orderSymbol(ticker: string): string {
+  return ticker.toUpperCase().replaceAll('.', '_');
 }
 
-export function parseOrderSymbol(symbol: string): { ticker: string; bscIssuer: BscIssuer } | null {
-  const match = /^([A-Z0-9]+(?:_[A-Z0-9]+)?)(?:__(ONDO|XSTOCKS))?$/.exec(symbol.toUpperCase());
-  if (!match) return null;
-  const ticker = match[1]!.replaceAll('_', '.');
-  if (!ORDERABLE_TICKERS.includes(ticker)) return null;
-  return { ticker, bscIssuer: (match[2] as BscIssuer | undefined) ?? 'BSTOCKS' };
+export function parseOrderSymbol(symbol: string): string | null {
+  const ticker = symbol.toUpperCase().replaceAll('_', '.');
+  return ORDERABLE_TICKERS.includes(ticker) ? ticker : null;
 }

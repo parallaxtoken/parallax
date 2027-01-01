@@ -1,16 +1,15 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useAccount, useConnect } from 'wagmi';
+import { useSearchParams } from 'next/navigation';
+import { useAccount } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import {
   ArrowRight,
   CheckCircle2,
   ExternalLink,
-  KeyRound,
   Loader2,
   RefreshCw,
-  Sparkles,
   AlertTriangle,
   Wallet,
 } from 'lucide-react';
@@ -19,11 +18,11 @@ import {
   STELLAR_MAINNET,
   STELLAR_TESTNET,
   orderSymbol,
+  ORDER_VENUE_LABELS,
   type OrderVenue,
   encodeEvmRecipient32,
   encodeSolanaRecipient32,
   type CrossChainQuoteBreakdown,
-  type DestinationNetworkId,
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import {
@@ -40,31 +39,21 @@ import {
   signStellarTransactionXdr,
 } from '@/lib/stellarWallet';
 import { buildDeliveryIntentMessage } from '@/lib/deliveryIntent';
-import type { VenueListing } from '@/lib/server/venuePrices';
+import type { VenueListing } from '@/lib/server/venueListings';
 import { useStellarWallet } from './StellarWalletProvider';
 import { explainSorobanError } from '@/lib/errors';
-import { NetworkSelect, type NetworkLogoId, type NetworkOption } from './NetworkSelect';
+import { VenueSelect } from './VenueSelect';
 import {
   connectSolanaWalletAddress,
   executeSolanaJupiterSwap,
   type SolanaSwapResult,
 } from '@/lib/solanaSwap';
 
-const networkOf = (venue: OrderVenue): Exclude<DestinationNetworkId, 'stellar' | 'xlayer'> =>
-  venue === 'base' || venue === 'robinhood' || venue === 'solana' ? venue : 'bsc';
-
-const NETWORK_NAMES: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
-  solana: 'Solana',
-  bsc: 'Binance (BSC)',
-  base: 'Base',
-  robinhood: 'Robinhood',
-};
-
-const RECIPIENT_LABELS: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
-  solana: 'Solana wallet address',
-  bsc: 'BNB Chain wallet',
-  base: 'Base wallet address',
+const RECIPIENT_LABELS: Record<OrderVenue, string> = {
+  base: 'Base wallet',
+  solana: 'Solana wallet',
   robinhood: 'Robinhood Chain wallet',
+  bsc: 'BNB Chain wallet',
 };
 
 function cleanAssetCode(code: string): string {
@@ -147,11 +136,22 @@ interface SettlerReadiness {
   baseSettlerAddress: string | null;
   baseAutoSettleReady: boolean;
   solanaSettlerAddress: string | null;
+  solanaSettlerUsdcAccount: string | null;
   solanaAutoSettleReady: boolean;
 }
 
-export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker: string; venues: VenueListing[] }) {
-  const ticker = embeddedTicker.toUpperCase();
+export function CrossChainBuyClient({
+  ticker,
+  venues,
+  venue,
+  onVenueChange,
+}: {
+  ticker: string;
+  venues: VenueListing[];
+  venue: VenueListing;
+  onVenueChange: (id: OrderVenue) => void;
+}) {
+  const params = useSearchParams();
 
   const {
     wallet,
@@ -161,19 +161,17 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
     error: walletError,
     clearError: clearWalletError,
     connectFreighter,
-    connectInstantWallet,
     disconnect,
     refreshBalances,
   } = useStellarWallet();
 
-  const [venueId, setVenueId] = useState<OrderVenue>(venues[0]!.id);
-  const venue = venues.find((v) => v.id === venueId) ?? venues[0]!;
-  const networkId = networkOf(venue.id);
-  const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>('USDC');
-  const [amountStr, setAmountStr] = useState('100');
+  const networkId = venue.id;
+  // A link can fill in the order: ?pay=XLM&amount=25&recipient=0x…
+  const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>(params.get('pay')?.toUpperCase() === 'XLM' ? 'XLM' : 'USDC');
+  const [amountStr, setAmountStr] = useState(Number(params.get('amount')) > 0 ? params.get('amount')! : '100');
   const [minSharesStr, setMinSharesStr] = useState('');
   const [minSharesEdited, setMinSharesEdited] = useState(false);
-  const [recipient, setRecipient] = useState('');
+  const [recipient, setRecipient] = useState(params.get('recipient') ?? '');
   const [recipientCheck, setRecipientCheck] = useState<RecipientCheck | null>(null);
   const [checkingRecipient, setCheckingRecipient] = useState(false);
 
@@ -192,20 +190,18 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
   const [solSwapError, setSolSwapError] = useState<string | null>(null);
   const [solSwapResult, setSolSwapResult] = useState<SolanaSwapResult | null>(null);
 
-  // One-click Passkey Smart Wallet / Base EVM auto-fill (removes 2-wallet friction for Stellar-only users)
   const { address: connectedEvmAddress } = useAccount();
-  const { connectors: evmConnectors, connectAsync: connectEvmAsync, isPending: evmConnecting } = useConnect();
   const { openConnectModal } = useConnectModal();
-  const [awaitingPasskeyFill, setAwaitingPasskeyFill] = useState(false);
+  const [awaitingWallet, setAwaitingWallet] = useState(false);
 
+  // A connected wallet fills in the address, unless the buyer already typed one.
   useEffect(() => {
-    if (connectedEvmAddress && (networkId === 'base' || networkId === 'bsc' || networkId === 'robinhood')) {
-      if (awaitingPasskeyFill || !recipient.trim()) {
-        setRecipient(connectedEvmAddress);
-        setAwaitingPasskeyFill(false);
-      }
+    if (!connectedEvmAddress || networkId === 'solana') return;
+    if (awaitingWallet || !recipient.trim()) {
+      setRecipient(connectedEvmAddress);
+      setAwaitingWallet(false);
     }
-  }, [connectedEvmAddress, awaitingPasskeyFill, networkId, recipient]);
+  }, [connectedEvmAddress, awaitingWallet, networkId, recipient]);
 
   useEffect(() => {
     fetch('/api/region', { cache: 'no-store' })
@@ -216,29 +212,12 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
       .catch(() => {});
   }, []);
 
-  async function handleConnectPasskeyBaseWallet() {
+  function fillEvmAddress() {
     if (connectedEvmAddress) {
       setRecipient(connectedEvmAddress);
       return;
     }
-    const smartWalletConnector = evmConnectors.find((c) =>
-      /coinbase/i.test(c.id) || /coinbase/i.test(c.name)
-    );
-    if (smartWalletConnector) {
-      setAwaitingPasskeyFill(true);
-      try {
-        const res = await connectEvmAsync({ connector: smartWalletConnector });
-        const addr = res?.accounts?.[0];
-        if (addr) {
-          setRecipient(addr);
-          setAwaitingPasskeyFill(false);
-        }
-        return;
-      } catch {
-        setAwaitingPasskeyFill(false);
-      }
-    }
-    setAwaitingPasskeyFill(true);
+    setAwaitingWallet(true);
     openConnectModal?.();
   }
 
@@ -251,22 +230,6 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
       })
       .catch(() => {});
   }, []);
-
-  // Preselect from the link that opened the page: ?venue=ONDO, or the older ?chain=base.
-  useEffect(() => {
-    const sp = new URLSearchParams(window.location.search);
-    const wanted = sp.get('venue')?.toLowerCase();
-    const chain = sp.get('chain')?.toLowerCase();
-    const match =
-      venues.find((v) => v.id.toLowerCase() === wanted) ?? venues.find((v) => networkOf(v.id) === chain);
-    if (match) setVenueId(match.id);
-    const pay = sp.get('pay')?.toUpperCase();
-    if (pay === 'USDC' || pay === 'XLM') setPayAsset(pay);
-    const amt = sp.get('amount');
-    if (amt && Number(amt) > 0) setAmountStr(amt);
-    const rec = sp.get('recipient');
-    if (rec) setRecipient(rec);
-  }, [venues]);
 
   useEffect(() => {
     setRecipientCheck(null);
@@ -298,13 +261,13 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
     setQuoteLoading(true);
     const timer = setTimeout(() => {
       fetch(
-        `/api/cctp/quote?ticker=${encodeURIComponent(ticker)}&venue=${venueId}&payAsset=${payAsset}&amount=${encodeURIComponent(String(amt))}`,
+        `/api/cctp/quote?ticker=${encodeURIComponent(ticker)}&venue=${networkId}&payAsset=${payAsset}&amount=${encodeURIComponent(String(amt))}`,
         { cache: 'no-store' }
       )
         .then((r) => r.json())
         .then((d: QuoteApiResponse & { error?: string }) => {
           if (cancelled) return;
-          if (d.ok) setQuoteData({ ...d, venue: venueId });
+          if (d.ok) setQuoteData({ ...d, venue: networkId });
           else setQuoteError(d.error ?? 'No live price right now.');
         })
         .catch(() => {
@@ -318,7 +281,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ticker, venueId, payAsset, amountStr]);
+  }, [ticker, networkId, payAsset, amountStr]);
 
   const parsedAmount = Number(amountStr);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
@@ -326,7 +289,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
   // Only a quote for exactly what is on screen counts: no estimate is ever signed against.
   const activeQuote =
     quoteData &&
-    quoteData.venue === venueId &&
+    quoteData.venue === networkId &&
     quoteData.ticker === ticker &&
     quoteData.payAsset === payAsset &&
     Math.abs(quoteData.payAmount - validAmount) < 1e-6
@@ -334,17 +297,12 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
       : null;
   const activeSpec = DESTINATION_NETWORKS[networkId];
 
-  // On Solana, require verified stock ATA before auto-settle so first-time buyers never strand USDC.
   const useAutoStockSettle =
     isMainnetMode() &&
     ((networkId === 'bsc' || networkId === 'base' || networkId === 'robinhood')
       ? Boolean(settlerInfo?.baseAutoSettleReady && settlerInfo?.baseSettlerAddress)
       : networkId === 'solana'
-        ? Boolean(
-            settlerInfo?.solanaAutoSettleReady &&
-              settlerInfo?.solanaSettlerAddress &&
-              recipientCheck?.hasStockAccount === 'exists'
-          )
+        ? Boolean(settlerInfo?.solanaAutoSettleReady && settlerInfo?.solanaSettlerUsdcAccount)
         : false);
 
   const robinhoodGeoBlocked =
@@ -521,7 +479,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
       return;
     }
 
-    const orderName = orderSymbol(ticker, venue.id);
+    const orderName = orderSymbol(ticker);
     const mainnet = isMainnetMode();
     const rpcUrl = getRpcUrl();
     const networkPassphrase = getNetworkPassphrase();
@@ -556,7 +514,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
         let deliveryRecipient32: Uint8Array;
         if (activeSpec.addressKind === 'solana') {
           if (useAutoStockSettle) {
-            mintRecipient32 = encodeSolanaRecipient32(settlerInfo!.solanaSettlerAddress!);
+            mintRecipient32 = encodeSolanaRecipient32(settlerInfo!.solanaSettlerUsdcAccount!);
             deliveryRecipient32 = encodeSolanaRecipient32(recipient.trim());
           } else {
             const directSolanaRecipient = encodeSolanaRecipient32(
@@ -607,7 +565,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
             const minUsd = networkId === 'solana' ? '1.70' : '1.00';
             const estMinUsd = (Number(minUsdcOutStroops) / 1e7).toFixed(2);
             throw new Error(
-              `Minimum output after 2% slippage is $${minUsd} USDC for ${NETWORK_NAMES[networkId]} (estimated min: $${estMinUsd} USDC). Increase your XLM amount.`
+              `Minimum output after 2% slippage is $${minUsd} USDC for ${ORDER_VENUE_LABELS[networkId]} (estimated min: $${estMinUsd} USDC). Increase your XLM amount.`
             );
           }
 
@@ -615,7 +573,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
           setTxStep(
             useAutoStockSettle
               ? `Confirm in Freighter → Swapping XLM & buying ${ticker}…`
-              : `Confirm in Freighter → Swapping XLM & bridging USDC to ${NETWORK_NAMES[networkId]}…`
+              : `Confirm in Freighter → Swapping XLM & bridging USDC to ${ORDER_VENUE_LABELS[networkId]}…`
           );
           preparedBurn = await cctpClient.prepareBuyStockCrossChainWithXlmTx({
             user: wallet.publicKey,
@@ -647,7 +605,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
           setTxStep(
             useAutoStockSettle
               ? `Confirm in Freighter → Auto-delivering ${ticker}…`
-              : `Confirm in Freighter → Bridging USDC to ${NETWORK_NAMES[networkId]}…`
+              : `Confirm in Freighter → Bridging USDC to ${ORDER_VENUE_LABELS[networkId]}…`
           );
           preparedBurn = await cctpClient.prepareBuyStockCrossChainV2Tx({
             user: wallet.publicKey,
@@ -741,14 +699,14 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
         const latestLedger = (await cctpClient.server.getLatestLedger()).sequence;
         const recipientBytes = useAutoStockSettle
           ? networkId === 'solana'
-            ? encodeSolanaRecipient32(settlerInfo!.solanaSettlerAddress!)
+            ? encodeSolanaRecipient32(settlerInfo!.solanaSettlerUsdcAccount!)
             : encodeEvmRecipient32(settlerInfo!.baseSettlerAddress!)
           : userRecipientBytes;
 
         setTxStep(
           useAutoStockSettle
             ? `2/2 · Confirm USDC burn in Freighter → Auto-delivering ${ticker}…`
-            : `Burning USDC on Stellar → ${NETWORK_NAMES[networkId]}…`
+            : `Burning USDC on Stellar → ${ORDER_VENUE_LABELS[networkId]}…`
         );
         preparedBurn = await cctpClient.prepareBuyStockCrossChainTx({
           user: wallet.publicKey,
@@ -834,7 +792,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
       });
       setSolSwapResult(res);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Jupiter swap failed.';
+      const msg = e instanceof Error ? e.message : 'The swap did not go through.';
       if (msg === 'NO_WALLET') {
         setSolSwapError('No Solana browser wallet detected (Phantom/Solflare). Install one, then try again.');
       } else {
@@ -849,7 +807,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
     <div className={'mt-4 space-y-4'}>
       {/* Stellar Wallet Bar */}
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 empty:hidden">
           {wallet ? (
             <>
               <span className="flex-1 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
@@ -872,22 +830,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
                 Disconnect
               </button>
             </>
-          ) : (
-            !isMainnetMode() && (
-              <button
-                type="button"
-                disabled={walletBusy}
-                onClick={() => {
-                  clearWalletError();
-                  void connectInstantWallet();
-                }}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink hover:border-net disabled:opacity-50"
-              >
-                {walletBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                <span>{walletBusy ? 'Setting up…' : 'Instant Wallet'}</span>
-              </button>
-            )
-          )}
+          ) : null}
         </div>
 
         {walletBusy && walletStatusMsg && (
@@ -911,20 +854,16 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
         )}
       </div>
 
-      <NetworkSelect<OrderVenue>
-        label="Issuer"
+      <VenueSelect
+        venues={venues}
         value={venue.id}
         onChange={(id) => {
           setMinSharesEdited(false);
           setMinSharesStr('');
-          setVenueId(id);
+          // Solana addresses and 0x addresses never fit each other's networks.
+          if ((id === 'solana') !== (networkId === 'solana')) setRecipient('');
+          onVenueChange(id);
         }}
-        options={venues.map((v): NetworkOption<OrderVenue> => ({
-          id: v.id,
-          logo: networkOf(v.id),
-          name: v.label,
-          rightPrimary: v.priceUsd === null ? undefined : `$${v.priceUsd.toFixed(2)}`,
-        }))}
       />
 
       {/* Destination Wallet */}
@@ -933,32 +872,18 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
           <label className="block text-xs font-semibold uppercase tracking-wider text-graphite">
             {RECIPIENT_LABELS[networkId]}
           </label>
-          {networkId === 'solana' ? (
-            <button
-              type="button"
-              onClick={() => void handleFillPhantomAddress()}
-              className="shrink-0 whitespace-nowrap text-[11px] font-semibold text-net hover:underline"
-            >
-              Connect Phantom
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={evmConnecting}
-              onClick={() => void handleConnectPasskeyBaseWallet()}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-net hover:underline disabled:opacity-50"
-              title="Create or connect a Coinbase Passkey Smart Wallet (no browser extension or seed phrase) — also enables 1-click EIP-5792 atomic Sell."
-            >
-              <KeyRound className="size-3" />
-              <span>
-                {evmConnecting
-                  ? 'Opening Passkey…'
-                  : connectedEvmAddress
-                    ? `Use ${connectedEvmAddress.slice(0, 6)}…${connectedEvmAddress.slice(-4)}`
-                    : 'Passkey Smart Wallet'}
-              </span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => (networkId === 'solana' ? void handleFillPhantomAddress() : fillEvmAddress())}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-net hover:underline"
+          >
+            <Wallet className="size-3" />
+            <span>
+              {networkId !== 'solana' && connectedEvmAddress
+                ? `Use ${connectedEvmAddress.slice(0, 6)}…${connectedEvmAddress.slice(-4)}`
+                : 'Connect wallet'}
+            </span>
+          </button>
         </div>
         <input
           type="text"
@@ -1026,7 +951,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
 
       <div>
         <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
-          Min {venue.symbol} Shares
+          Fewest shares you will accept
         </label>
         <input
           type="number"
@@ -1041,32 +966,23 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
         />
       </div>
 
-      {/* Live Quote Summary (instant 0ms update + live refresh indicator) */}
+      {/* Live quote */}
       <div className="rounded-xl border border-rule bg-paper p-3 space-y-1.5 text-xs">
         <div className="flex items-center justify-between">
-          <span className="text-graphite">You pay</span>
-          <span className="num font-mono font-medium text-ink">
-            {validAmount > 0 ? `${validAmount} ${payAsset}` : '–'}
-            {activeQuote ? ` (≈ $${activeQuote.usdcEquivalent.toFixed(2)})` : ''}
-          </span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-graphite">
-            {venue.symbol} price
-          </span>
+          <span className="text-graphite">{ticker} price</span>
           <span className="num font-mono text-ink">
             {activeQuote ? `$${activeQuote.referenceSharePriceUsd.toFixed(2)}` : quoteLoading ? 'Loading…' : '–'}
           </span>
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-graphite">Fees (Circle + Protocol)</span>
+          <span className="text-graphite">Fees</span>
           <span className="num font-mono text-ink">
             {activeQuote ? `$${(activeQuote.forwardFeeUsd + activeQuote.wrapperFeeUsd).toFixed(4)}` : '–'}
           </span>
         </div>
         <div className="flex items-center justify-between border-t border-rule pt-1.5 font-semibold text-net">
           <span className="inline-flex items-center gap-1.5">
-            Est. {venue.symbol} Shares
+            Estimated shares
             {quoteLoading && <Loader2 className="size-3 animate-spin text-graphite" />}
           </span>
           <span className="num font-mono">
@@ -1159,7 +1075,7 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
                   ? `Unavailable in ${regionInfo?.country ?? 'your region'}`
                   : isMainnetMode() && networkId === 'solana' && !useAutoStockSettle
                     ? 'Send USDC to Solana'
-                    : `Buy ${venue.symbol}`}
+                    : `Buy ${ticker}`}
               </span>
               <ArrowRight className="size-4" />
             </>
@@ -1167,11 +1083,11 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
         </button>
       )}
 
-      {networkId === 'solana' && (
+      {networkId === 'solana' && !useAutoStockSettle && (
         <div className="rounded-xl border border-rule bg-paper p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-graphite">
-              Solana Swap (Jupiter)
+              Then swap the USDC
             </span>
           </div>
           <button
@@ -1183,11 +1099,11 @@ export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker
             {solSwapBusy ? (
               <>
                 <Loader2 className="size-3.5 animate-spin" />
-                <span>Building &amp; signing Jupiter swap…</span>
+                <span>Confirm in your Solana wallet…</span>
               </>
             ) : (
               <span>
-                Swap {activeQuote ? `$${(activeQuote.netUsdcBridged * 0.995).toFixed(2)}` : ''} USDC → {ticker}x in Solana Wallet
+                Swap {activeQuote ? `$${(activeQuote.netUsdcBridged * 0.995).toFixed(2)}` : ''} USDC for {ticker}
               </span>
             )}
           </button>

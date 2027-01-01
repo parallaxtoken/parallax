@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { parseAbi } from 'viem';
 import { WRAPPERS, makeClient, readUnit } from '@parallax/registry';
-import { shares, sharesFor, sharesPerToken, tokens } from '@parallax/kernel';
+import { sharesFor, sharesPerToken, tokens } from '@parallax/kernel';
 import { SignedClient } from '@parallax/binance';
 
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -9,6 +9,7 @@ export const maxDuration = 30;
 export const dynamic = 'force-dynamic';
 
 const chain = makeClient(process.env.BSC_RPC_URL);
+const BSTOCKS = WRAPPERS.filter((w) => w.issuer === 'BSTOCKS');
 const erc20 = parseAbi(['function balanceOf(address) view returns (uint256)']);
 const key = process.env.BINANCE_WEB3_API_KEY, secret = process.env.BINANCE_WEB3_SECRET_KEY;
 const signed = key && secret ? new SignedClient({ apiKey: key, secretKey: secret, origin: process.env.BINANCE_WEB3_ORIGIN }) : null;
@@ -57,14 +58,14 @@ export async function GET(req: Request) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(owner)) return NextResponse.json({ error: 'owner must be an address' }, { status: 400 });
   try {
     const balances = await Promise.all(
-      WRAPPERS.map((w) => chain.readContract({ address: w.token, abi: erc20, functionName: 'balanceOf', args: [owner as `0x${string}`] }).then((b) => ({ w, b }))),
+      BSTOCKS.map((w) => chain.readContract({ address: w.token, abi: erc20, functionName: 'balanceOf', args: [owner as `0x${string}`] }).then((b) => ({ w, b }))),
     );
     const held = balances.filter((x) => x.b > 0n);
     const rows = await Promise.all(
       held.map(async ({ w, b }) => {
         try {
           const u = await readUnit(chain, w);
-          const sh = w.issuer === 'XSTOCKS' ? shares(b) : sharesFor(tokens(b), sharesPerToken(u.unit));
+          const sh = sharesFor(tokens(b), sharesPerToken(u.unit));
           const pnl = await pnlFor(owner, w.token, u.unit, b).catch(() => null);
           return { ticker: w.ticker, symbol: w.symbol, issuer: w.issuer, token: w.token, tokensWad: b.toString(), unitWad: u.unit.toString(), sharesWad: sh.toString(), paused: u.paused, error: null as string | null, pnl };
         } catch (e) {
@@ -79,7 +80,7 @@ export async function GET(req: Request) {
       t.sharesWad = (BigInt(t.sharesWad) + BigInt(r.sharesWad)).toString();
       t.wrappers++;
     }
-    return NextResponse.json({ owner, rows, byTicker, scanned: WRAPPERS.length });
+    return NextResponse.json({ owner, rows, byTicker, scanned: BSTOCKS.length });
   } catch (e) {
     return NextResponse.json({ error: 'UNREACHABLE', message: e instanceof Error ? e.message : 'chain read failed' }, { status: 502 });
   }

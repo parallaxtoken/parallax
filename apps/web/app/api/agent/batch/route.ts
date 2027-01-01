@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   BASE_VERIFIED_STOCKS,
   FLAGSHIP_STOCK_TICKERS,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   STELLAR_TESTNET,
   encodeEvmRecipient32,
   encodeSolanaRecipient32,
@@ -199,7 +199,7 @@ export async function POST(req: Request) {
         isStock && chain === 'base'
           ? BASE_VERIFIED_STOCKS[ticker as FlagshipStockTicker].symbol
           : isStock && chain === 'solana'
-            ? SOLANA_VERIFIED_XSTOCKS[ticker as FlagshipStockTicker].symbol
+            ? SOLANA_VERIFIED_STOCKS[ticker as FlagshipStockTicker].symbol
             : ticker;
 
       return {

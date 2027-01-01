@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   BASE_VERIFIED_STOCKS,
   FLAGSHIP_STOCK_TICKERS,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import { independentReference } from '@parallax/independent';
@@ -26,7 +26,7 @@ export interface OracleSourceReading {
 }
 
 async function readJupiterPrice(ticker: FlagshipStockTicker): Promise<OracleSourceReading> {
-  const spec = SOLANA_VERIFIED_XSTOCKS[ticker];
+  const spec = SOLANA_VERIFIED_STOCKS[ticker];
   const jupKey = process.env.JUPITER_API_KEY;
   const headers: Record<string, string> = jupKey ? { 'x-api-key': jupKey } : {};
   try {
@@ -34,12 +34,12 @@ async function readJupiterPrice(ticker: FlagshipStockTicker): Promise<OracleSour
       `https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(spec.mint)}`,
       { headers, signal: AbortSignal.timeout(7_000), cache: 'no-store' }
     );
-    if (!res.ok) return { source: 'Jupiter (Solana xStocks)', priceUsd: null, status: 'unavailable' };
+    if (!res.ok) return { source: 'Jupiter (Solana)', priceUsd: null, status: 'unavailable' };
     const arr = (await res.json()) as Array<{ id?: string; usdPrice?: number }>;
     const match = arr.find((x) => x.id === spec.mint) ?? arr[0];
     if (typeof match?.usdPrice === 'number' && match.usdPrice > 0) {
       return {
-        source: 'Jupiter (Solana xStocks)',
+        source: 'Jupiter (Solana)',
         priceUsd: Number(match.usdPrice.toFixed(4)),
         status: 'ok',
         detail: spec.symbol,
@@ -48,7 +48,7 @@ async function readJupiterPrice(ticker: FlagshipStockTicker): Promise<OracleSour
   } catch {
     /* unavailable */
   }
-  return { source: 'Jupiter (Solana xStocks)', priceUsd: null, status: 'unavailable' };
+  return { source: 'Jupiter (Solana)', priceUsd: null, status: 'unavailable' };
 }
 
 async function readBaseKyberPrice(ticker: FlagshipStockTicker): Promise<OracleSourceReading> {

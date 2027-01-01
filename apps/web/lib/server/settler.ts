@@ -1,9 +1,10 @@
+import { openTokenAccount, solanaUsdcAccount } from './solanaTx';
 import 'server-only';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import {
   ROBINHOOD_CHAIN_SPEC,
   SOLANA_USDC_MINT,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   STELLAR_MAINNET_CCTP,
   encodeSolanaRecipient32,
   robinhoodRawToUnderlyingSharesWad,
@@ -70,6 +71,7 @@ export interface SettlerStatusSummary {
   baseAutoSettleReady: boolean;
   baseEthBalance: number;
   solanaSettlerAddress: string | null;
+  solanaSettlerUsdcAccount: string | null;
   solanaAutoSettleReady: boolean;
   solanaSolBalance: number;
 }
@@ -381,6 +383,9 @@ function getBaseSettlerAccount() {
 function getSolanaSettlerKeys(): {
   address: string;
   publicKeyBytes: Uint8Array;
+  seed: Uint8Array;
+  /** Where Circle mints this wallet's USDC. */
+  usdcAccount: string;
   privateKey: ReturnType<typeof createPrivateKey>;
 } | null {
   const raw = (process.env.SOLANA_SETTLER_PRIVATE_KEY || '').trim().replace(/^0x/i, '');
@@ -394,9 +399,12 @@ function getSolanaSettlerKeys(): {
     });
     const spki = createPublicKey(privateKey).export({ format: 'der', type: 'spki' });
     const publicKeyBytes = new Uint8Array(spki.subarray(-32));
+    const address = base58Encode(publicKeyBytes);
     return {
-      address: base58Encode(publicKeyBytes),
+      address,
       publicKeyBytes,
+      seed: new Uint8Array(seed),
+      usdcAccount: solanaUsdcAccount(address),
       privateKey,
     };
   } catch {
@@ -466,6 +474,7 @@ export async function getSettlerReadiness(): Promise<SettlerStatusSummary> {
 
   let baseEthBalance = 0;
   let solanaSolBalance = 0;
+  let solanaUsdcOpen = false;
 
   await Promise.all([
     baseAcc
@@ -482,8 +491,16 @@ export async function getSettlerReadiness(): Promise<SettlerStatusSummary> {
     solKeys
       ? (async () => {
           try {
-            const r = await solanaRpc<{ value?: number }>('getBalance', [solKeys.address]);
+            const [r, usdc] = await Promise.all([
+              solanaRpc<{ value?: number }>('getBalance', [solKeys.address]),
+              solanaRpc<{ value?: unknown }>('getAccountInfo', [solKeys.usdcAccount, { encoding: 'base64' }]),
+            ]);
             solanaSolBalance = Number(r.value ?? 0) / 1_000_000_000;
+            solanaUsdcOpen = Boolean(usdc.value);
+            // Opened once, as soon as the delivery wallet has SOL. Solana orders stay manual until it exists.
+            if (!solanaUsdcOpen && solanaSolBalance >= 0.01) {
+              solanaUsdcOpen = Boolean(await openTokenAccount(solKeys.seed, solKeys.address, SOLANA_USDC_MINT).catch(() => null));
+            }
           } catch {
             solanaSolBalance = 0;
           }
@@ -497,7 +514,8 @@ export async function getSettlerReadiness(): Promise<SettlerStatusSummary> {
     baseAutoSettleReady: Boolean(baseAcc && baseEthBalance >= 0.0004),
     baseEthBalance,
     solanaSettlerAddress: solKeys?.address ?? null,
-    solanaAutoSettleReady: Boolean(solKeys && solanaSolBalance >= 0.01),
+    solanaSettlerUsdcAccount: solKeys?.usdcAccount ?? null,
+    solanaAutoSettleReady: Boolean(solKeys && solanaUsdcOpen && solanaSolBalance >= 0.01),
     solanaSolBalance,
   };
 }
@@ -946,11 +964,11 @@ export async function settleCrossChainStockTx(
     const isDirectBase = !isBsc && !isRobinhood;
     const isUsdcStablecoin = intent.ticker === 'USDC';
 
-    const order = isUsdcStablecoin ? null : parseOrderSymbol(intent.ticker);
-    const stockTicker = order?.ticker ?? intent.ticker;
-    const baseStock = isDirectBase && order ? baseTokenFor(order.ticker) : null;
-    const robinhoodStock = isRobinhood && order ? robinhoodTokenFor(order.ticker) : null;
-    const bstock = isBsc && order ? bscTokenFor(order.ticker, order.bscIssuer) : null;
+    const orderTicker = isUsdcStablecoin ? null : parseOrderSymbol(intent.ticker);
+    const stockTicker = orderTicker ?? intent.ticker;
+    const baseStock = isDirectBase && orderTicker ? baseTokenFor(orderTicker) : null;
+    const robinhoodStock = isRobinhood && orderTicker ? robinhoodTokenFor(orderTicker) : null;
+    const bstock = isBsc && orderTicker ? bscTokenFor(orderTicker) : null;
     if (isDirectBase && isUsdcStablecoin) {
       return {
         status: 400,
@@ -1572,7 +1590,7 @@ export async function settleCrossChainStockTx(
     }
   }
 
-  // 3B. Domain 5 (Solana USDC -> xStocks via Jupiter)
+  // 3B. Domain 5 (Solana USDC -> stock via Jupiter)
   if (destDomain === 5) {
     const solKeys = getSolanaSettlerKeys();
     if (!solKeys) {
@@ -1582,8 +1600,10 @@ export async function settleCrossChainStockTx(
       };
     }
 
-    const irisRecipient = msgBody?.mintRecipient ?? '';
-    if (irisRecipient !== solKeys.address) {
+    const rawRecipient = msgBody?.mintRecipient ?? '';
+    const recipientBytes = hex32ToBytes(rawRecipient);
+    const irisRecipient = recipientBytes ? base58Encode(recipientBytes) : rawRecipient;
+    if (irisRecipient !== solKeys.usdcAccount) {
       return {
         status: 200,
         body: {
@@ -1600,7 +1620,7 @@ export async function settleCrossChainStockTx(
     if (intent.intentVersion === 'v2' || intent.intentVersion === 'xlm_v2') {
       const mintBytes = intent.mintRecipientHex ? hex32ToBytes(intent.mintRecipientHex) : null;
       const envelopeMintSol = mintBytes ? decodeRecipient32(mintBytes, 5) : null;
-      if (intent.destinationDomain !== destDomain || envelopeMintSol !== solKeys.address) {
+      if (intent.destinationDomain !== destDomain || envelopeMintSol !== solKeys.usdcAccount) {
         return {
           status: 400,
           body: {
@@ -1625,14 +1645,23 @@ export async function settleCrossChainStockTx(
         },
       };
     }
-    const spec = SOLANA_VERIFIED_XSTOCKS[intent.ticker as FlagshipStockTicker];
+    const spec = SOLANA_VERIFIED_STOCKS[intent.ticker as FlagshipStockTicker];
     if (!spec) {
       return {
         status: 400,
-        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No Solana xStock is listed for ${intent.ticker}.` },
+        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No Solana token is listed for ${intent.ticker}.` },
       };
     }
     const ticker = intent.ticker;
+
+    // Opened before the order is claimed, so a slow confirmation is simply retried by the next poll.
+    const buyerAccount = await openTokenAccount(solKeys.seed, userSolRecipient, spec.mint).catch(() => null);
+    if (!buyerAccount) {
+      return {
+        status: 202,
+        body: { ok: true, state: 'SETTLING', txHash: cleanHash, note: `Preparing your Solana wallet for ${spec.symbol}…` },
+      };
+    }
 
     const solLock = await acquireConvexSettlementLock({
       txHash: cleanHash,
@@ -1756,25 +1785,6 @@ export async function settleCrossChainStockTx(
       };
     }
 
-    const destAtas = await solanaRpc<{ value: Array<{ pubkey: string }> }>('getTokenAccountsByOwner', [
-      userSolRecipient,
-      { mint: spec.mint },
-      { encoding: 'jsonParsed' },
-    ]);
-    const existingUserAta = destAtas.value[0]?.pubkey;
-    if (!existingUserAta) {
-      return {
-        status: 422,
-        body: {
-          ok: false,
-          state: 'SWAP_ROUTE_UNAVAILABLE',
-          txHash: cleanHash,
-          recipient: userSolRecipient,
-          error: `Recipient ${userSolRecipient} has no ${spec.symbol} token account yet; receive or initialize ${spec.symbol} once in Phantom/Solflare, or swap from USDC.`,
-        },
-      };
-    }
-
     try {
       const jupKey = process.env.JUPITER_API_KEY;
       const headers: Record<string, string> = {
@@ -1816,7 +1826,7 @@ export async function settleCrossChainStockTx(
         body: JSON.stringify({
           quoteResponse,
           userPublicKey: solKeys.address,
-          destinationTokenAccount: existingUserAta,
+          destinationTokenAccount: buyerAccount,
           wrapAndUnwrapSol: true,
           dynamicComputeUnitLimit: true,
           prioritizationFeeLamports: 'auto',

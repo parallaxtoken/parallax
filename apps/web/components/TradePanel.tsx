@@ -1,21 +1,26 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
+import type { OrderVenue } from '@parallax/registry';
+import type { VenueListing } from '@/lib/server/venueListings';
+import { CrossChainBuyClient } from './CrossChainBuyClient';
+import { ReverseStockSellClient } from './ReverseStockSellClient';
 
 if (typeof window !== 'undefined') {
   gsap.registerPlugin(useGSAP);
 }
-import { CrossChainBuyClient } from './CrossChainBuyClient';
-import { ReverseStockSellClient } from './ReverseStockSellClient';
-import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
-import type { VenueListing } from '@/lib/server/venuePrices';
+
+const SIDES = ['buy', 'sell'] as const;
 
 export function TradePanel({ ticker, venues }: { ticker: string; venues: VenueListing[] }) {
-  const [panelTab, setPanelTab] = useState<'buy' | 'sell'>('buy');
-  // Selling is built for the flagship stocks only.
-  const isFlagship = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(ticker.toUpperCase());
+  const params = useSearchParams();
+  // Links name the network as ?venue=robinhood; older ones used ?chain=.
+  const wanted = (params.get('venue') ?? params.get('chain'))?.toLowerCase();
+  const [venueId, setVenueId] = useState<OrderVenue>(() => (venues.find((v) => v.id === wanted) ?? venues[0]!).id);
+  const [side, setSide] = useState<(typeof SIDES)[number]>(params.get('side') === 'sell' ? 'sell' : 'buy');
   const panelBodyRef = useRef<HTMLDivElement>(null);
   const hasMountedRef = useRef(false);
 
@@ -35,48 +40,36 @@ export function TradePanel({ ticker, venues }: { ticker: string; venues: VenueLi
         );
       });
     },
-    { scope: panelBodyRef, dependencies: [panelTab] },
+    { scope: panelBodyRef, dependencies: [side] },
   );
+
+  const venue = venues.find((v) => v.id === venueId)!;
+  const shared = { ticker, venues, venue, onVenueChange: setVenueId };
 
   return (
     <section
       aria-labelledby="trade"
       className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-rule pb-3">
-        <h2 id="trade" className="font-display text-xl font-semibold text-ink">
-          {panelTab === 'buy' ? `Buy ${ticker}` : `Sell ${ticker}`}
-        </h2>
-        {isFlagship && (
-          <div className="inline-flex rounded-full border border-rule bg-paper p-0.5 text-[11px] font-semibold">
-            <button
-              type="button"
-              onClick={() => setPanelTab('buy')}
-              className={`rounded-full px-3 py-0.5 transition ${
-                panelTab === 'buy' ? 'bg-net text-white' : 'text-graphite hover:text-ink'
-              }`}
-            >
-              Buy
-            </button>
-            <button
-              type="button"
-              onClick={() => setPanelTab('sell')}
-              className={`rounded-full px-3 py-0.5 transition ${
-                panelTab === 'sell' ? 'bg-net text-white' : 'text-graphite hover:text-ink'
-              }`}
-            >
-              Sell
-            </button>
-          </div>
-        )}
+      <h2 id="trade" className="sr-only">
+        {side === 'buy' ? 'Buy' : 'Sell'} {ticker}
+      </h2>
+      <div className="grid grid-cols-2 rounded-full border border-rule bg-paper p-1 text-sm font-semibold">
+        {SIDES.map((s) => (
+          <button
+            key={s}
+            type="button"
+            aria-pressed={side === s}
+            onClick={() => setSide(s)}
+            className={`rounded-full py-1.5 transition ${side === s ? 'bg-net text-white' : 'text-graphite hover:text-ink'}`}
+          >
+            {s === 'buy' ? 'Buy' : 'Sell'}
+          </button>
+        ))}
       </div>
 
       <div ref={panelBodyRef}>
-        {isFlagship && panelTab === 'sell' ? (
-          <ReverseStockSellClient ticker={ticker.toUpperCase() as FlagshipStockTicker} compact />
-        ) : (
-          <CrossChainBuyClient embeddedTicker={ticker} venues={venues} />
-        )}
+        {side === 'sell' ? <ReverseStockSellClient {...shared} /> : <CrossChainBuyClient {...shared} />}
       </div>
     </section>
   );

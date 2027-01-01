@@ -5,7 +5,7 @@ export const revalidate = 3600;
 export async function GET() {
   const txt = `# Parallax Protocol — Stellar Protocol 30 ("Bell") Tokenized US Stocks & Stablecoin Cross-Chain Bridge
 
-> Non-custodial US stock & USDC stablecoin execution between Stellar Mainnet (USDC & XLM) and Base Mainnet (*c / USDC), Solana (xStocks / USDC), and BNB Chain (bStocks) over Circle CCTP V2.
+> Non-custodial US stock & USDC stablecoin execution between Stellar Mainnet (USDC & XLM) and Base Mainnet (*c / USDC), Solana (stocks / USDC), Robinhood Chain (Stock Tokens), and BNB Chain (bStocks) over Circle CCTP V2.
 
 ## Live URLs
 - Web App: https://web-mu-rosy-80.vercel.app
@@ -25,6 +25,8 @@ export async function GET() {
 ## Public HTTP Endpoints (Zero Auth, Non-Custodial)
 - GET /api/cctp/quote?ticker=NVDA&amount=5&payAsset=USDC|XLM — Live buy quote (KyberSwap Base + Jupiter Solana + LI.FI BSC + Circle Iris fees)
 - GET /api/cctp/reverse-quote?ticker=NVDA|USDC&shares=0.05&sourceChain=base|solana — Live reverse quote (Base Stock or Base USDC -> Stellar USDC/XLM)
+- GET /api/cctp/sell?venue=base|robinhood|bsc|solana&ticker=NVDA&shares=0.05 — Live sell quote for every listed stock, paid out on Stellar
+- POST /api/cctp/sell — Builds the sale on Robinhood, Binance or Solana; the same transaction pays USDC or XLM to the seller's Stellar wallet
 - POST /api/cctp/reverse-build — Builds 1-click atomic Base Mainnet transaction via hardened ParallaxBaseReverseRouter v2 (pinned KyberSwap router + exact-amount approval) or direct Base USDC Circle CCTP V2 burn
 - GET /api/cctp/stellar-claim?txHash=0x...&sourceDomain=6 — Checks Circle Iris attestation & live relayer XLM readiness
 - POST /api/cctp/stellar-claim — Auto-relays Circle CctpForwarder::mint_and_forward (0 Stellar popups) or builds unsigned Freighter XDR

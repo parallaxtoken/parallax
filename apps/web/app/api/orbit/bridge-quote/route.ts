@@ -3,7 +3,7 @@ import {
   BASE_VERIFIED_STOCKS,
   CCTP_DOMAIN,
   FLAGSHIP_STOCK_TICKERS,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   STELLAR_MAINNET_CCTP,
   encodeEvmRecipient32,
   encodeSolanaRecipient32,
@@ -198,7 +198,7 @@ async function fetchStockUsd(ticker: FlagshipStockTicker): Promise<number | null
     /* fallback */
   }
   try {
-    const sol = SOLANA_VERIFIED_XSTOCKS[ticker];
+    const sol = SOLANA_VERIFIED_STOCKS[ticker];
     const res = await fetch(`https://api.jup.ag/tokens/v2/search?query=${encodeURIComponent(sol.mint)}`, {
       signal: AbortSignal.timeout(6_000),
       cache: 'no-store',
@@ -318,7 +318,7 @@ export async function GET(req: Request) {
       destChainRaw === 'base'
         ? BASE_VERIFIED_STOCKS[destAssetRaw as FlagshipStockTicker].symbol
         : destChainRaw === 'solana'
-          ? SOLANA_VERIFIED_XSTOCKS[destAssetRaw as FlagshipStockTicker].symbol
+          ? SOLANA_VERIFIED_STOCKS[destAssetRaw as FlagshipStockTicker].symbol
           : destAssetRaw;
   }
 

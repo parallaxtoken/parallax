@@ -33,7 +33,7 @@ export default function DocsPage() {
           Wrappers quote. Shares decide.
         </h2>
         <p className="text-sm leading-relaxed text-graphite">
-          Tokenized stocks from different issuers (bStocks, Ondo, xStocks, Base Mainnet <code className="font-mono text-ink">*c</code>)
+          Tokenized stocks on Base, Solana, Robinhood and Binance
           trade at different token units, spreads, and liquidity depths. Parallax normalizes every wrapper into{' '}
           <strong className="text-ink">real shares per dollar</strong> using live on-chain unit multipliers and
           independent market feeds — so you always see what a share truly costs before you sign.
@@ -216,7 +216,7 @@ export default function DocsPage() {
               </span>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-graphite">
-              Automatic best-share routing across Base Mainnet, Solana xStocks (Jupiter), and BNB Chain bStocks (LI.FI)
+              Automatic best-share routing across Base Mainnet, Solana (Jupiter), and BNB Chain bStocks (LI.FI)
               so users always get the deepest real-share execution.
             </p>
           </li>

@@ -31,7 +31,7 @@ export type CrossChainRouteMode =
 
 /**
  * The 9 Flagship Zero-Issue Mainnet Launch Tickers (Magnificent 7 + SPY + QQQ).
- * Verified live with >$214K-$6.22M BSC bStocks liquidity AND >$343K-$2.55M Solana xStocks liquidity.
+ * Verified live with >$214K-$6.22M BSC bStocks liquidity AND >$343K-$2.55M Solana liquidity.
  */
 export const FLAGSHIP_STOCK_TICKERS = [
   'NVDA',
@@ -47,7 +47,7 @@ export const FLAGSHIP_STOCK_TICKERS = [
 
 export type FlagshipStockTicker = (typeof FLAGSHIP_STOCK_TICKERS)[number];
 
-export interface VerifiedSolanaXStock {
+export interface VerifiedSolanaStock {
   ticker: FlagshipStockTicker;
   symbol: string;
   name: string;
@@ -56,16 +56,16 @@ export interface VerifiedSolanaXStock {
 }
 
 /** Verified live on Solana Mainnet via Jupiter Token API (Token-2022, isVerified: true). */
-export const SOLANA_VERIFIED_XSTOCKS: Record<FlagshipStockTicker, VerifiedSolanaXStock> = {
-  NVDA: { ticker: 'NVDA', symbol: 'NVDAx', name: 'NVIDIA xStock', mint: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh', decimals: 8 },
-  TSLA: { ticker: 'TSLA', symbol: 'TSLAx', name: 'Tesla xStock', mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', decimals: 8 },
-  GOOGL: { ticker: 'GOOGL', symbol: 'GOOGLx', name: 'Alphabet xStock', mint: 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN', decimals: 8 },
-  QQQ: { ticker: 'QQQ', symbol: 'QQQx', name: 'Nasdaq xStock', mint: 'Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ', decimals: 8 },
-  AAPL: { ticker: 'AAPL', symbol: 'AAPLx', name: 'Apple xStock', mint: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', decimals: 8 },
-  MSFT: { ticker: 'MSFT', symbol: 'MSFTx', name: 'Microsoft xStock', mint: 'XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX', decimals: 8 },
-  SPY: { ticker: 'SPY', symbol: 'SPYx', name: 'S&P 500 xStock', mint: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', decimals: 8 },
-  AMZN: { ticker: 'AMZN', symbol: 'AMZNx', name: 'Amazon xStock', mint: 'Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg', decimals: 8 },
-  META: { ticker: 'META', symbol: 'METAx', name: 'Meta xStock', mint: 'Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu', decimals: 8 },
+export const SOLANA_VERIFIED_STOCKS: Record<FlagshipStockTicker, VerifiedSolanaStock> = {
+  NVDA: { ticker: 'NVDA', symbol: 'NVDAx', name: 'NVIDIA tokenized stock', mint: 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh', decimals: 8 },
+  TSLA: { ticker: 'TSLA', symbol: 'TSLAx', name: 'Tesla tokenized stock', mint: 'XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB', decimals: 8 },
+  GOOGL: { ticker: 'GOOGL', symbol: 'GOOGLx', name: 'Alphabet tokenized stock', mint: 'XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN', decimals: 8 },
+  QQQ: { ticker: 'QQQ', symbol: 'QQQx', name: 'Nasdaq tokenized stock', mint: 'Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ', decimals: 8 },
+  AAPL: { ticker: 'AAPL', symbol: 'AAPLx', name: 'Apple tokenized stock', mint: 'XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp', decimals: 8 },
+  MSFT: { ticker: 'MSFT', symbol: 'MSFTx', name: 'Microsoft tokenized stock', mint: 'XspzcW1PRtgf6Wj92HCiZdjzKCyFekVD8P5Ueh3dRMX', decimals: 8 },
+  SPY: { ticker: 'SPY', symbol: 'SPYx', name: 'S&P 500 tokenized stock', mint: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W', decimals: 8 },
+  AMZN: { ticker: 'AMZN', symbol: 'AMZNx', name: 'Amazon tokenized stock', mint: 'Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg', decimals: 8 },
+  META: { ticker: 'META', symbol: 'METAx', name: 'Meta tokenized stock', mint: 'Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu', decimals: 8 },
 };
 
 export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -164,7 +164,7 @@ export const DESTINATION_NETWORKS: Record<DestinationNetworkId, DestinationNetwo
   },
   solana: {
     id: 'solana',
-    label: 'Solana xStocks (Direct Circle CCTP V2)',
+    label: 'Solana (Direct Circle CCTP V2)',
     shortLabel: 'Solana',
     cctpDomain: CCTP_DOMAIN.solana,
     routeMode: 'DirectSolana',
@@ -172,16 +172,16 @@ export const DESTINATION_NETWORKS: Record<DestinationNetworkId, DestinationNetwo
     hops: '1-hop Circle CCTP V2',
     addressKind: 'solana',
     addressPlaceholder: 'Your Solana wallet address',
-    stockWrappers: ['Verified xStocks (NVDAx, TSLAx, AAPLx, MSFTx, GOOGLx, AMZNx, METAx, SPYx, QQQx)'],
+    stockWrappers: ['Verified stocks (NVDAx, TSLAx, AAPLx, MSFTx, GOOGLx, AMZNx, METAx, SPYx, QQQx)'],
     estimatedSeconds: 120,
     estimatedForwardFeeUsd: 0.15,
     explorerTxBase: 'https://solscan.io/tx/',
     settlementContract: 'Circle CCTP V2 Forwarder -> Jupiter Swap API (Solana)',
-    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC on Solana -> live Jupiter xStocks swap.',
+    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC on Solana -> live Jupiter swap.',
   },
   xlayer: {
     id: 'xlayer',
-    label: 'X Layer / OKX xStocks (Direct Circle CCTP V2)',
+    label: 'X Layer (Direct Circle CCTP V2)',
     shortLabel: 'X Layer',
     cctpDomain: CCTP_DOMAIN.xlayer,
     routeMode: 'DirectXLayer',
@@ -189,12 +189,12 @@ export const DESTINATION_NETWORKS: Record<DestinationNetworkId, DestinationNetwo
     hops: '1-hop Circle CCTP V2',
     addressKind: 'evm',
     addressPlaceholder: '0x… (your wallet address)',
-    stockWrappers: ['xStocks on X Layer (Chain 196)'],
+    stockWrappers: ['Stocks on X Layer (Chain 196)'],
     estimatedSeconds: 90,
     estimatedForwardFeeUsd: 0.05,
     explorerTxBase: 'https://www.oklink.com/xlayer/tx/',
     settlementContract: 'Circle CCTP V2 (Domain 37) -> Binance Web3 / OKX DEX (Chain 196)',
-    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC on X Layer (Chain 196) -> xStocks swap.',
+    statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> native USDC on X Layer (Chain 196) -> stock swap.',
   },
   bsc: {
     id: 'bsc',
@@ -206,7 +206,7 @@ export const DESTINATION_NETWORKS: Record<DestinationNetworkId, DestinationNetwo
     hops: '2-hop CCTP -> Intent -> BSC ParallaxBook',
     addressKind: 'evm',
     addressPlaceholder: '0x… (your wallet address)',
-    stockWrappers: ['75 Live Wrappers on BSC ParallaxBook (Backed, Ondo, xStocks)'],
+    stockWrappers: ['bStocks on BNB Chain'],
     estimatedSeconds: 150,
     estimatedForwardFeeUsd: 0.12,
     explorerTxBase: 'https://bscscan.com/tx/',

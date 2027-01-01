@@ -9,7 +9,6 @@ import { signStellarTransactionXdr } from '@/lib/stellarWallet';
 import { useStellarWallet } from '@/components/StellarWalletProvider';
 import {
   executeSolanaJupiterSwap,
-  getJupiterFallbackUrl,
   type SolanaSwapResult,
 } from '@/lib/solanaSwap';
 
@@ -569,25 +568,17 @@ export default function ClaimRecoveryPage() {
         )}
       </section>
 
-      {/* Solana Option B: Complete USDC -> xStock Swap via Jupiter */}
+      {/* Solana Option B: swap USDC for the stock via Jupiter */}
       <section className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-6 shadow-[var(--shadow-lift)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-lg font-semibold text-ink">
-              Complete Solana Swap (Jupiter)
+              Finish a Solana purchase
             </h2>
             <p className="text-xs text-graphite">
-              Once CCTP USDC arrives in your Solana wallet, swap directly into a verified xStock in 1 signature.
+              Once the USDC is in your Solana wallet, swap it for the stock here.
             </p>
           </div>
-          <a
-            href={getJupiterFallbackUrl(solTicker)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-xs font-medium text-net hover:underline"
-          >
-            Open jup.ag <ExternalLink className="size-3.5" />
-          </a>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">
@@ -598,7 +589,7 @@ export default function ClaimRecoveryPage() {
           >
             {FLAGSHIP_STOCK_TICKERS.map((t) => (
               <option key={t} value={t}>
-                {t}x ({t})
+                {t}
               </option>
             ))}
           </select>

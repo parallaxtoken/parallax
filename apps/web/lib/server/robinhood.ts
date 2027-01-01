@@ -129,6 +129,14 @@ export async function fetchRobinhoodPrice(symbol: string): Promise<RobinhoodPric
   });
 }
 
+/** Market price of one share in dollars, whichever network its token is on. Null when Robinhood does not quote it. */
+export async function marketShareUsd(ticker: string): Promise<number | null> {
+  const q = await fetchRobinhoodPrice(ticker);
+  if (q?.tokenSymbol?.toUpperCase() !== ticker.toUpperCase()) return null;
+  const mid = (Number(q.bid) + Number(q.ask)) / 2;
+  return Number(q.bid) > 0 && Number.isFinite(mid) ? mid : null;
+}
+
 /**
  * Fetches processed corporate actions (`GET /rhj/corporate-actions`, cached 1 hour per RHJ docs).
  */

@@ -3,6 +3,7 @@
 import { useRef } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
+import { ChainLogo } from '../NetworkSelect';
 
 if (typeof window !== 'undefined') {
   gsap.registerPlugin(useGSAP);
@@ -283,12 +284,14 @@ export function BalanceArtifact({ className = '' }: { className?: string }) {
                 per share, net of the wrapper
               </text>
               {[
-                { y: -138, label: 'bStocks', c: '#2E5BFF', w: 196, win: true },
-                { y: -70, label: 'Ondo', c: '#F2B21B', w: 152, win: false },
-                { y: -2, label: 'xStocks', c: '#F04A23', w: 108, win: false },
+                { y: -138, label: 'Base', id: 'base' as const, w: 196, win: true },
+                { y: -70, label: 'Robinhood', id: 'robinhood' as const, w: 152, win: false },
+                { y: -2, label: 'Binance', id: 'bsc' as const, w: 108, win: false },
               ].map((r) => (
                 <g key={r.label}>
-                  <rect x="-118" y={r.y - 24} width="28" height="28" rx="8" fill={r.c} />
+                  <svg x="-118" y={r.y - 24} width="28" height="28" viewBox="0 0 28 28">
+                    <ChainLogo id={r.id} className="" />
+                  </svg>
                   <text x="-78" y={r.y - 5} fontFamily="var(--font-sans)" fontSize="15" fontWeight="500" fill="#16130E">
                     {r.label}
                   </text>

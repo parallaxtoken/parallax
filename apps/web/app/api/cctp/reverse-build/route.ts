@@ -1,15 +1,12 @@
+import { KYBER_ROUTER, kyberBuild, kyberRoute } from '@/lib/server/kyber';
+import { PriceBusyError } from '@/lib/server/lifi';
 import { NextResponse } from 'next/server';
-import {
-  BASE_VERIFIED_STOCKS,
-  FLAGSHIP_STOCK_TICKERS,
-  type FlagshipStockTicker,
-} from '@parallax/registry';
+import { baseTokenFor } from '@parallax/registry';
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
 import {
   createPublicClient,
   encodeFunctionData,
   erc20Abi,
-  getAddress,
   http,
   parseAbi,
   type Address,
@@ -26,7 +23,6 @@ const BASE_TOKEN_MESSENGER_V2 = '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d' as 
 // Hardened v2 immutable ParallaxBaseReverseRouter on Base Mainnet (8453) — pinned KyberSwap router, zero arbitrary targets
 const BASE_REVERSE_ROUTER = (process.env.NEXT_PUBLIC_BASE_REVERSE_ROUTER ||
   '0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3') as Address;
-const PINNED_KYBERSWAP_BASE_ROUTER = '0x6131B5fae19EA4f9D964eAc0408E4408b66337b5' as Address;
 const STELLAR_CCTP_FORWARDER = 'CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T';
 const STELLAR_CCTP_FORWARDER_BYTES32 =
   '0x72bd20ff2f8281801bb05b7c29179026933256fabafeb13e94efd8ddbcfcf291' as Hex;
@@ -100,7 +96,7 @@ export async function POST(req: Request) {
     const stellarRecipient = (body.stellarRecipient ?? '').trim();
     const receiveAsset: 'USDC' | 'XLM' = body.receiveAsset === 'XLM' ? 'XLM' : 'USDC';
 
-    if (!isStablecoinUsdc && !(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
+    if (!isStablecoinUsdc && !baseTokenFor(rawTicker)) {
       return NextResponse.json({ ok: false, error: `Unsupported ticker "${rawTicker}".` }, { status: 400 });
     }
     if (!/^0x[0-9a-fA-F]{40}$/.test(senderEvm)) {
@@ -244,8 +240,8 @@ export async function POST(req: Request) {
     }
 
     // PATH B: Base Tokenized Stock -> USDC -> Stellar via hardened v2 ParallaxBaseReverseRouter
-    const ticker = rawTicker as FlagshipStockTicker;
-    const spec = BASE_VERIFIED_STOCKS[ticker];
+    const ticker = rawTicker;
+    const spec = baseTokenFor(ticker)!;
 
     let stockAmountRaw: bigint;
     if (body.stockAmountRaw && /^\d+$/.test(body.stockAmountRaw)) {
@@ -291,64 +287,25 @@ export async function POST(req: Request) {
     }
 
     // 1. Live KyberSwap Base route (Stock -> USDC)
-    const routeRes = await fetch(
-      `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=${spec.address}&tokenOut=${BASE_USDC}&amountIn=${stockAmountRaw.toString()}`,
-      { signal: AbortSignal.timeout(8_000), cache: 'no-store' }
-    );
-    if (!routeRes.ok) {
-      return NextResponse.json({ ok: false, error: 'KyberSwap Base route API unreachable.' }, { status: 502 });
-    }
-    const routeJson = (await routeRes.json()) as {
-      code?: number;
-      data?: { routerAddress?: string; routeSummary?: { amountOut?: string } };
-    };
-    const routerAddress = routeJson.data?.routerAddress;
-    const routeSummary = routeJson.data?.routeSummary;
-    const expectedUsdcRaw = BigInt(routeSummary?.amountOut ?? '0');
-
-    if (routeJson.code !== 0 || !routerAddress || !routeSummary || expectedUsdcRaw <= 10_000n) {
+    const route = await kyberRoute('base', spec.address, BASE_USDC, stockAmountRaw, true);
+    const expectedUsdcRaw = BigInt(route?.amountOut ?? '0');
+    if (!route || expectedUsdcRaw <= 10_000n) {
       return NextResponse.json(
         { ok: false, error: `No executable Base swap route found for ${spec.symbol} → USDC.` },
         { status: 422 }
       );
     }
 
-    // 2. Build KyberSwap calldata with hardened v2 ParallaxBaseReverseRouter as sender & recipient
-    const buildRes = await fetch('https://aggregator-api.kyberswap.com/base/api/v1/route/build', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        routeSummary,
-        sender: BASE_REVERSE_ROUTER,
-        recipient: BASE_REVERSE_ROUTER,
-        slippageTolerance: 150, // 1.5%
-      }),
-      signal: AbortSignal.timeout(8_000),
+    // 2. Build KyberSwap calldata with hardened v2 ParallaxBaseReverseRouter as sender & recipient.
+    // kyberBuild refuses any router but the pinned one.
+    const swapData = await kyberBuild('base', {
+      route,
+      sender: BASE_REVERSE_ROUTER,
+      recipient: BASE_REVERSE_ROUTER,
+      slippageBps: 150,
     });
-    if (!buildRes.ok) {
-      return NextResponse.json({ ok: false, error: 'KyberSwap Base calldata builder failed.' }, { status: 502 });
-    }
-    const buildJson = (await buildRes.json()) as {
-      code?: number;
-      data?: { data?: Hex; routerAddress?: string };
-    };
-    const swapData = buildJson.data?.data;
-    const swapTarget = buildJson.data?.routerAddress ?? routerAddress;
-    if (buildJson.code !== 0 || !swapData) {
-      return NextResponse.json({ ok: false, error: 'Could not encode KyberSwap swap calldata.' }, { status: 502 });
-    }
-
-    let normalizedSwapTarget: Address;
-    try {
-      normalizedSwapTarget = getAddress(swapTarget);
-    } catch {
-      return NextResponse.json({ ok: false, error: 'Invalid router address returned by KyberSwap.' }, { status: 502 });
-    }
-    if (normalizedSwapTarget.toLowerCase() !== PINNED_KYBERSWAP_BASE_ROUTER.toLowerCase()) {
-      return NextResponse.json(
-        { ok: false, error: `Aggregator returned unapproved router ${normalizedSwapTarget}.` },
-        { status: 502 }
-      );
+    if (!swapData) {
+      return NextResponse.json({ ok: false, error: 'KyberSwap could not prepare this sale. Try again shortly.' }, { status: 502 });
     }
 
     // Honor user's Min Receive floor (when provided and stricter than default 2% floor)
@@ -422,7 +379,7 @@ export async function POST(req: Request) {
       mode: 'one_click_atomic_v2',
       chainId: 8453,
       reverseRouter: BASE_REVERSE_ROUTER,
-      pinnedSwapRouter: PINNED_KYBERSWAP_BASE_ROUTER,
+      pinnedSwapRouter: KYBER_ROUTER,
       stellarForwarder: STELLAR_CCTP_FORWARDER,
       ticker,
       stockSymbol: spec.symbol,
@@ -439,7 +396,7 @@ export async function POST(req: Request) {
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'Failed to build 1-click reverse Base sell.' },
-      { status: 500 }
+      { status: err instanceof PriceBusyError ? 429 : 500 }
     );
   }
 }

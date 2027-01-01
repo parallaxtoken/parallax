@@ -1,7 +1,7 @@
 import {
   BASE_VERIFIED_STOCKS,
   FLAGSHIP_STOCK_TICKERS,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   STELLAR_MAINNET_CCTP,
   STELLAR_TESTNET,
 } from '@parallax/registry';
@@ -24,7 +24,7 @@ const TOOLS = [
   {
     name: 'list_markets',
     description:
-      'List all 9 verified flagship US tokenized stocks supported by Parallax Protocol across Stellar, Base Mainnet (*c), and Solana (xStocks), plus live contract IDs.',
+      'List all 9 verified flagship US tokenized stocks supported by Parallax Protocol across Stellar, Base Mainnet (*c), and Solana, plus live contract IDs.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -44,7 +44,7 @@ const TOOLS = [
   {
     name: 'quote_stock_sell',
     description:
-      'Get a live reverse off-ramp quote for burning/selling a tokenized stock on Base Mainnet (*c) or Solana (xStocks) back to native Stellar USDC or XLM via KyberSwap/Jupiter + Circle CCTP V2 + Stellar SDEX.',
+      'Get a live reverse off-ramp quote for burning/selling a tokenized stock on Base Mainnet (*c) or Solana back to native Stellar USDC or XLM via KyberSwap/Jupiter + Circle CCTP V2 + Stellar SDEX.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -123,7 +123,7 @@ async function runTool(origin: string, name: string, args: Record<string, unknow
       tickers: FLAGSHIP_STOCK_TICKERS.map((t) => ({
         ticker: t,
         baseToken: BASE_VERIFIED_STOCKS[t],
-        solanaToken: SOLANA_VERIFIED_XSTOCKS[t],
+        solanaToken: SOLANA_VERIFIED_STOCKS[t],
         tradeUrl: `${origin}/app/t/${t}`,
       })),
       contracts: {

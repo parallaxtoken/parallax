@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import {
   FLAGSHIP_STOCK_TICKERS,
-  SOLANA_VERIFIED_XSTOCKS,
+  SOLANA_VERIFIED_STOCKS,
   encodeEvmRecipient32,
   encodeSolanaRecipient32,
   type FlagshipStockTicker,
@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 /**
  * Xebra-style destination wallet validator (/api/recipient).
  * Validates EVM (Base / BSC), Solana, and Stellar addresses BEFORE the user signs a burn,
- * verifying Solana USDC Associated Token Account (ATA) + optional xStock Token-2022 ATA.
+ * verifying Solana USDC Associated Token Account (ATA) + optional stock Token-2022 ATA.
  */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
@@ -77,7 +77,7 @@ export async function GET(req: Request) {
       let stockTokenAccount: string | null = null;
 
       const stockSpec = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)
-        ? SOLANA_VERIFIED_XSTOCKS[rawTicker as FlagshipStockTicker]
+        ? SOLANA_VERIFIED_STOCKS[rawTicker as FlagshipStockTicker]
         : null;
 
       const solRpc = process.env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
