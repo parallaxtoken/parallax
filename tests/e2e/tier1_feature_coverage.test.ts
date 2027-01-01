@@ -19,6 +19,7 @@ import {
   BinancePegOracle,
   SepOracle,
 } from './helpers/oracles';
+import { readProposalBudget } from './helpers/proposal';
 import {
   STELLAR_TESTNET,
   STELLAR_MAINNET,
@@ -777,26 +778,26 @@ describe('Tier 1: Feature Coverage (F1 to F18)', () => {
     it('[F17-02] verifies itemized $50,000 pure-build budget ask across 4 distinct buckets', () => {
       const proposal = readFileSync('PROPOSAL.md', 'utf8');
       expect(proposal).toContain('$50,000');
-      expect(proposal).toContain('Core Smart Contracts & SEP-40 / Soroswap Adapters');
-      expect(proposal).toContain('Non-Custodial Web Client, Wallets Kit v2 & Gasless Relayer');
-      expect(proposal).toContain('Autonomous Keeper & Multi-RPC Failover Engine');
-      expect(proposal).toContain('Audit Bank Remediation & Mainnet Launch Hardening');
+      expect(proposal).toContain('Contract security and admin controls');
+      expect(proposal).toContain('Delivery without a server-held wallet');
+      expect(proposal).toContain('Wallet support, SDK and monitoring');
+      expect(proposal).toContain('Audit fixes and release hardening');
     });
 
     it('[F17-03] confirms sum of itemized budget buckets equals exactly $50,000', () => {
-      const b1 = 18000;
-      const b2 = 14000;
-      const b3 = 10000;
-      const b4 = 8000;
-      expect(b1 + b2 + b3 + b4).toBe(50000);
+      const { areas, total } = readProposalBudget();
+      expect(areas.length).toBe(4);
+      for (const row of areas) expect(row[0]! + row[1]! + row[2]!).toBe(row[3]);
+      for (const col of [0, 1, 2, 3]) expect(areas.reduce((sum, row) => sum + row[col]!, 0)).toBe(total[col]);
+      expect(total[3]).toBe(50000);
     });
 
-    it('[F17-04] confirms PROPOSAL.md defines 3 clear milestone deliverables and ratified Tranche #3 KPIs', () => {
+    it('[F17-04] confirms PROPOSAL.md defines 3 clear milestone deliverables and on-chain targets', () => {
       const proposal = readFileSync('PROPOSAL.md', 'utf8');
-      expect(proposal).toContain('Milestone 1: Testnet Core Contracts');
-      expect(proposal).toContain('Milestone 2: Real Testnet Web UX');
-      expect(proposal).toContain('Milestone 3: Audit Bank Sign-Off');
-      expect(proposal).toContain('Panel-Ratified On-Chain Metric Commitments');
+      expect(proposal).toContain('Milestone 1: Shared Control');
+      expect(proposal).toContain('Milestone 2: Delivery Without a Server-Held Wallet');
+      expect(proposal).toContain('Milestone 3: Audit Fixes and Real Usage');
+      expect(proposal).toContain('Proposed On-Chain Targets');
     });
 
     it('[F17-05] verifies regression invariant harness table (T1, T2, T3, T4, T8, T10)', () => {
@@ -821,10 +822,12 @@ describe('Tier 1: Feature Coverage (F1 to F18)', () => {
       expect(arch).toContain('soroban-sdk');
     });
 
-    it('[F18-02] verifies ROADMAP.md reflects Stellar testnet production readiness milestones', () => {
+    it('[F18-02] verifies ROADMAP.md separates what is live on Mainnet from what is Testnet-only', () => {
       const roadmap = readFileSync('ROADMAP.md', 'utf8');
       expect(roadmap).toContain('Stellar');
       expect(roadmap).toContain('Soroban');
+      expect(roadmap).toContain('Live on Mainnet');
+      expect(roadmap).toContain('run on Stellar Testnet');
     });
 
     it('[F18-03] verifies .env.example contains contract address environment placeholders', () => {

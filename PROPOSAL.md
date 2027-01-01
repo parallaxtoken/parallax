@@ -1,91 +1,158 @@
 # Stellar Community Fund (SCF) Build Proposal: Parallax
 
-**Project Title:** Parallax — Share-Equivalence Standing Limit Orders & SEP-40 Multiplier Registry for Tokenized Equities on Stellar  
+**Project:** Parallax: buy and sell tokenized US stocks from a Stellar wallet  
 **Applicant:** `warlock-netizen` (Parallax Protocol)  
-**Track:** SCF Build — Open Track (upgradable to Integration Track upon Soroswap/Reflector partner sign-off)  
-**Funding Ask:** \$50,000 USD across 3 build milestones (3–4 month path to Mainnet)  
-**Target Networks:** Stellar Testnet (Live MVP) → Stellar Mainnet (Milestone 3)  
-**Codebase (100% Open Source, MIT):** [https://github.com/parallaxtoken/parallax](https://github.com/parallaxtoken/parallax)
+**Track:** SCF Build, Open Track  
+**Funding ask:** \$50,000 USD across 3 milestones (4 months)  
+**Status:** Live on Stellar Mainnet  
+**Live app:** [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app)  
+**Code (open source, MIT):** [https://github.com/parallaxtoken/parallax](https://github.com/parallaxtoken/parallax)
 
 ---
 
-## 1. Executive Summary
+## 1. Summary
 
-Tokenized equities on public blockchains suffer from a structural mismatch: **1 token is rarely equal to 1 equity share** over time. Stock splits, dividends, rebases, and wrapper fee accrual shift the underlying share multiplier without moving user token balances. Standard token-denominated limit orders expose investors to silent under-delivery.
+Most tokenized US stocks trade on other networks. A Stellar user who wants one has to bridge funds, hold a second network's coin for gas, find a market, and then repeat all of it to get back.
 
-**Parallax enforces share equivalence atomically on Stellar Smart Contracts (`soroban-sdk` v27, `wasm32v1-none`):**
-1. Investors sign standing limit orders denominated in **real equity shares** (18-decimal `WAD`), not raw tokens.
-2. Inside `ParallaxBook::fill()`, the contract queries `WrapperRegistry::shares_per_token()` which resolves the live **SEP-40 Oracle (Reflector)** feed with staleness (`max_age`) and positive-price bounds (or an explicit corporate-action override).
-3. Dynamic `token.decimals()` lookup + post-transfer balance delta verification protects against non-7-decimal wrappers and fee-on-transfer/rebasing tokens.
-4. If delivered real shares fall below `order.limit`, the transaction atomically reverts with `ParallaxError::ShareFloorNotMet`.
+Parallax turns that into one purchase. The user pays in USDC or XLM and signs once in their Stellar wallet. A Soroban contract swaps XLM to USDC where needed and burns it through Circle CCTP V2, and the stock token arrives in the user's wallet on the destination network. Selling pays USDC or XLM back to their Stellar wallet.
+
+The product works today. This grant pays for what it needs before the public should rely on it: **shared control of the contract, delivery that does not pass through our server, and proof that people other than the team use it.**
 
 ---
 
-## 2. Itemized Build Budget (\$50,000 Total — Pure Build Deliverables)
+## 2. What is live today
 
-> Note: Smart contract third-party security audit costs are targeted through the **SDF Soroban Audit Bank** subsidy program; Milestone 3 includes audit-remediation engineering only. Zero funds are requested for general marketing, token airdrops, or community education.
-
-| Build Bucket | Allocation | Technical Deliverable Scope |
-|---|:---:|---|
-| **1. Core Smart Contracts & SEP-40 / Soroswap Adapters** | \$18,000 | `parallax-registry` & `parallax-book` (`soroban-sdk` v27, `wasm32v1-none`), Reflector SEP-40 oracle integration, Soroswap & Phoenix router adapter contracts, `cargo-fuzz` + `proptest` + CoinFabrik Scout CI gating. |
-| **2. Non-Custodial Web Client, Wallets Kit v2 & Gasless Relayer** | \$14,000 | Typed `contract.Client` bindings, Stellar Wallets Kit v2 / Freighter integration, OpenZeppelin Relayer gasless order placement, and offline deterministic Stellar ledger verifier (`/verify`). |
-| **3. Autonomous Keeper & Multi-RPC Failover Engine** | \$10,000 | Fail-closed keeper daemon with Stellar RPC failover, bounded `batch_fill` (`<= 20` orders/tx), OpenZeppelin Monitor alerting, and structured ledger event indexing. |
-| **4. Audit Bank Remediation & Mainnet Launch Hardening** | \$8,000 | Fixing all findings from Soroban Audit Bank review, SEP-49 gated upgrade dry-runs, multi-sig admin handover, and Mainnet deployment verification scripts. |
-| **Total Build Ask** | **\$50,000** | **100% milestone-gated technical engineering deliverables** |
-
----
-
-## 3. Milestones, Deliverables & Ratified On-Chain KPIs (3–4 Months)
-
-### Milestone 1: Testnet Core Contracts, SEP-40 Oracle & Verification Suite (Month 1 — \$15,000)
-- **Deliverables:**
-  - `parallax-registry.wasm` and `parallax-book.wasm` compiled to `wasm32v1-none` (`<= 128 KB`), deployed to Stellar Testnet with committed `.deployments/testnet.json` and live tx hashes.
-  - Live **SEP-40 Oracle** integration with staleness & positivity guards, dynamic `token.decimals()`, post-transfer balance checks, and bounded `batch_fill <= 20`.
-  - Test suite with exact `env.auths()` assertions, `event.to_xdr()` checks, TTL checks, `proptest` invariants, and zero high/critical findings in `cargo scout-audit`.
-- **Acceptance Criteria:** Verified contract interfaces via `stellar contract info interface --network testnet` and green CI.
-
-### Milestone 2: Real Testnet Web UX, Soroswap Router Adapter & Gasless Relayer (Month 2 — \$15,000)
-- **Deliverables:**
-  - Production Freighter / Stellar Wallets Kit v2 signing flow in `apps/web` executing real `place_buy`, `place_sell`, and `cancel` transactions via Stellar RPC (`prepareTransaction` + `pollTransaction`).
-  - Live Soroswap Testnet router adapter implementing `SwapRouterTrait` and executing end-to-end keeper fills.
-  - OpenZeppelin Relayer integration for optional gasless order placement.
-- **Acceptance Criteria:** Public hosted Testnet app + reproducible end-to-end fill and `ShareFloorNotMet` revert tx hashes on StellarExpert Testnet.
-
-### Milestone 3: Audit Bank Sign-Off, Mainnet Launch & Ratified On-Chain KPIs (Months 3–4 — \$20,000)
-- **Deliverables:**
-  - Soroban Audit Bank security audit completed and all critical/high/medium findings remediated with regression tests.
-  - Mainnet deployment of `WrapperRegistry` and `ParallaxBook` committed to `.deployments/mainnet.json`, admin transferred to a multi-sig Stellar account, and OpenZeppelin Monitor live.
-- **Panel-Ratified On-Chain Metric Commitments (Tranche #3 Release Gate):**
-  - **Active Mainnet Wallets:** `>= 100` distinct Stellar accounts placing or filling standing orders within 60 days of Mainnet launch.
-  - **Executed Mainnet Orders:** `>= 250` verified on-chain `OrderPlaced` / `OrderFilled` / `OrderCancelled` transactions.
-  - **Settled Mainnet Notional Volume:** `>= $50,000` USDC settled non-custodially through `ParallaxBook` with `0` custodial residual balance (`T1`).
-
----
-
-## 4. Maintenance Fix-Log & Regression Invariants
-
-Every contract change must preserve the core protocol invariants verified in `contracts/soroban/crates/book/src/test.rs`:
-
-| Invariant | Description | Verification Method |
+| Component | Status | Proof |
 |---|---|---|
-| **T1: Non-Custodial Residual** | `ParallaxBook` holds zero USDC or equity tokens between transactions. | `test_buy_fill_with_live_oracle_share_floor_and_zero_residual` asserts contract balance == 0. |
-| **T2: Share Floor Guarantee** | Fills never deliver fewer real shares than `order.limit`. | `test_buy_reverts_when_share_floor_not_met` asserts `Err(Ok(ParallaxError::ShareFloorNotMet))`. |
-| **T3: Live Multiplier Authority** | Keeper cannot pass an arbitrary multiplier; read in-tx via SEP-40 Oracle. | `test_live_sep40_oracle_multiplier_and_staleness_checks` enforces staleness & positive-price checks. |
-| **T4: Pause Fail-Safe** | Emergency pause halts placement & fills atomically. | `test_pause_and_expired_order_guards` asserts `Err(Ok(ParallaxError::Paused))`. |
-| **T8: Exactly-Once Fill** | Orders transition `Open -> Filled` before external calls; replays revert. | `test_buy_fill_with_live_oracle_share_floor_and_zero_residual` asserts `OrderNotOpen` on replay. |
-| **T10: Offline Verifiability** | Third parties verify fills directly from Stellar RPC ledger events (`#[contractevent]`). | `test_place_cancel_exact_auths_events_and_ttl` + `/verify` offline verifier. |
+| `ParallaxCctpEntry` v2: one-signature purchase in USDC or XLM | Stellar Mainnet | [Contract](https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3), [v2 upgrade](https://stellar.expert/explorer/public/tx/112ba8bf6adc997001a13bc17c78187ff5073118ad287b62c5e7ea1ed5061642) |
+| XLM to USDC inside the same transaction, through Aquarius | Stellar Mainnet | [20 XLM purchase](https://stellar.expert/explorer/public/tx/b86a79c7b7c7cd91f898c726f23be8a7043eed26b77ba04da9db19c8727f0d84) |
+| Buy and sell on Base | Full round trip completed | [Evidence](EVIDENCE.md) |
+| Buy and sell on Robinhood Chain | Full round trip completed 2027-01-01 | [Buy](https://stellar.expert/explorer/public/tx/fee993ec307f9ba6d17f0b5bcd405b21929639c63c24cd015a42f7d4b4463ea9), [XLM paid back](https://stellar.expert/explorer/public/tx/889e496e89cdb2c24a510b8356ec8c1ebdc5c646a8e0f0c3c2b27534017f91e3) |
+| Buy and sell on Solana and BNB Chain | Built; no Mainnet round trip from Stellar recorded yet | Milestone 2 |
+| `ParallaxBook` standing orders, `WrapperRegistry`, `ParallaxOracle` | Stellar Testnet only | [`.deployments/testnet.json`](.deployments/testnet.json) |
+
+### Where we are starting from
+
+- **Usage is at the proving stage.** The contract's order counter read 6 on 2027-01-01. The four purchases made since 2026-12-24 all came from one team wallet.
+- **Control is centralised.** One admin key can pause or replace the Stellar contract.
+- **Delivery is not fully non-custodial.** Circle mints USDC to a server-held settler wallet, which swaps it for the user's stock. See [SECURITY.md](SECURITY.md).
+- **There has been no third-party audit.** The CoinFabrik Scout scan runs in CI but does not block a change, because of a fault in the upstream action.
+
+The milestones below address each of these.
 
 ---
 
-## 5. Regulatory & Asset Compatibility Model (Permissionless vs. `AUTH_REQUIRED` SACs)
+## 3. Why Stellar
 
-- **Permissionless Stellar SACs / Wrapped RWAs:** Directly supported by `ParallaxBook` without issuer allowlisting.
-- **Regulated `AUTH_REQUIRED` SACs (e.g., Franklin Templeton `BENJI` / `FOBXX`):** Classic Stellar assets with `AUTH_REQUIRED` cannot be held transiently by an un-allowlisted smart contract. For regulated assets, Parallax either (a) requests issuer trustline authorization for the `ParallaxBook` contract address or (b) routes via direct owner-to-owner settlement adapters once issuer partnership is established. Regulated assets are **not** claimed as live on Mainnet until issuer authorization is verified on-chain.
+- **The purchase is a Soroban contract call.** The XLM swap, the fee and the Circle burn happen in one transaction that either completes or reverts.
+- **It works from XLM alone.** A wallet with no USDC trustline can still buy.
+- **It gives Stellar USDC and XLM a new use.** Each purchase starts on Stellar, and sale proceeds return there.
+- **Other apps can build on it.** The contracts, the TypeScript SDK (`@parallaxtoken/stellar-sdk`) and the MCP server are open source.
 
 ---
 
-## 5. Team & Open-Source Commitment
+## 4. Budget (\$50,000)
 
-- **Lead Maintainer:** `warlock-netizen`
-- **GitHub Organization:** [https://github.com/parallaxtoken/parallax](https://github.com/parallaxtoken/parallax)
-- **License:** MIT (all contracts, SDKs, keeper, and web client are public open source).
+Third-party audit fees are not included; we will apply to the SDF Soroban Audit Bank for those. No funds are requested for marketing, token incentives or community education.
+
+| Work area | Milestone 1 | Milestone 2 | Milestone 3 | Total |
+|---|---:|---:|---:|---:|
+| **Contract security and admin controls** | \$11,000 | \$0 | \$5,000 | \$16,000 |
+| **Delivery without a server-held wallet** | \$0 | \$12,000 | \$4,000 | \$16,000 |
+| **Wallet support, SDK and monitoring** | \$4,000 | \$3,000 | \$3,000 | \$10,000 |
+| **Audit fixes and release hardening** | \$0 | \$0 | \$8,000 | \$8,000 |
+| **Total** | **\$15,000** | **\$15,000** | **\$20,000** | **\$50,000** |
+
+---
+
+## 5. Milestones
+
+### Milestone 1: Shared Control and Enforced Security Checks (Month 1, \$15,000)
+
+**Deliverables**
+- Move the `ParallaxCctpEntry` admin to a multi-signature Stellar account (at least 2 of 3 signers).
+- Add a 48-hour public delay to contract upgrades. Emergency pause stays immediate.
+- Make static analysis block a change when it finds a high or critical issue.
+- Add fuzz and property tests for the fee, rounding and XLM swap paths in `ParallaxCctpEntry`.
+- Publish the v2 purchase builders in `@parallaxtoken/stellar-sdk`; npm still has 0.1.0.
+
+**Accepted when**
+- The admin account's signers and thresholds are visible on Stellar Mainnet, and no single signer can upgrade the contract.
+- An upgrade attempted before the delay ends is rejected by a committed test.
+- A test change containing a known high-severity issue fails CI.
+- The new SDK version is on npm and its example builds a Mainnet purchase.
+
+### Milestone 2: Delivery Without a Server-Held Wallet (Months 2 to 3, \$15,000)
+
+**Deliverables**
+- Deploy `ParallaxCctpHookReceiver` on Base, so Circle mints to a contract that holds the buyer's minimum share amount and refund right. The contract and its tests are already in the repository.
+- Send the matching instruction from `ParallaxCctpEntry` and switch Base purchases to this path.
+- Complete a Mainnet round trip from Stellar on Solana and on BNB Chain, or remove that network from the app until it works.
+- Support more Stellar wallets through Stellar Wallets Kit v2.
+
+**Accepted when**
+- A Mainnet Base purchase is delivered with no USDC passing through a Parallax-held wallet.
+- A purchase that misses its minimum is refunded to the buyer on Mainnet without our server.
+- Transaction links for each supported network are in [EVIDENCE.md](EVIDENCE.md).
+
+### Milestone 3: Audit Fixes and Real Usage (Month 4, \$20,000)
+
+**Deliverables**
+- Fix every critical, high and medium finding from the audit, each with a regression test. If no Audit Bank slot is available by month 4, this part waits for the audit and we will say so.
+- Publish uptime and failed-delivery monitoring, with an incident guide.
+- Publish a usage page built only from contract events.
+
+**Proposed On-Chain Targets** (within 60 days of Milestone 2)
+
+| Target | Today | Goal |
+|---|---:|---:|
+| Distinct Stellar wallets that completed a purchase | 1 known (team) | 100 |
+| Completed purchases | At most 6 | 250 |
+| USDC value of purchases | Small test amounts | \$50,000 |
+
+Anyone can check these from the `CrossChainStockInitiatedV2` events of the contract. Team wallets will be listed publicly and excluded from the results.
+
+---
+
+## 6. Maintenance Fix-Log & Regression Invariants
+
+### Live purchase contract
+
+These rules are tested in `contracts/soroban/crates/cctp-entry/src/test.rs`.
+
+| Rule | Test |
+|---|---|
+| The contract keeps only its fee and rounding dust, never the buyer's principal | `test_xlm_to_usdc_and_cctp_cross_chain_stock_buy_zero_custody`, `test_one_sig_v2_usdc_and_xlm_both_approaches_zero_custody` |
+| A malformed recipient or a zero minimum share amount is rejected | `test_rejects_bad_evm_recipient_shape_and_zero_min_shares` |
+| Admin actions and purchases need the exact expected signatures | `test_exact_auth_tree_for_admin_and_user_cctp_burn` |
+
+### Standing orders (Testnet)
+
+`ParallaxBook` lets a user sign an order in real shares instead of tokens, so a stock split or dividend cannot quietly shrink what they receive. It is **not part of this funding request**. These rules are kept under regression tests in `contracts/soroban/crates/book/src/test.rs`:
+
+| Invariant | Description | Verification |
+|---|---|---|
+| **T1: Non-Custodial Residual** | `ParallaxBook` holds no USDC or stock tokens between transactions. | `test_buy_fill_with_live_oracle_share_floor_and_zero_residual` asserts contract balance == 0. |
+| **T2: Share Floor Guarantee** | A fill never delivers fewer real shares than `order.limit`. | `test_buy_reverts_when_share_floor_not_met` asserts `ShareFloorNotMet`. |
+| **T3: Live Multiplier Authority** | The keeper cannot supply its own multiplier; it is read from the SEP-40 Oracle in the same transaction. | `test_live_sep40_oracle_multiplier_and_staleness_checks` |
+| **T4: Pause Fail-Safe** | Pausing stops both new orders and fills. | `test_pause_and_expired_order_guards` asserts `Err(Ok(ParallaxError::Paused))`. |
+| **T8: Exactly-Once Fill** | An order moves `Open -> Filled` before any external call, so a replay reverts. | `test_buy_fill_with_live_oracle_share_floor_and_zero_residual` asserts `OrderNotOpen`. |
+| **T10: Offline Verifiability** | Anyone can check a fill from ledger events. | `test_place_cancel_exact_auths_events_and_ttl` and the `/verify` offline verifier. |
+
+---
+
+## 7. Assets and regulation
+
+- Parallax does not issue stocks. It routes to tokens issued by others, which are certificates or tracker tokens, not shares. Each issuer's terms and country restrictions apply.
+- Regulated Stellar assets that use `AUTH_REQUIRED`, such as Franklin Templeton's `BENJI`, need the issuer's approval before a contract can hold them. Parallax does not claim support for any until that approval is visible on-chain.
+
+---
+
+## 8. Team and open-source commitment
+
+- **Lead maintainer:** `warlock-netizen`
+- **Repository:** [https://github.com/parallaxtoken/parallax](https://github.com/parallaxtoken/parallax)
+- **License:** MIT for the contracts, SDK, keeper and web app.
+- **Contributors:** scoped issues are open in the repository, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to take one.
+
+The longer plan is in [ROADMAP.md](ROADMAP.md).

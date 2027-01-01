@@ -20,6 +20,7 @@ import {
   BinancePegOracle,
   SepOracle,
 } from './helpers/oracles';
+import { readProposalBudget } from './helpers/proposal';
 import {
   STELLAR_TESTNET,
   STELLAR_MAINNET,
@@ -739,16 +740,16 @@ WEB_AUTH_ENDPOINT = "https://auth.example.com"
   // ==========================================
   describe('F17: Grant Proposal & Fix-Log (Boundaries)', () => {
     it('[F17-B01] verifies budget sum mismatch detection (off-by-one check)', () => {
-      const buckets = [18000, 14000, 10000, 8000];
-      const sum = buckets.reduce((a, b) => a + b, 0);
+      const sum = readProposalBudget().areas.reduce((a, row) => a + row[3]!, 0);
       expect(sum).toBe(50000);
       expect(sum + 1).not.toBe(50000);
     });
 
     it('[F17-B02] ensures every bucket in PROPOSAL.md has a positive non-zero allocation', () => {
-      const buckets = [18000, 14000, 10000, 8000];
-      for (const b of buckets) {
-        expect(b > 0).toBe(true);
+      const { areas } = readProposalBudget();
+      expect(areas.length).toBe(4);
+      for (const row of areas) {
+        expect(row[3]! > 0).toBe(true);
       }
     });
 
