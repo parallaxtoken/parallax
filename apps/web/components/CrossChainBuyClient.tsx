@@ -1,5 +1,6 @@
 'use client';
 
+import { portionOf } from '@/lib/spendable';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -134,6 +135,9 @@ interface SettlerReadiness {
   solanaAutoSettleReady: boolean;
 }
 
+const PORTIONS = [50, 100] as const;
+type Portion = (typeof PORTIONS)[number];
+
 export function CrossChainBuyClient({
   ticker,
   venues,
@@ -162,7 +166,8 @@ export function CrossChainBuyClient({
   const networkId = venue.id;
   // A link can fill in the order: ?pay=XLM&amount=25&recipient=0x…
   const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>(params.get('pay')?.toUpperCase() === 'XLM' ? 'XLM' : 'USDC');
-  const [amountStr, setAmountStr] = useState(Number(params.get('amount')) > 0 ? params.get('amount')! : '100');
+  const [amountStr, setAmountStr] = useState(Number(params.get('amount')) > 0 ? params.get('amount')! : '');
+  const [portion, setPortion] = useState<Portion | null>(null);
   const [minSharesStr, setMinSharesStr] = useState('');
   const [minSharesEdited, setMinSharesEdited] = useState(false);
   const [recipient, setRecipient] = useState(params.get('recipient') ?? '');
@@ -238,7 +243,10 @@ export function CrossChainBuyClient({
   useEffect(() => {
     const amt = Number(amountStr);
     setQuoteError(null);
-    if (!Number.isFinite(amt) || amt <= 0) return;
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setQuoteLoading(false);
+      return;
+    }
     let cancelled = false;
     setQuoteLoading(true);
     const timer = setTimeout(() => {
@@ -264,6 +272,13 @@ export function CrossChainBuyClient({
       clearTimeout(timer);
     };
   }, [ticker, networkId, payAsset, amountStr, quoteRecipient]);
+
+  /** Fills in a share of what the wallet can spend, or clears the amount. */
+  const payPortion = (p: Portion | null, asset: 'USDC' | 'XLM') => {
+    setMinSharesEdited(false);
+    setPortion(p);
+    setAmountStr(p && balances.spendable[asset] > 0n ? portionOf(balances.spendable[asset], p) : '');
+  };
 
   const parsedAmount = Number(amountStr);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
@@ -444,9 +459,9 @@ export function CrossChainBuyClient({
       );
       return;
     }
-    if (isMainnetMode() && payAsset === 'XLM' && balances.xlm < payNum + 0.5) {
+    if (isMainnetMode() && payAsset === 'XLM' && Number(balances.spendable.XLM) < Math.round(payNum * 1e7)) {
       setTxError(
-        `Insufficient Stellar XLM balance (${balances.xlm.toFixed(2)} XLM available; need ${(payNum + 0.5).toFixed(2)} XLM including 0.50 XLM reserve for network fees).`
+        `This wallet can spend ${portionOf(balances.spendable.XLM, 100)} XLM. The rest covers Stellar's account reserve and network fees.`
       );
       return;
     }
@@ -777,15 +792,14 @@ export function CrossChainBuyClient({
   }
 
   return (
-    <div className={'mt-4 space-y-4'}>
+    <div className="mt-3 space-y-3">
       {/* Stellar Wallet Bar */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2 empty:hidden">
           {wallet ? (
             <>
               <span className="flex-1 truncate rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-[11px] text-ink">
-                {wallet.publicKey.slice(0, 5)}…{wallet.publicKey.slice(-4)} · {balances.xlm.toFixed(0)} XLM ·{' '}
-                {balances.usdc.toFixed(1)} USDC
+                {wallet.publicKey.slice(0, 5)}…{wallet.publicKey.slice(-4)}
               </span>
               <button
                 type="button"
@@ -811,7 +825,7 @@ export function CrossChainBuyClient({
                 clearWalletError();
                 void connectFreighter();
               }}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
             >
               <Wallet className="size-4" />
               <span>Connect Stellar wallet</span>
@@ -865,7 +879,7 @@ export function CrossChainBuyClient({
           value={recipient}
           onChange={(e) => setRecipient(e.target.value)}
           placeholder={networkId === 'solana' ? 'Paste your Solana address' : 'Paste your 0x… address'}
-          className="w-full rounded-xl border border-rule bg-paper px-3 py-2.5 font-mono text-xs text-ink outline-none focus:border-net"
+          className="w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-xs text-ink outline-none focus:border-net"
         />
         {checkingRecipient && <p className="mt-1 text-[11px] text-graphite">Checking wallet…</p>}
         {checkFailed && (
@@ -886,57 +900,71 @@ export function CrossChainBuyClient({
       {/* Everything below follows from a good address, so it appears once there is one. */}
       {addressReady && (
         <>
-          {/* Pay Asset + Amount */}
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
-                Pay on Stellar
+          {/* Amount and what it is paid in */}
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+              <label htmlFor="buy-amount" className="font-semibold uppercase tracking-wider text-graphite">
+                Amount
               </label>
-              <div className="grid grid-cols-2 gap-1">
-                {(['USDC', 'XLM'] as const).map((asset) => (
-                  <button
-                    key={asset}
-                    type="button"
-                    onClick={() => {
-                      setPayAsset(asset);
-                      setMinSharesEdited(false);
-                      setAmountStr(asset === 'XLM' ? (isMainnetMode() ? '25' : '400') : '100');
-                    }}
-                    className={`rounded-xl border py-2 text-xs font-semibold transition ${
-                      payAsset === asset
-                        ? 'border-net bg-net/15 text-net'
-                        : 'border-rule bg-paper text-ink hover:border-net/50'
-                    }`}
-                  >
-                    {asset}
-                  </button>
-                ))}
-              </div>
+              {wallet && (
+                <span className="flex min-w-0 items-center gap-1.5 text-graphite">
+                  <span className="num truncate font-mono">You can spend {portionOf(balances.spendable[payAsset], 100)}</span>
+                  {balances.spendable[payAsset] > 0n &&
+                    PORTIONS.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        aria-pressed={portion === p}
+                        onClick={() => payPortion(p, payAsset)}
+                        className={`rounded-md px-2 py-1 font-mono font-semibold transition ${
+                          portion === p ? 'bg-net text-white' : 'bg-net/15 text-net hover:bg-net/25'
+                        }`}
+                      >
+                        {p}%
+                      </button>
+                    ))}
+                </span>
+              )}
             </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
-                Amount ({payAsset})
-              </label>
+            <div className="flex items-center gap-1 rounded-xl border border-rule bg-paper p-1 focus-within:border-net">
               <input
+                id="buy-amount"
                 type="number"
-                min="1"
+                min="0"
                 step="any"
+                inputMode="decimal"
+                placeholder="0.00"
                 value={amountStr}
                 onChange={(e) => {
                   setMinSharesEdited(false);
+                  setPortion(null);
                   setAmountStr(e.target.value);
                 }}
-                className="num w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
+                className="num w-full min-w-0 bg-transparent px-2 font-mono text-sm text-ink outline-none"
               />
+              {(['USDC', 'XLM'] as const).map((asset) => (
+                <button
+                  key={asset}
+                  type="button"
+                  aria-pressed={payAsset === asset}
+                  onClick={() => {
+                    if (asset === payAsset) return;
+                    setPayAsset(asset);
+                    // The same share of the other balance, or nothing: an amount in USDC means nothing in XLM.
+                    payPortion(portion, asset);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    payAsset === asset ? 'bg-net/15 text-net' : 'text-graphite hover:text-ink'
+                  }`}
+                >
+                  {asset}
+                </button>
+              ))}
             </div>
           </div>
 
-          {payAsset === 'XLM' && quoteData && (
-            <p className="num font-mono text-[11px] text-graphite">1 XLM ≈ ${quoteData.xlmPriceUsd.toFixed(4)}</p>
-          )}
-
           {/* Live quote */}
-          <div className="rounded-xl border border-rule bg-paper p-3 space-y-1.5 text-xs">
+          {validAmount > 0 && <div className="rounded-xl border border-rule bg-paper px-3 py-2 space-y-1 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-graphite">{ticker} price</span>
               <span className="num font-mono text-ink">
@@ -964,9 +992,9 @@ export function CrossChainBuyClient({
                 {activeQuote ? `${activeQuote.estimatedRealShares.toFixed(4)} ${ticker}` : '–'}
               </span>
             </div>
-          </div>
+          </div>}
 
-          <details className="text-xs text-graphite">
+          {validAmount > 0 && <details className="text-xs text-graphite">
             <summary className="cursor-pointer select-none hover:text-ink">
               You will get at least <span className="num font-mono text-ink">{minSharesStr || '–'}</span> shares
             </summary>
@@ -982,7 +1010,7 @@ export function CrossChainBuyClient({
               }}
               className="num mt-2 w-full rounded-xl border border-rule bg-paper px-3 py-2 font-mono text-sm text-ink outline-none focus:border-net"
             />
-          </details>
+          </details>}
           {quoteError && !quoteLoading && (
             <p role="status" className="rounded-xl border border-rule bg-paper p-3 text-xs text-ink">{quoteError}</p>
           )}
@@ -1031,7 +1059,7 @@ export function CrossChainBuyClient({
             (recipientCheck !== null && !recipientCheck.valid)
           }
           onClick={() => void handleExecute()}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
         >
           {txBusy ? (
             <span>{txStep || 'Signing on Stellar…'}</span>

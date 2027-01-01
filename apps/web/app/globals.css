@@ -89,8 +89,6 @@ p { text-wrap: pretty; }
   rotate: var(--a);
   animation: orbit var(--t) linear infinite;
 }
-/* On phones the card fills the width, so the orbits draw in to pass just above and below it. */
-@media (max-width: 640px) { .orbit { --d: calc(var(--size) * .4 + 330px); --t: calc(var(--turn) * .55); } }
 .orbit::before {
   content: "";
   position: absolute;
@@ -108,6 +106,14 @@ p { text-wrap: pretty; }
   border-radius: 50%;
   box-shadow: 0 10px 28px -8px rgb(22 19 14 / .45);
   animation: orbit-upright var(--t) linear infinite;
+}
+
+/* On phones the card fills the width, so all five share one flat orbit around the page title, evenly spaced. */
+@media (max-width: 639px) {
+  .orbits { position: absolute; inset: 0 0 auto; height: 240px; transform: scaleY(.27); transform-origin: 50% 124px; overflow: clip visible; }
+  .orbit { --d: min(100vw - 44px, 400px); --t: 30s; --a: calc(var(--i) * 72deg); top: 124px; }
+  .orbit-body { box-shadow: none; }
+  .orbit-body > * { width: 28px; height: 28px; transform: scaleY(calc(1 / .27)); }
 }
 
 .card-interactive {

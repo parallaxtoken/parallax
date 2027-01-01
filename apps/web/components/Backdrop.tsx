@@ -13,9 +13,9 @@ const ORBITS: Array<{ id: NetworkLogoId; size: number; seconds: number; angle: n
 /** The moving background of the app pages. Decoration only: it never takes a click or a screen reader's attention. */
 export function Backdrop() {
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-      {ORBITS.map((o) => (
-        <div key={o.id} className="orbit" style={{ '--size': `${o.size}px`, '--turn': `${o.seconds}s`, '--a': `${o.angle}deg` } as CSSProperties}>
+    <div aria-hidden="true" className="orbits pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+      {ORBITS.map((o, i) => (
+        <div key={o.id} className="orbit" style={{ '--size': `${o.size}px`, '--turn': `${o.seconds}s`, '--a': `${o.angle}deg`, '--i': i } as CSSProperties}>
           <span className="orbit-body">
             <ChainLogo id={o.id} className={o.id === 'stellar' ? 'size-16' : 'size-11'} />
           </span>

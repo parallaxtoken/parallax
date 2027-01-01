@@ -488,7 +488,7 @@ export function ReverseStockSellClient({
     'flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50';
 
   return (
-    <div className="mt-4 space-y-4">
+    <div className="mt-3 space-y-3">
       <VenueSelect
         venues={venues}
         value={venue.id}
@@ -533,7 +533,7 @@ export function ReverseStockSellClient({
                         50%
                       </button>
                       <button type="button" onClick={() => sellPortion(1n)} className="rounded bg-net/15 px-1.5 font-semibold text-net">
-                        Max
+                        100%
                       </button>
                     </>
                   )}

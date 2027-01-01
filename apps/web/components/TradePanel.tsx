@@ -49,7 +49,7 @@ export function TradePanel({ ticker, venues }: { ticker: string; venues: VenueLi
   return (
     <section
       aria-labelledby="trade"
-      className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]"
+      className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-4 shadow-[var(--shadow-lift)]"
     >
       <h2 id="trade" className="sr-only">
         {side === 'buy' ? 'Buy' : 'Sell'} {ticker}

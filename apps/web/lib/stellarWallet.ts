@@ -1,5 +1,6 @@
 'use client';
 
+import { spendableXlm, toStroops, type HorizonAccount } from './spendable';
 import {
   Account,
   Asset,
@@ -367,16 +368,17 @@ export async function fetchStellarWalletBalances(publicKey: string): Promise<{
   hasUsdcTrustline: boolean;
   stocks: Record<string, number>;
   allAssets: StellarAssetHolding[];
+  spendable: { XLM: bigint; USDC: bigint };
 }> {
+  const none = { xlm: 0, usdc: 0, hasUsdcTrustline: false, stocks: {}, allAssets: [], spendable: { XLM: 0n, USDC: 0n } };
   try {
     const res = await fetch(`${getHorizonUrl()}/accounts/${publicKey}`, { cache: 'no-store' });
-    if (!res.ok) return { xlm: 0, usdc: 0, hasUsdcTrustline: false, stocks: {}, allAssets: [] };
-    const data = (await res.json()) as {
-      balances?: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
-    };
+    if (!res.ok) return none;
+    const data = (await res.json()) as HorizonAccount;
     const mainnet = isMainnetMode();
     let xlm = 0;
     let usdc = 0;
+    let usdcSpendable = 0n;
     let hasUsdcTrustline = false;
     const stocks: Record<string, number> = {};
     const allAssets: StellarAssetHolding[] = [];
@@ -387,19 +389,19 @@ export async function fetchStellarWalletBalances(publicKey: string): Promise<{
         allAssets.push({ code: 'XLM', issuer: null, balance: val });
       } else if (b.asset_code) {
         allAssets.push({ code: b.asset_code, issuer: b.asset_issuer ?? null, balance: val });
-        if (mainnet) {
-          if (b.asset_code === 'USDC' && b.asset_issuer === MAINNET_USDC_ISSUER) {
-            hasUsdcTrustline = true;
-          }
-        } else if (b.asset_code === 'pUSDC' || b.asset_code === 'USDC') {
+        // Anyone can issue a token called USDC. On mainnet only Circle's counts.
+        const isUsdc = mainnet
+          ? b.asset_code === 'USDC' && b.asset_issuer === MAINNET_USDC_ISSUER
+          : b.asset_code === 'pUSDC' || b.asset_code === 'USDC';
+        if (isUsdc) {
           hasUsdcTrustline = true;
-        }
-        if (b.asset_code === 'pUSDC' || b.asset_code === 'USDC') usdc += val;
-        else stocks[b.asset_code] = val;
+          usdc += val;
+          usdcSpendable += toStroops(b.balance) - toStroops(b.selling_liabilities);
+        } else if (b.asset_code !== 'pUSDC' && b.asset_code !== 'USDC') stocks[b.asset_code] = val;
       }
     }
-    return { xlm, usdc, hasUsdcTrustline, stocks, allAssets };
+    return { xlm, usdc, hasUsdcTrustline, stocks, allAssets, spendable: { XLM: spendableXlm(data), USDC: usdcSpendable } };
   } catch {
-    return { xlm: 0, usdc: 0, hasUsdcTrustline: false, stocks: {}, allAssets: [] };
+    return none;
   }
 }

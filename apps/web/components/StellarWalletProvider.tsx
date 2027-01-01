@@ -13,6 +13,8 @@ export interface StellarBalances {
   usdc: number;
   hasUsdcTrustline: boolean;
   allAssets: StellarAssetHolding[];
+  /** What can be paid with now, in stroops: less reserves, open offers and fees. */
+  spendable: { XLM: bigint; USDC: bigint };
 }
 
 interface StellarWalletContextValue {
@@ -32,6 +34,7 @@ const EMPTY_BALANCES: StellarBalances = {
   usdc: 0,
   hasUsdcTrustline: false,
   allAssets: [],
+  spendable: { XLM: 0n, USDC: 0n },
 };
 const FREIGHTER_SESSION_KEY = 'parallax_freighter_pub_v1';
 
@@ -40,12 +43,14 @@ function toStellarBalances(b: {
   usdc: number;
   hasUsdcTrustline: boolean;
   allAssets: StellarAssetHolding[];
+  spendable: { XLM: bigint; USDC: bigint };
 }): StellarBalances {
   return {
     xlm: b.xlm,
     usdc: b.usdc,
     hasUsdcTrustline: b.hasUsdcTrustline,
     allAssets: b.allAssets,
+    spendable: b.spendable,
   };
 }
 

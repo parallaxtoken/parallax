@@ -12,9 +12,9 @@ export default async function ShelfPage() {
   rows.sort((a, b) => b.venues.length - a.venues.length || a.ticker.localeCompare(b.ticker));
 
   return (
-    <div className="mx-auto w-[min(1180px,calc(100%-24px))] py-10">
+    <div className="mx-auto w-[min(1180px,calc(100%-24px))] pb-10 pt-14 sm:pt-10">
       <h1 className="h2 text-center">The Shelf</h1>
-      <div className="mt-6">
+      <div className="mt-10 sm:mt-6">
         <ShelfBrowser rows={rows} />
       </div>
     </div>

@@ -21,5 +21,5 @@ export function TickerIcon({ src, ticker, size = 44 }: { src: string | null; tic
   // Binance's icons are already round badges; company logos are bare marks that need a ground and some room.
   const plain = !src.includes('/image-stock/');
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} style={{ width: size, height: size }} className={plain ? 'shrink-0 rounded-full object-cover' : `shrink-0 rounded-full object-contain p-[14%] ${WHITE_LOGOS.has(ticker) ? 'bg-[#16130E]' : 'bg-white'}`} />;
+  return <img src={src} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} style={{ width: size, height: size, padding: plain ? 0 : Math.round(size * 0.14) }} className={plain ? 'shrink-0 rounded-full object-cover' : `shrink-0 rounded-full object-contain ${WHITE_LOGOS.has(ticker) ? 'bg-[#16130E]' : 'bg-white'}`} />;
 }

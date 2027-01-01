@@ -20,8 +20,8 @@ export default async function TickerPage({ params }: { params: Promise<{ ticker:
   const [stock] = await stockRows([ticker]);
 
   return (
-    <div className="mx-auto w-[min(460px,calc(100%-24px))] py-10">
-      <header className="mb-5 flex items-center justify-center gap-3">
+    <div className="mx-auto w-[min(420px,calc(100%-24px))] pb-10 pt-14 sm:pt-8">
+      <header className="mb-11 flex items-center justify-center gap-3 sm:mb-4">
         <TickerIcon src={stock!.icon} ticker={ticker} size={44} />
         <h1 className="h2">{ticker}</h1>
       </header>
