@@ -4,7 +4,7 @@ import { ArrowRight, CheckCircle2, Cpu, ExternalLink, Globe, Layers, ShieldCheck
 export const metadata = {
   title: 'Docs — Parallax',
   description:
-    'How Parallax executes non-custodial US stock buys from Stellar Mainnet (USDC & XLM) to Base Mainnet, verified on-chain evidence, and native Stellar RWA ownership coming soon.',
+    'How Parallax executes US stock buys from Stellar Mainnet (USDC & XLM) to Base Mainnet, verified on-chain evidence, and native Stellar RWA ownership coming soon.',
 };
 
 export default function DocsPage() {
@@ -17,7 +17,7 @@ export default function DocsPage() {
           How Parallax Works
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-graphite sm:text-base">
-          Parallax is a non-custodial execution protocol for tokenized US stocks and real-world assets (RWAs) starting
+          Parallax is an execution protocol for tokenized US stocks and real-world assets (RWAs) starting
           on the Stellar Network. Compare wrappers by real share value, pay with <strong className="text-ink">USDC</strong> or{' '}
           <strong className="text-ink">XLM</strong> on Stellar Mainnet, and receive verified shares directly in your wallet.
         </p>
@@ -84,7 +84,7 @@ export default function DocsPage() {
           </div>
 
           <div className="rounded-xl border border-rule bg-paper p-4 space-y-2">
-            <h3 className="text-sm font-semibold text-ink">Non-Custodial Recovery &amp; SDK</h3>
+            <h3 className="text-sm font-semibold text-ink">Recovery and SDK</h3>
             <p className="text-xs leading-relaxed text-graphite">
               Every burn is publicly auditable and recoverable anytime via{' '}
               <Link href="/app/claim" className="font-semibold text-net underline">
@@ -125,7 +125,7 @@ export default function DocsPage() {
             <tbody>
               {[
                 {
-                  label: 'Stellar ParallaxCctpEntry (Soroban v27)',
+                  label: 'Stellar ParallaxCctpEntry (Protocol 30)',
                   text: 'CBI5TAWZE6…IZO3 (Circle Mainnet CCTP V2)',
                   href: 'https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3',
                 },

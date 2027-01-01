@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isRobinhoodBlocked } from '@/lib/server/region';
 import { getSettlerReadiness, settleCrossChainStockTx } from '@/lib/server/settler';
 
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -23,7 +24,9 @@ export async function POST(req: Request) {
       signedIntent?: { message: string; signatureBase64: string; signerAddress: string };
     };
     const txHash = (body.txHash ?? '').trim();
-    const res = await settleCrossChainStockTx(txHash, body.signedIntent);
+    const res = await settleCrossChainStockTx(txHash, body.signedIntent, {
+      robinhoodBlocked: isRobinhoodBlocked(req.headers),
+    });
     return NextResponse.json(res.body, { status: res.status });
   } catch (err) {
     return NextResponse.json(

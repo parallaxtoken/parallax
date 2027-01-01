@@ -12,7 +12,7 @@ export default function StellarComingSoonPage() {
           Parallax Roadmap
         </h1>
         <p className="mt-2 text-sm text-graphite">
-          Non-custodial stock execution from Stellar today; native &amp; pegged stocks directly on Stellar next.
+          Stock execution from Stellar today; native &amp; pegged stocks directly on Stellar next.
         </p>
       </div>
 

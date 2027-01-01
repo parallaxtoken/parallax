@@ -11,7 +11,9 @@ import {
   nativeToScVal,
   rpc,
 } from '@stellar/stellar-sdk';
+import { toEventHash } from 'viem';
 import { acquireIrisBudget } from '@/lib/server/iris';
+import { relayToXlm } from '@/lib/server/autoXlm';
 
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
@@ -33,6 +35,7 @@ const PARALLAX_BASE_REVERSE_ROUTER_HEX = (
 )
   .replace(/^0x/i, '')
   .toLowerCase();
+const MESSAGE_SENT_TOPIC = toEventHash('MessageSent(bytes)');
 // Minimum spendable XLM above Stellar account base + subentry reserves ((2 + subentry_count) * 0.5 XLM)
 const MIN_SPENDABLE_RELAYER_XLM = 0.35;
 
@@ -107,66 +110,6 @@ async function getRelayerXlmBalance(publicKey: string): Promise<{
 }
 
 /**
- * Crash-recovery & idempotency check for Auto-XLM deliveries: inspects the relayer's recent
- * Horizon operations to see if an XLM (`path_payment_strict_send`) or USDC (`payment`) payout to
- * `recipient` matching `expectedUsdc` was already completed in an earlier invocation.
- */
-async function findRecentRelayerDeliveryToUser(params: {
-  relayerPub: string;
-  recipient: string;
-  expectedUsdc: number;
-}): Promise<{ txHash: string; autoXlmDelivered: boolean; deliveredAmount: number } | null> {
-  try {
-    const res = await fetch(
-      `${STELLAR_MAINNET_HORIZON}/accounts/${params.relayerPub}/operations?order=desc&limit=15`,
-      { signal: AbortSignal.timeout(6_000), cache: 'no-store' }
-    );
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      _embedded?: {
-        records?: Array<{
-          type?: string;
-          to?: string;
-          amount?: string;
-          source_amount?: string;
-          transaction_hash?: string;
-          created_at?: string;
-        }>;
-      };
-    };
-    const nowMs = Date.now();
-    for (const op of json._embedded?.records ?? []) {
-      if (op.to !== params.recipient || !op.transaction_hash) continue;
-      const ageMs = op.created_at ? nowMs - Date.parse(op.created_at) : 0;
-      if (ageMs > 30 * 60 * 1000) continue; // only match recent 30m window
-      if (op.type === 'path_payment_strict_send') {
-        const src = Number(op.source_amount ?? 0);
-        if (Math.abs(src - params.expectedUsdc) <= Math.max(0.02, params.expectedUsdc * 0.02)) {
-          return {
-            txHash: op.transaction_hash,
-            autoXlmDelivered: true,
-            deliveredAmount: Number(op.amount ?? 0),
-          };
-        }
-      }
-      if (op.type === 'payment') {
-        const amt = Number(op.amount ?? 0);
-        if (Math.abs(amt - params.expectedUsdc) <= Math.max(0.02, params.expectedUsdc * 0.02)) {
-          return {
-            txHash: op.transaction_hash,
-            autoXlmDelivered: false,
-            deliveredAmount: amt,
-          };
-        }
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Extracts the UTF-8 Stellar StrKey recipient encoded inside Circle CctpForwarder hookData
  * (CCTP V2 message offset 376 + 32-byte header = offset 408).
  */
@@ -220,30 +163,31 @@ async function extractSignedPxlmRecipientFromBaseTx(baseTxHash: string): Promise
           body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'eth_getTransactionReceipt', params: [baseTxHash] }),
           signal: AbortSignal.timeout(7_000),
           cache: 'no-store',
-        }).then((r) => r.json() as Promise<{ result?: { status?: string } | null }>),
+        }).then((r) => r.json() as Promise<{ result?: { status?: string; logs?: Array<{ topics?: string[] }> } | null }>),
       ]);
 
       const receipt = recJson.result;
       const input = txJson.result?.input;
       if (!receipt || receipt.status !== '0x1' || !input || !input.startsWith('0x')) continue;
+      // The destination is only trustworthy when the transaction carries exactly one CCTP burn.
+      const burns = (receipt.logs ?? []).filter((l) => l.topics?.[0] === MESSAGE_SENT_TOPIC).length;
+      if (burns !== 1) return null;
 
       const buf = Buffer.from(input.slice(2), 'hex');
       const magic = Buffer.from('PXLM', 'utf8');
-      let idx = buf.lastIndexOf(magic);
-      while (idx !== -1) {
+      const found: string[] = [];
+      for (let idx = buf.indexOf(magic); idx !== -1; idx = buf.indexOf(magic, idx + 1)) {
         const lenOffset = idx + 4;
-        if (lenOffset < buf.length) {
-          const strLen = buf[lenOffset]!;
-          if ((strLen === 56 || strLen === 69) && lenOffset + 1 + strLen <= buf.length) {
-            const candidate = buf.subarray(lenOffset + 1, lenOffset + 1 + strLen).toString('utf8');
-            if (StrKey.isValidEd25519PublicKey(candidate) || StrKey.isValidMed25519PublicKey(candidate)) {
-              return candidate;
-            }
+        const strLen = buf[lenOffset] ?? 0;
+        if ((strLen === 56 || strLen === 69) && lenOffset + 1 + strLen <= buf.length) {
+          const candidate = buf.subarray(lenOffset + 1, lenOffset + 1 + strLen).toString('utf8');
+          if (StrKey.isValidEd25519PublicKey(candidate) || StrKey.isValidMed25519PublicKey(candidate)) {
+            found.push(candidate);
           }
         }
-        idx = idx > 0 ? buf.lastIndexOf(magic, idx - 1) : -1;
       }
-      return null;
+      // More than one tag (e.g. bundled smart-wallet operations) is ambiguous: refuse.
+      return found.length === 1 ? found[0]! : null;
     } catch {
       /* try fallback RPC */
     }
@@ -290,103 +234,6 @@ async function ensureRelayerUsdcTrustline(relayerKp: Keypair): Promise<void> {
   }
 }
 
-/**
- * Swaps exact freshly-minted Circle USDC on Stellar Mainnet SDEX and deposits 100% of the
- * resulting native XLM directly into the user's signed Stellar wallet (`destinationStellar`)
- * — zero Freighter popups, works even if the user's wallet has no Circle USDC trustline.
- */
-async function autoSwapUsdcToXlmForUser(params: {
-  relayerKp: Keypair;
-  amountUsdc: number;
-  destinationStellar: string;
-}): Promise<{ txHash: string; deliveredXlm: number }> {
-  const { relayerKp, amountUsdc, destinationStellar } = params;
-  const sendAmountStr = Math.max(0.01, Number(amountUsdc.toFixed(7))).toFixed(7);
-  const usdcAsset = new Asset('USDC', STELLAR_CIRCLE_USDC_ISSUER);
-
-  // 1. Live Horizon SDEX strict-send quote
-  const pathUrl =
-    `${STELLAR_MAINNET_HORIZON}/paths/strict-send` +
-    `?source_asset_type=credit_alphanum4&source_asset_code=USDC&source_asset_issuer=${STELLAR_CIRCLE_USDC_ISSUER}` +
-    `&source_amount=${encodeURIComponent(sendAmountStr)}&destination_assets=native`;
-  const pathRes = await fetch(pathUrl, { signal: AbortSignal.timeout(8_000), cache: 'no-store' });
-  if (!pathRes.ok) throw new Error('Stellar Horizon SDEX path quote failed.');
-  const pathJson = (await pathRes.json()) as {
-    _embedded?: {
-      records?: Array<{
-        destination_amount?: string;
-        path?: Array<{ asset_type?: string; asset_code?: string; asset_issuer?: string }>;
-      }>;
-    };
-  };
-  const best = (pathJson._embedded?.records ?? [])[0];
-  const estXlm = Number(best?.destination_amount ?? 0);
-  if (!Number.isFinite(estXlm) || estXlm <= 0) {
-    throw new Error('No Stellar SDEX USDC → XLM liquidity path available.');
-  }
-
-  const intermediatePath = (best?.path ?? []).map((hop) =>
-    hop.asset_type === 'native'
-      ? Asset.native()
-      : new Asset(hop.asset_code ?? 'USDC', hop.asset_issuer ?? STELLAR_CIRCLE_USDC_ISSUER)
-  );
-  const destMinStr = Math.max(0.0000001, estXlm * 0.96).toFixed(7);
-
-  // 2. Load fresh relayer sequence & actual USDC balance (clamp against 1-micro-USDC fee rounding)
-  const acctRes = await fetch(`${STELLAR_MAINNET_HORIZON}/accounts/${relayerKp.publicKey()}`, {
-    signal: AbortSignal.timeout(7_000),
-    cache: 'no-store',
-  });
-  if (!acctRes.ok) throw new Error('Could not reload relayer account for XLM delivery.');
-  const acctJson = (await acctRes.json()) as {
-    sequence?: string;
-    balances?: Array<{ asset_code?: string; asset_issuer?: string; balance?: string }>;
-  };
-  const usdcBalEntry = (acctJson.balances ?? []).find(
-    (b) => b.asset_code === 'USDC' && b.asset_issuer === STELLAR_CIRCLE_USDC_ISSUER
-  );
-  const actualUsdcBal = Number(usdcBalEntry?.balance ?? 0);
-  const safeSendUsdc =
-    Number.isFinite(actualUsdcBal) && actualUsdcBal > 0
-      ? Math.min(amountUsdc, actualUsdcBal)
-      : amountUsdc;
-  const finalSendAmountStr = Math.max(0.01, Number(safeSendUsdc.toFixed(7))).toFixed(7);
-  const { Account } = await import('@stellar/stellar-sdk');
-  const acct = new Account(relayerKp.publicKey(), acctJson.sequence ?? '0');
-
-  const tx = new TransactionBuilder(acct, {
-    fee: '20000',
-    networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
-  })
-    .addOperation(
-      Operation.pathPaymentStrictSend({
-        sendAsset: usdcAsset,
-        sendAmount: finalSendAmountStr,
-        destination: destinationStellar,
-        destAsset: Asset.native(),
-        destMin: destMinStr,
-        path: intermediatePath,
-      })
-    )
-    .setTimeout(120)
-    .build();
-  tx.sign(relayerKp);
-
-  const form = new URLSearchParams({ tx: tx.toXDR() });
-  const submitRes = await fetch(`${STELLAR_MAINNET_HORIZON}/transactions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form.toString(),
-    signal: AbortSignal.timeout(25_000),
-  });
-  const submitJson = (await submitRes.json()) as { hash?: string; successful?: boolean; extras?: unknown };
-  if (!submitRes.ok || !submitJson.hash) {
-    throw new Error(`Horizon XLM delivery failed: ${JSON.stringify(submitJson.extras ?? submitJson).slice(0, 220)}`);
-  }
-
-  return { txHash: submitJson.hash, deliveredXlm: estXlm };
-}
-
 function normalizeGAccount(stellarAccount: string): string | null {
   if (StrKey.isValidEd25519PublicKey(stellarAccount)) return stellarAccount;
   if (StrKey.isValidMed25519PublicKey(stellarAccount)) {
@@ -428,6 +275,7 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
   destinationDomain: number | null;
   amountUsdc: number | null;
   rateLimited?: boolean;
+  messageCount?: number;
 }> {
   const slot = await acquireIrisBudget(1);
   if (!slot.allowed) {
@@ -458,6 +306,7 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
   }
   const payload = (await res.json()) as { messages?: IrisMessageRecord[] };
   const first = payload.messages?.[0];
+  const messageCount = payload.messages?.length ?? 0;
   if (!first) {
     return {
       ready: false,
@@ -486,6 +335,7 @@ async function fetchCircleIrisAttestation(sourceDomain: number, txHash: string):
     attestationHex: first.attestation ?? null,
     destinationDomain: destDom,
     amountUsdc: netUsdc,
+    messageCount,
   };
 }
 
@@ -706,174 +556,72 @@ export async function POST(req: Request) {
         }
       }
 
-      let mintTxHash = '';
-      try {
-        const relayerAccount = await server.getAccount(relayerKp.publicKey());
-        const rawTx = new TransactionBuilder(relayerAccount, {
-          fee: '200000',
-          networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
-        })
-          .addOperation(
-            new Contract(STELLAR_CCTP_FORWARDER).call(
-              'mint_and_forward',
-              nativeToScVal(msgBytes, { type: 'bytes' }),
-              nativeToScVal(attBytes, { type: 'bytes' })
-            )
-          )
-          .setTimeout(180)
-          .build();
-
-        const prepared = await server.prepareTransaction(rawTx);
-        prepared.sign(relayerKp);
-        const sent = await server.sendTransaction(prepared);
-        if (sent.status === 'ERROR') {
-          const errDump = JSON.stringify(sent.errorResult ?? sent);
-          const isBadSeq = /tx_bad_seq|txBadSeq/i.test(errDump);
+      if (isAutoXlmMode) {
+        const nonceHex = msgBytes.subarray(12, 44).toString('hex');
+        if (!finalXlmRecipient || !iris.amountUsdc || iris.messageCount !== 1 || nonceHex.length !== 64) {
           return NextResponse.json(
-            {
-              ok: false,
-              fallbackToWallet: !isAutoXlmMode && !isBadSeq,
-              error: isBadSeq ? 'Relayer busy processing another delivery; retrying…' : `Auto-relay rejected: ${errDump}`,
-            },
-            { status: isBadSeq ? 503 : 400 }
+            { ok: false, fallbackToWallet: false, error: 'This burn cannot be matched to one destination; it needs manual review.' },
+            { status: 400 }
           );
         }
-
-        const polled = await server.pollTransaction(sent.hash, { attempts: 18 });
-        if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
-          return NextResponse.json(
-            {
-              ok: false,
-              fallbackToWallet: false,
-              error: `Stellar relay status: ${polled.status}. Retrying…`,
-            },
-            { status: 503 }
-          );
-        }
-        mintTxHash = sent.hash;
-      } catch (mintErr) {
-        const mMsg = mintErr instanceof Error ? mintErr.message : String(mintErr);
-        const nonceUsed = /nonce.*already|already.*used|Error\(Contract,\s*#(7|10|6908)\)/i.test(mMsg);
-        // Crash-recovery for Auto-XLM mode: if mint_and_forward already succeeded in an earlier
-        // request that timed out before the SDEX XLM swap finished, recover seamlessly!
-        if (nonceUsed && isAutoXlmMode && finalXlmRecipient && iris.amountUsdc && iris.amountUsdc > 0) {
-          const existing = await findRecentRelayerDeliveryToUser({
-            relayerPub: relayerKp.publicKey(),
-            recipient: finalXlmRecipient,
-            expectedUsdc: iris.amountUsdc,
-          });
-          if (existing) {
-            return NextResponse.json({
-              ok: true,
-              relayed: true,
-              autoXlmDelivered: existing.autoXlmDelivered,
-              txHash: existing.txHash,
-              recipient: finalXlmRecipient,
-              amountUsdc: iris.amountUsdc,
-              deliveredXlm: existing.autoXlmDelivered ? existing.deliveredAmount : undefined,
-              note: existing.autoXlmDelivered
-                ? `Deposited ~${existing.deliveredAmount.toFixed(2)} native XLM directly into ${finalXlmRecipient.slice(0, 6)}… on Stellar Mainnet!`
-                : `Delivered ${existing.deliveredAmount.toFixed(4)} native USDC to ${finalXlmRecipient.slice(0, 6)}… on Stellar Mainnet!`,
-            });
-          }
-          const freshRelayer = await getRelayerXlmBalance(relayerKp.publicKey());
-          if (freshRelayer.usdcBalance < iris.amountUsdc * 0.98) {
-            throw mintErr; // Already minted & no pending USDC sitting in relayer -> standard 409 alreadyMinted
-          }
-          // Pending USDC from this burn is sitting in relayer -> fall through to complete the SDEX XLM swap!
-          mintTxHash = '';
-        } else {
-          throw mintErr;
-        }
+        const result = await relayToXlm({
+          key: `${sourceDomain}:${nonceHex}`,
+          relayerKp,
+          server,
+          forwarderId: STELLAR_CCTP_FORWARDER,
+          usdc: new Asset('USDC', STELLAR_CIRCLE_USDC_ISSUER),
+          message: msgBytes,
+          attestation: attBytes,
+          amountUsdc: iris.amountUsdc,
+          recipient: finalXlmRecipient,
+          recipientHasUsdc: (await checkStellarUsdcTrustline(finalXlmRecipient)).hasUsdc,
+        });
+        return NextResponse.json(result.body, { status: result.status });
       }
 
-      // If Direct-to-XLM mode: immediately swap exact received USDC -> native XLM directly into user's signed Stellar wallet!
-      if (isAutoXlmMode && finalXlmRecipient && iris.amountUsdc && iris.amountUsdc > 0) {
-        let xlmResult: { txHash: string; deliveredXlm: number } | null = null;
-        let lastErr = '';
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          try {
-            xlmResult = await autoSwapUsdcToXlmForUser({
-              relayerKp,
-              amountUsdc: iris.amountUsdc,
-              destinationStellar: finalXlmRecipient,
-            });
-            break;
-          } catch (swapErr) {
-            lastErr = swapErr instanceof Error ? swapErr.message : String(swapErr);
-            await new Promise((r) => setTimeout(r, 1_500));
-          }
-        }
-        if (xlmResult) {
-          return NextResponse.json({
-            ok: true,
-            relayed: true,
-            autoXlmDelivered: true,
-            method: 'mint_and_forward_to_xlm',
-            txHash: xlmResult.txHash,
-            mintTxHash: mintTxHash || xlmResult.txHash,
-            explorerUrl: `https://stellar.expert/explorer/public/tx/${xlmResult.txHash}`,
-            recipient: finalXlmRecipient,
-            amountUsdc: iris.amountUsdc,
-            deliveredXlm: xlmResult.deliveredXlm,
-            note: `Deposited ~${xlmResult.deliveredXlm.toFixed(2)} native XLM directly into ${finalXlmRecipient.slice(0, 6)}… on Stellar Mainnet (0 Stellar popups)!`,
-          });
-        }
-        // Safety fallback: if SDEX failed twice after mint succeeded, send raw USDC if user has trustline
-        const userTrust = await checkStellarUsdcTrustline(finalXlmRecipient);
-        if (userTrust.hasUsdc) {
-          try {
-            const acctRes = await fetch(`${STELLAR_MAINNET_HORIZON}/accounts/${relayerKp.publicKey()}`);
-            const acctJson = (await acctRes.json()) as { sequence?: string };
-            const { Account } = await import('@stellar/stellar-sdk');
-            const acct = new Account(relayerKp.publicKey(), acctJson.sequence ?? '0');
-            const payTx = new TransactionBuilder(acct, {
-              fee: '20000',
-              networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
-            })
-              .addOperation(
-                Operation.payment({
-                  destination: finalXlmRecipient,
-                  asset: new Asset('USDC', STELLAR_CIRCLE_USDC_ISSUER),
-                  amount: iris.amountUsdc.toFixed(7),
-                })
-              )
-              .setTimeout(120)
-              .build();
-            payTx.sign(relayerKp);
-            const payRes = await fetch(`${STELLAR_MAINNET_HORIZON}/transactions`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-              body: new URLSearchParams({ tx: payTx.toXDR() }).toString(),
-            });
-            const payJson = (await payRes.json()) as { hash?: string };
-            if (payRes.ok && payJson.hash) {
-              return NextResponse.json({
-                ok: true,
-                relayed: true,
-                autoXlmDelivered: false,
-                method: 'mint_and_forward_usdc_fallback',
-                txHash: payJson.hash,
-                mintTxHash: mintTxHash || payJson.hash,
-                recipient: finalXlmRecipient,
-                amountUsdc: iris.amountUsdc,
-                note: `Delivered ${iris.amountUsdc.toFixed(4)} native USDC directly to ${finalXlmRecipient.slice(0, 6)}… (SDEX swap fallback: ${lastErr.slice(0, 80)}).`,
-              });
-            }
-          } catch {
-            /* surface error below */
-          }
-        }
+      const relayerAccount = await server.getAccount(relayerKp.publicKey());
+      const rawTx = new TransactionBuilder(relayerAccount, {
+        fee: '200000',
+        networkPassphrase: STELLAR_MAINNET_PASSPHRASE,
+      })
+        .addOperation(
+          new Contract(STELLAR_CCTP_FORWARDER).call(
+            'mint_and_forward',
+            nativeToScVal(msgBytes, { type: 'bytes' }),
+            nativeToScVal(attBytes, { type: 'bytes' })
+          )
+        )
+        .setTimeout(180)
+        .build();
+
+      const prepared = await server.prepareTransaction(rawTx);
+      prepared.sign(relayerKp);
+      const sent = await server.sendTransaction(prepared);
+      if (sent.status === 'ERROR') {
+        const errDump = JSON.stringify(sent.errorResult ?? sent);
+        const isBadSeq = /tx_bad_seq|txBadSeq/i.test(errDump);
+        return NextResponse.json(
+          {
+            ok: false,
+            fallbackToWallet: !isBadSeq,
+            error: isBadSeq ? 'Relayer busy processing another delivery; retrying…' : `Auto-relay rejected: ${errDump}`,
+          },
+          { status: isBadSeq ? 503 : 400 }
+        );
+      }
+
+      const polled = await server.pollTransaction(sent.hash, { attempts: 18 });
+      if (polled.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
         return NextResponse.json(
           {
             ok: false,
             fallbackToWallet: false,
-            mintTxHash: mintTxHash || undefined,
-            error: `USDC minted on Stellar, retrying XLM delivery: ${lastErr}`,
+            error: `Stellar relay status: ${polled.status}. Retrying…`,
           },
           { status: 503 }
         );
       }
+      const mintTxHash = sent.hash;
 
       return NextResponse.json({
         ok: true,
@@ -891,6 +639,14 @@ export async function POST(req: Request) {
     const caller = (body.callerStellarAddress ?? '').trim();
     if (!StrKey.isValidEd25519PublicKey(caller)) {
       return NextResponse.json({ ok: false, error: 'Valid Stellar G… caller address is required.' }, { status: 400 });
+    }
+
+    // A hand-submitted mint into the relayer would bypass its delivery record and strand the funds.
+    if (hookRecipient && hookRecipient === getStellarRelayerKeypair()?.publicKey()) {
+      return NextResponse.json(
+        { ok: false, fallbackToWallet: false, error: 'This XLM-delivery burn can only be completed by automatic relay.' },
+        { status: 400 }
+      );
     }
 
     const targetAccount = hookRecipient ?? caller;

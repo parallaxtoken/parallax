@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { EditionBanner } from './EditionBanner';
+import { Logo } from './Logo';
 
 if (typeof window !== 'undefined') {
   gsap.registerPlugin(useGSAP);
@@ -116,14 +117,7 @@ export function Nav() {
           className="flex items-center justify-between gap-2 rounded-[var(--radius-capsule)] bg-[#16130E]/95 px-3 py-2 text-[#F4EFE5] ring-1 ring-white/10 backdrop-blur-xl shadow-[0_18px_40px_-20px_rgba(0,0,0,.55)]"
         >
           <Link href="/" className="group flex items-center gap-2.5 pl-2 font-display text-xl tracking-tight">
-            <svg className="size-6 text-net transition-transform duration-300 group-hover:rotate-45" viewBox="0 0 100 100" fill="none">
-              <circle cx="50" cy="50" r="44" fill="#00B07A" fillOpacity="0.15" />
-              <circle cx="50" cy="50" r="40" stroke="#00B07A" strokeWidth="6" strokeDasharray="140 30" strokeLinecap="round" />
-              <path d="M 50 16 C 68 34, 68 66, 50 84 C 32 66, 32 34, 50 16 Z" stroke="#00B07A" strokeWidth="6" strokeLinejoin="round" />
-              <path d="M 16 50 C 34 68, 66 68, 84 50 C 66 32, 34 32, 16 50 Z" stroke="#00B07A" strokeWidth="6" strokeLinejoin="round" />
-              <circle cx="50" cy="50" r="7" fill="#F4EFE5" />
-              <circle cx="50" cy="50" r="3.5" fill="#16130E" />
-            </svg>
+            <Logo className="size-6 transition-transform duration-300 group-hover:rotate-45" />
             <span className="font-semibold text-[#F4EFE5]">Parallax</span>
           </Link>
 

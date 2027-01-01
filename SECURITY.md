@@ -23,3 +23,9 @@ See `INVARIANTS.md`. The contract has no admin withdrawal, no custody between tr
 ## Reporting
 
 Open a private security advisory on the GitHub repository.
+
+## Custody and operations
+
+Automatic stock delivery is **not** fully non-custodial: Circle mints USDC to a server-held settler wallet, which then swaps it for the user. The Stellar entry contract also has a single admin key that can pause or upgrade it. Direct XLM return likewise passes through a server relayer.
+
+- Automatic XLM relay requires the Convex deployment (`relayClaims` table). Without it, delivery is refused.

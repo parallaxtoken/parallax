@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import {
   ArrowRight,
-  CheckCircle2,
   Coins,
   ExternalLink,
   Layers,
@@ -19,14 +18,14 @@ const EVIDENCE_ITEMS = [
   {
     label: 'Stellar Mainnet Contract',
     value: 'CBI5…IZO3',
-    detail: 'Soroban v27 ParallaxCctpEntry wired to Circle Mainnet CCTP V2',
+    detail: 'Soroban ParallaxCctpEntry wired to Circle Mainnet CCTP V2',
     href: 'https://stellar.expert/explorer/public/contract/CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3',
     linkText: 'StellarExpert',
   },
   {
     label: 'Live Mainnet Burn (NVDA)',
     value: 'Ledger 65,855,878',
-    detail: 'SEP-53 signed wallet intent + non-custodial USDC burn on Stellar',
+    detail: 'SEP-53 signed wallet intent + USDC burn on Stellar',
     href: 'https://stellar.expert/explorer/public/tx/b3fc4710d2fd5232ca0dc508465caf33dadc08cedb9a393961545682fa39ef51',
     linkText: 'Verify Burn',
   },
@@ -40,7 +39,7 @@ const EVIDENCE_ITEMS = [
   {
     label: 'Official Stellar SDK',
     value: '@parallaxtoken/stellar-sdk',
-    detail: 'Published live on npm (v0.1.0) · 92/92 unit tests passing',
+    detail: 'Published live on npm (v0.1.0) · 99 unit tests passing',
     href: 'https://www.npmjs.com/package/@parallaxtoken/stellar-sdk',
     linkText: 'View on npm',
   },
@@ -51,13 +50,13 @@ const HOW_IT_WORKS = [
     step: '01',
     icon: Coins,
     title: 'Pay in USDC or XLM on Stellar',
-    body: 'Connect Freighter on Stellar Mainnet. Spend Circle USDC directly or pay with native XLM — Parallax routes XLM → USDC atomically through Stellar’s native SDEX with zero custody.',
+    body: 'Connect Freighter on Stellar Mainnet. Spend Circle USDC directly or pay with native XLM — Parallax routes XLM into USDC on Stellar through Aquarius.',
   },
   {
     step: '02',
     icon: ShieldCheck,
-    title: 'Bind Your Wallet & Burn on Soroban',
-    body: 'Sign an off-chain SEP-53 message locking your destination wallet, then confirm your Soroban burn on ParallaxCctpEntry. Circle CCTP V2 attests and forwards native USDC.',
+    title: 'Confirm Once in Freighter',
+    body: 'One signature binds your destination wallet and burns USDC on ParallaxCctpEntry. Circle CCTP V2 then forwards native USDC.',
   },
   {
     step: '03',
@@ -91,7 +90,7 @@ export default async function Landing() {
             </h1>
 
             <p data-hero="body" className="max-w-xl text-base leading-relaxed text-graphite sm:text-[1.06rem]">
-              Non-custodial real-world asset (RWA) execution starting on the Stellar Network. Compare tokenized
+              Compare tokenized
               equities by true shares per dollar, pay in <strong className="font-medium text-ink">USDC</strong> or{' '}
               <strong className="font-medium text-ink">XLM</strong>, and receive verified shares straight in your wallet.
             </p>
@@ -118,22 +117,6 @@ export default async function Landing() {
               </Link>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 pt-2 text-xs sm:grid-cols-3">
-              {[
-                '1. Pay USDC or XLM on Stellar',
-                '2. Circle CCTP V2 → Base Mainnet',
-                '3. Real stock lands in your wallet',
-              ].map((item) => (
-                <div
-                  key={item}
-                  data-hero="step"
-                  className="flex items-center gap-2 rounded-xl border border-rule bg-paper-3 px-3 py-2.5 font-medium text-ink transition hover:border-net/40"
-                >
-                  <CheckCircle2 className="size-3.5 shrink-0 text-net" />
-                  <span>{item}</span>
-                </div>
-              ))}
-            </div>
           </HeroEntrance>
 
           <div className="mx-auto w-full max-w-[440px] lg:col-span-5 lg:max-w-none">
@@ -243,7 +226,6 @@ export default async function Landing() {
         <ScrollReveal>
           <div data-reveal className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-mono text-xs uppercase tracking-widest text-graphite">Wrappers quote. Shares decide.</p>
               <h2 id="strip" className="font-display mt-1 text-2xl font-semibold text-ink">
                 Live Market Shelf
               </h2>
@@ -268,7 +250,7 @@ export default async function Landing() {
             <div data-reveal className="flex flex-wrap items-center gap-2.5">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-session/20 px-3 py-1 font-mono text-xs font-semibold text-ink">
                 <Sparkles className="size-3.5 text-session" />
-                Coming Soon on Stellar Network
+                On the roadmap
               </span>
               <span className="font-mono text-xs text-graphite">Phase 3 · Native Stellar RWAs</span>
             </div>
@@ -338,7 +320,7 @@ export default async function Landing() {
                 Compare real shares and buy from Stellar today.
               </h2>
               <p className="text-sm text-[#F4EFE5]/70">
-                Non-custodial, open-source, and verified live on Stellar Mainnet &amp; Base Mainnet.
+                Open source and verified live on Stellar Mainnet &amp; Base Mainnet.
               </p>
             </div>
             <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row">

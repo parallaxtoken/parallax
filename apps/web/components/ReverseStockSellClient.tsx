@@ -810,13 +810,7 @@ export function ReverseStockSellClient({
               ) : (
                 <ChainLogo id={sourceChain} className="size-4" />
               )}
-              <span>
-                {sourceChain === 'base'
-                  ? 'Connect Base Wallet'
-                  : sourceChain === 'robinhood'
-                    ? 'Connect Robinhood Chain Wallet'
-                    : 'Connect Solana Wallet'}
-              </span>
+              <span>Connect Wallet</span>
             </button>
           )}
         </div>
@@ -910,7 +904,11 @@ export function ReverseStockSellClient({
         ]}
       />
 
+      {/* The sell form appears only after a source wallet is connected. */}
+      {activeSourceAddress && (
+      <>
       {/* Recipient Stellar Wallet Address */}
+      {sourceChain !== 'robinhood' && (
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <label className="block text-xs font-semibold uppercase tracking-wider text-graphite">
@@ -943,10 +941,17 @@ export function ReverseStockSellClient({
           </p>
         )}
       </div>
+      )}
+
+      {sourceChain === 'robinhood' && (
+        <p className="rounded-xl border border-rule bg-paper p-3 text-xs text-ink">
+          Selling from Robinhood Chain takes place on Jumper (an external site). You receive USDC in your wallet on Base, not on Stellar.
+        </p>
+      )}
 
       {/* Receive Asset (USDC | XLM) + Sell Amount with Max/50% */}
-      <div className="grid grid-cols-2 gap-2">
-        <div>
+      <div className={sourceChain === 'robinhood' ? 'grid gap-2' : 'grid grid-cols-2 gap-2'}>
+        <div className={sourceChain === 'robinhood' ? 'hidden' : undefined}>
           <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
             Receive on Stellar
           </label>
@@ -1022,7 +1027,7 @@ export function ReverseStockSellClient({
       )}
 
       {/* Min Receive Slippage Floor */}
-      <div>
+      <div className={sourceChain === 'robinhood' ? 'hidden' : undefined}>
         <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
           Min {receiveAsset} Received
         </label>
@@ -1062,7 +1067,7 @@ export function ReverseStockSellClient({
                 : 'Jupiter xStock -> USDC'}
           </span>
         </div>
-        <div className="flex items-center justify-between">
+        <div className={sourceChain === 'robinhood' ? 'hidden' : 'flex items-center justify-between'}>
           <span className="text-graphite">Fees (Circle CCTP V2)</span>
           <span className="num font-mono text-ink">
             {quote ? `$${quote.cctpBridgeFeeUsd.toFixed(2)}` : '–'}
@@ -1070,13 +1075,17 @@ export function ReverseStockSellClient({
         </div>
         <div className="flex items-center justify-between border-t border-rule pt-1.5 font-semibold text-net">
           <span className="inline-flex items-center gap-1.5">
-            Est. {receiveAsset} Received
+            {sourceChain === 'robinhood' ? 'Est. USDC on Base' : `Est. ${receiveAsset} Received`}
             {loading && <Loader2 className="size-3 animate-spin text-graphite" />}
           </span>
           <span className="num font-mono">
-            {estimatedReceive !== null
-              ? `${estimatedReceive.toFixed(receiveAsset === 'USDC' ? 4 : 2)} ${receiveAsset}`
-              : '–'}
+            {sourceChain === 'robinhood'
+              ? quote
+                ? `${quote.usdcOutGross.toFixed(4)} USDC`
+                : '–'
+              : estimatedReceive !== null
+                ? `${estimatedReceive.toFixed(receiveAsset === 'USDC' ? 4 : 2)} ${receiveAsset}`
+                : '–'}
           </span>
         </div>
       </div>
@@ -1259,8 +1268,12 @@ export function ReverseStockSellClient({
       )}
 
       <p className="text-[10px] leading-relaxed text-graphite">
-        Non-custodial reverse bridge via immutable Base router (<code>0xEf6A…5cf3</code>) + Circle CCTP V2. Subject to issuer terms &amp; regional eligibility.
+        {sourceChain === 'robinhood'
+          ? 'Third-party swap via Jumper / LI.FI. Subject to issuer terms & regional eligibility.'
+          : 'Reverse bridge via Base router (0xEf6A…5cf3) + Circle CCTP V2. Subject to issuer terms & regional eligibility.'}
       </p>
+      </>
+      )}
     </div>
   );
 }

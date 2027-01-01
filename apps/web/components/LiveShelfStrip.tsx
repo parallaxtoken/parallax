@@ -14,10 +14,10 @@ async function safe(t: string): Promise<ShelfView | null> {
 export async function LiveShelfStrip() {
   const [nvda, spy] = await Promise.all([safe('NVDA'), safe('SPY')]);
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
       {[nvda, spy].map((s, i) =>
         s ? (
-          <article key={s.ticker} className="rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]">
+          <article key={s.ticker} className="min-w-0 rounded-[var(--radius-card)] border border-rule bg-paper-3 p-5 shadow-[var(--shadow-lift)]">
             <header className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-2xl font-semibold">{s.ticker}</h3>
             </header>

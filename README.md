@@ -8,13 +8,12 @@
   <a href="STELLAR.md"><img alt="Stellar Smart Contracts" src="https://img.shields.io/badge/Stellar-Protocol%2030%20Bell-7D00FF?style=for-the-badge&logo=stellar"></a>
   <a href="https://www.npmjs.com/package/@parallaxtoken/stellar-sdk"><img alt="npm SDK" src="https://img.shields.io/badge/npm-@parallaxtoken%2Fstellar--sdk-CB3837?style=for-the-badge&logo=npm"></a>
   <a href="https://github.com/parallaxtoken/parallax/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/parallaxtoken/parallax/ci.yml?style=for-the-badge&label=CI"></a>
-  <img alt="custody" src="https://img.shields.io/badge/custody-non--custodial-00B07A?style=for-the-badge">
   <a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-16130E?style=for-the-badge"></a>
 </p>
 
 <p align="center">
   <b>Wrappers quote. Shares decide.</b><br />
-  <b>1-signature non-custodial US stock &amp; stablecoin execution from Stellar Mainnet (<code>USDC</code> &amp; native <code>XLM</code>) via Soroban Protocol 30, Aquarius AMM, and Circle CCTP V2.</b>
+  <b>1-signature US stock &amp; stablecoin execution from Stellar Mainnet (<code>USDC</code> &amp; native <code>XLM</code>) via Soroban Protocol 30, Aquarius AMM, and Circle CCTP V2.</b>
 </p>
 
 > **Live Mainnet Web App:** [https://web-mu-rosy-80.vercel.app](https://web-mu-rosy-80.vercel.app) · **Shelf:** [`/app`](https://web-mu-rosy-80.vercel.app/app) · **Clean USDC/XLM Swap:** [`/app/swap`](https://web-mu-rosy-80.vercel.app/app/swap) · **Parallax Agent:** [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit)  
@@ -98,7 +97,7 @@ Per the **Full Orbit** judging guidelines (*"If something is unfinished or mocke
 Tokenized US equities (`NVDA`, `AAPL`, `TSLA`, `MSFT`, `GOOGL`, `AMZN`, `META`, `SPY`, `QQQ`) trade across multiple issuers (**bStocks**, **Ondo**, **xStocks**, and **Base Mainnet `*c`**) at different token units, spreads, and liquidity depths.
 
 - **The Shelf (`/app`):** Compares tokenized equities in **real shares per dollar** using live on-chain unit multipliers and independent market feeds, with issuer color legends, clean sector filters, 7-day weighing charts, and Dark/Light mode.
-- **1-Signature Non-Custodial Buy from Stellar (`/app/t/[ticker]`):** Connect **Freighter** on Stellar Mainnet, pay in **`USDC`** or native **`XLM`** (swapped atomically inside Soroban via Aquarius `CA6PU…CJBE` — works even on wallets with **no Circle USDC trustline**), and confirm **1 single Freighter signature** to burn USDC over Circle CCTP V2 and receive verified tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) straight in your Base Mainnet wallet — or route to Solana (`xStocks`) and BNB Chain (`bStocks`).
+- **1-Signature Buy from Stellar (`/app/t/[ticker]`):** Connect **Freighter** on Stellar Mainnet, pay in **`USDC`** or native **`XLM`** (swapped atomically inside Soroban via Aquarius `CA6PU…CJBE` — works even on wallets with **no Circle USDC trustline**), and confirm **1 single Freighter signature** to burn USDC over Circle CCTP V2 and receive verified tokenized stocks (`NVDAc`, `TSLAc`, `AAPLc`, `MSFTc`, `GOOGLc`, `AMZNc`, `METAc`, `wtSPYM`, `wtQQQM`) straight in your Base Mainnet wallet — or route to Solana (`xStocks`) and BNB Chain (`bStocks`).
 - **Clean Swap (`/app/swap`), Parallax Agent (`/app/orbit`) & Recovery (`/app/claim`):** 1-signature cross-chain stablecoin/XLM swaps, natural-language multi-account agent payouts, and permissionless `/app/claim` settlement & recovery for any Stellar or Base CCTP burn hash.
 
 ---
@@ -136,7 +135,7 @@ Today, deep tokenized US equity liquidity lives primarily on Base Mainnet, Solan
 
 | Protocol | Primary Focus | How Parallax Complements & Differs |
 | :--- | :--- | :--- |
-| **Pods** *(SCF RWA)* | Permissioned Soroban RFQ settlement for allowlisted institutional market makers | Parallax unlocks **public, non-custodial US equity liquidity today** from Stellar Mainnet (`USDC` & `XLM`, 1 signature) into Base Mainnet, Solana, and BSC, normalizing every wrapper into true shares (`Wrappers quote. Shares decide.`). |
+| **Pods** *(SCF RWA)* | Permissioned Soroban RFQ settlement for allowlisted institutional market makers | Parallax unlocks **public US equity liquidity today** from Stellar Mainnet (`USDC` & `XLM`, 1 signature) into Base Mainnet, Solana, and BSC, normalizing every wrapper into true shares (`Wrappers quote. Shares decide.`). |
 | **DeFindex** *(SCF DeFi)* | Composable SEP-56 automated yield vault strategies | Parallax focuses on **cross-issuer tokenized-stock execution & share-floor protection** (not yield vaults) and ships a public TypeScript SDK (`@parallaxtoken/stellar-sdk`) + MCP server (`POST /mcp`). |
 | **Raw Circle CCTP V2** | Base USDC burn/mint transport across chains | Raw CCTP only bridges USDC and requires a Circle USDC trustline; Parallax adds **1-signature atomic Aquarius `XLM → USDC → CCTP V2` (even with 0 USDC trustline), on-chain `delivery_recipient` stock auto-delivery, 1-click Base→Stellar reverse off-ramp, 10-stroop canonical rounding, and `/app/claim` recovery**. |
 

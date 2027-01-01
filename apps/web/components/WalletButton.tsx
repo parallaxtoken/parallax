@@ -93,7 +93,7 @@ export function WalletButton() {
         <div className="absolute right-0 top-12 z-50 w-72 rounded-2xl border border-rule bg-paper-3 p-4 text-ink shadow-[0_24px_50px_-12px_rgba(0,0,0,0.45)] space-y-3">
           <div>
             <p className="text-sm font-semibold text-ink">Connect Stellar Wallet</p>
-            <p className="text-xs text-graphite">Sign non-custodial stock buys from Stellar.</p>
+            <p className="text-xs text-graphite">Sign stock buys from Stellar.</p>
           </div>
 
           <div className="space-y-2">
@@ -116,11 +116,11 @@ export function WalletButton() {
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink transition hover:border-net disabled:opacity-50"
             >
               <Wallet className="size-3.5" />
-              <span>Connect Varial / Freighter</span>
+              <span>Connect Freighter</span>
             </button>
 
             <p className="text-[11px] leading-snug text-graphite">
-              Supports Varial (formerly Freighter) on Stellar Mainnet for stocks, stablecoins, and multi-account payouts.
+              Works on Stellar Mainnet for stocks, stablecoins, and multi-account payouts.
             </p>
           </div>
 

@@ -319,7 +319,7 @@ export function BalanceArtifact({ className = '' }: { className?: string }) {
               <g data-ba="pill">
                 <rect x="-118" y="148" width="236" height="54" rx="16" fill="#E7F7F0" />
                 <text x="-102" y="179" fontFamily="var(--font-sans)" fontSize="12.5" fontWeight="600" fill="#00805A">
-                  Non-custodial · Verified on-chain
+                  Verified on-chain
                 </text>
               </g>
             </g>

@@ -26,7 +26,7 @@ jobs:
       - name: Unit tests
         run: |
           pnpm -r --if-present test
-          pnpm exec tsx --test apps/web/lib/__tests__/eip5792.test.ts apps/web/lib/__tests__/cctpEnvelope.test.ts apps/web/lib/__tests__/robinhood.test.ts
+          pnpm exec tsx --test apps/web/lib/__tests__/eip5792.test.ts apps/web/lib/__tests__/cctpEnvelope.test.ts apps/web/lib/__tests__/robinhood.test.ts apps/web/lib/__tests__/shareFloor.test.ts apps/web/lib/__tests__/region.test.ts
       - name: Protocol hygiene tests
         run: pnpm test:hygiene
       - name: E2E opaque-box requirements test suite

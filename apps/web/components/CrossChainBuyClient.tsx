@@ -1316,7 +1316,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             .
           </>
         ) : (
-          'Non-custodial execution. Tokenized stocks are issuer-backed certificates subject to issuer terms and regional eligibility; not investment advice.'
+          'Tokenized stocks are issuer-backed certificates subject to issuer terms and regional eligibility; not investment advice.'
         )}
       </p>
 

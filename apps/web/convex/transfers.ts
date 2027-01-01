@@ -79,6 +79,8 @@ export const claimSettlement = mutation({
     existingRecipient: v.optional(v.string()),
     existingDestinationNetwork: v.optional(v.string()),
     existingAmountUsdc: v.optional(v.number()),
+    existingRawTx: v.optional(v.string()),
+    existingTxExpiry: v.optional(v.number()),
   }),
   handler: async (ctx, args) => {
     assertSecret(args.secret);
@@ -112,6 +114,8 @@ export const claimSettlement = mutation({
             existingRecipient: existing.userAddress,
             existingDestinationNetwork: existing.destinationNetwork,
             existingAmountUsdc: existing.amountUsdc,
+            existingRawTx: existing.rawTx,
+            existingTxExpiry: existing.txExpiry,
           };
         }
         if (now - existing.updatedAtMs < 90_000) {
@@ -137,6 +141,8 @@ export const claimSettlement = mutation({
         amountUsdc: args.amountUsdc,
         minSharesWad: '0',
         status: 'SETTLING',
+        rawTx: undefined,
+        txExpiry: undefined,
         updatedAtMs: now,
       });
       return { acquired: true };
@@ -174,6 +180,8 @@ export const record = mutation({
     amountUsdc: v.number(),
     minSharesWad: v.string(),
     status: v.string(),
+    rawTx: v.optional(v.string()),
+    txExpiry: v.optional(v.number()),
   },
   returns: v.string(),
   handler: async (ctx, args) => {
@@ -201,6 +209,8 @@ export const record = mutation({
       amountUsdc: args.amountUsdc,
       minSharesWad: args.minSharesWad,
       status: args.status,
+      rawTx: args.rawTx,
+      txExpiry: args.txExpiry,
       updatedAtMs: now,
     };
 

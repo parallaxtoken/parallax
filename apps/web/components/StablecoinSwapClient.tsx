@@ -1509,7 +1509,7 @@ export function StablecoinSwapClient() {
         </button>
 
         <div className="flex items-center justify-between pt-1 text-[11px] text-graphite">
-          <span>Non-custodial · Circle CCTP V2</span>
+          <span>Circle CCTP V2</span>
           <Link href="/app/claim" className="hover:text-net hover:underline">
             Track / Claim Tx →
           </Link>
