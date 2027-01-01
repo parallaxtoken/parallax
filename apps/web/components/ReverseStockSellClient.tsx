@@ -875,7 +875,6 @@ export function ReverseStockSellClient({
               evmConnected && activeBaseStock
                 ? `${activeBaseStock.formatted.toFixed(activeBaseStock.formatted > 0 && activeBaseStock.formatted < 0.01 ? 6 : 4)} ${BASE_VERIFIED_STOCKS[ticker].symbol}`
                 : BASE_VERIFIED_STOCKS[ticker].symbol,
-            rightSecondary: '~45s',
           },
           {
             id: 'robinhood',
@@ -884,13 +883,11 @@ export function ReverseStockSellClient({
               evmConnected && rhUiBalanceFormatted > 0
                 ? `${rhUiBalanceFormatted.toFixed(rhUiBalanceFormatted < 0.01 ? 6 : 4)} ${ticker} (RH)`
                 : `${ticker} (RH)`,
-            rightSecondary: '~60s · LI.FI',
           },
           {
             id: 'solana',
             name: 'Solana',
             rightPrimary: `${ticker}x`,
-            rightSecondary: '~110s',
           },
         ]}
       />

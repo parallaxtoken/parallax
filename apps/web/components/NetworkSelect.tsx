@@ -75,8 +75,10 @@ export function ChainLogo({
   );
 }
 
-export interface NetworkOption<T extends NetworkLogoId = NetworkLogoId> {
+export interface NetworkOption<T extends string = NetworkLogoId> {
   id: T;
+  /** Which chain logo to draw, when `id` is not itself a chain. */
+  logo?: NetworkLogoId;
   name: string;
   subtitle?: string;
   rightPrimary?: string;
@@ -85,7 +87,7 @@ export interface NetworkOption<T extends NetworkLogoId = NetworkLogoId> {
   disabled?: boolean;
 }
 
-export function NetworkSelect<T extends NetworkLogoId>({
+export function NetworkSelect<T extends string>({
   label,
   value,
   options,
@@ -138,7 +140,7 @@ export function NetworkSelect<T extends NetworkLogoId>({
         } ${compact ? 'px-2.5 py-2' : 'px-3 py-2.5'}`}
       >
         <span className="flex min-w-0 items-center gap-2.5">
-          <ChainLogo id={selected.id} className={compact ? 'size-5 shrink-0' : 'size-6 shrink-0'} />
+          <ChainLogo id={selected.logo ?? (selected.id as NetworkLogoId)} className={compact ? 'size-5 shrink-0' : 'size-6 shrink-0'} />
           <span className="min-w-0">
             <span className="flex items-center gap-1.5">
               <span className={`truncate font-semibold text-ink ${compact ? 'text-xs' : 'text-sm'}`}>
@@ -207,7 +209,7 @@ export function NetworkSelect<T extends NetworkLogoId>({
                 }`}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <ChainLogo id={opt.id} className="size-5 shrink-0" />
+                  <ChainLogo id={opt.logo ?? (opt.id as NetworkLogoId)} className="size-5 shrink-0" />
                   <span className="min-w-0">
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-semibold text-ink">{opt.name}</span>

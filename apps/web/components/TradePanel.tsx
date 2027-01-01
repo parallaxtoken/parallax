@@ -9,19 +9,12 @@ if (typeof window !== 'undefined') {
 }
 import { CrossChainBuyClient } from './CrossChainBuyClient';
 import { ReverseStockSellClient } from './ReverseStockSellClient';
-import { IssuerNetworks, type IssuerToken } from './IssuerNetworks';
 import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
+import type { VenueListing } from '@/lib/server/venuePrices';
 
-export function TradePanel({
-  ticker,
-  bnbTokens,
-  robinhoodAddress,
-}: {
-  ticker: string;
-  bnbTokens: IssuerToken[];
-  robinhoodAddress: string | null;
-}) {
+export function TradePanel({ ticker, venues }: { ticker: string; venues: VenueListing[] }) {
   const [panelTab, setPanelTab] = useState<'buy' | 'sell'>('buy');
+  // Selling is built for the flagship stocks only.
   const isFlagship = (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(ticker.toUpperCase());
   const panelBodyRef = useRef<HTMLDivElement>(null);
   const hasMountedRef = useRef(false);
@@ -79,12 +72,10 @@ export function TradePanel({
       </div>
 
       <div ref={panelBodyRef}>
-        {!isFlagship ? (
-          <IssuerNetworks ticker={ticker} bnbTokens={bnbTokens} robinhoodAddress={robinhoodAddress} />
-        ) : panelTab === 'buy' ? (
-          <CrossChainBuyClient embeddedTicker={ticker} />
-        ) : (
+        {isFlagship && panelTab === 'sell' ? (
           <ReverseStockSellClient ticker={ticker.toUpperCase() as FlagshipStockTicker} compact />
+        ) : (
+          <CrossChainBuyClient embeddedTicker={ticker} venues={venues} />
         )}
       </div>
     </section>

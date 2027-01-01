@@ -9,6 +9,13 @@ import {
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
   computeCrossChainStockQuote,
+  ORDER_VENUE_LABELS,
+  baseTokenFor,
+  bscTokenFor,
+  robinhoodTokenFor,
+  venuesFor,
+  type OrderVenue,
+  type VenueToken,
   wrappersFor,
   type DestinationNetworkId,
   type FlagshipStockTicker,
@@ -354,9 +361,115 @@ async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | 
  * - Reads live verified Solana Mainnet xStocks prices & swap output from Jupiter API.
  * - Reads live XLM/USD price from Pyth Hermes & Circle CCTP V2 fees from Circle Iris.
  */
+/** One live quote from the venue that would deliver: the same route the settler buys through. */
+async function fetchVenueOut(
+  ticker: string,
+  venue: Exclude<OrderVenue, 'solana'>,
+  netUsdc: number,
+): Promise<{ outShares: number; isTradingHalt: boolean } | null> {
+  const token: VenueToken | null =
+    venue === 'base' ? baseTokenFor(ticker) : venue === 'robinhood' ? robinhoodTokenFor(ticker) : bscTokenFor(ticker, venue);
+  if (!token) return null;
+  const amount = Math.floor(netUsdc * 1_000_000);
+  try {
+    if (venue === 'base') {
+      const res = await fetch(
+        `https://aggregator-api.kyberswap.com/base/api/v1/routes?tokenIn=${BASE_USDC_ADDRESS}&tokenOut=${token.address}&amountIn=${amount}`,
+        { signal: AbortSignal.timeout(8_000), cache: 'no-store' },
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as { code?: number; data?: { routeSummary?: { amountOut?: string } } };
+      const out = Number(json.data?.routeSummary?.amountOut ?? 0) / 10 ** token.decimals;
+      return json.code === 0 && out > 0 ? { outShares: out, isTradingHalt: false } : null;
+    }
+    const lifiKey = process.env.LIFI_API_KEY;
+    const toChain = venue === 'robinhood' ? 4663 : 56;
+    const res = await fetch(
+      `https://li.quest/v1/quote?fromChain=8453&toChain=${toChain}&fromToken=${BASE_USDC_ADDRESS}` +
+        `&toToken=${token.address}&fromAmount=${amount}&fromAddress=${QUOTE_PREVIEW_EVM}&slippage=0.03`,
+      { headers: lifiKey ? { 'x-lifi-api-key': lifiKey } : {}, signal: AbortSignal.timeout(9_000), cache: 'no-store' },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { estimate?: { toAmount?: string } };
+    const raw = Number(data.estimate?.toAmount ?? 0) / 10 ** token.decimals;
+    if (!(raw > 0)) return null;
+    if (venue !== 'robinhood') return { outShares: raw, isTradingHalt: false };
+    // ERC-8056 Stock Tokens: shares = raw tokens x uiMultiplier.
+    const [asset, price] = await Promise.all([fetchRobinhoodAsset(ticker), fetchRobinhoodPrice(ticker)]);
+    const multiplier = Number(asset?.currentMultiplier ?? 1);
+    return multiplier > 0 ? { outShares: raw * multiplier, isTradingHalt: Boolean(price?.isTradingHalt) } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function venueQuoteResponse(
+  ticker: string,
+  venue: Exclude<OrderVenue, 'solana'>,
+  payAsset: 'XLM' | 'USDC',
+  payAmount: number,
+  slippageBps: number,
+) {
+  const fail = (status: number, error: string) => NextResponse.json({ ok: false, error }, { status });
+  if (!venuesFor(ticker).includes(venue)) return fail(400, `${ticker} is not listed on ${ORDER_VENUE_LABELS[venue]}.`);
+
+  const [xlmLive, irisFee] = await Promise.all([fetchLiveXlmUsd(), fetchLiveIrisForwardFeeUsd(CCTP_DOMAIN.base)]);
+  if (payAsset === 'XLM' && !xlmLive) return fail(503, 'Live XLM price is unavailable. Try again shortly.');
+
+  const networkId: DestinationNetworkId = venue === 'base' || venue === 'robinhood' ? venue : 'bsc';
+  const q = computeCrossChainStockQuote({
+    networkId,
+    ticker,
+    payAsset,
+    payAmount,
+    xlmPriceUsd: xlmLive?.price ?? 0,
+    stockPriceUsd: 0,
+    slippageBps,
+  });
+  if (irisFee !== null) {
+    q.forwardFeeUsd = irisFee;
+    q.totalFeeUsd = Math.max(q.totalFeeUsd, irisFee);
+    q.wrapperFeeUsd = Math.max(0, q.totalFeeUsd - irisFee);
+    q.netUsdcBridged = Math.max(0, q.usdcEquivalent - q.totalFeeUsd);
+  }
+  if (q.netUsdcBridged < 1) return fail(400, 'Enter at least $2.');
+
+  const live = await fetchVenueOut(ticker, venue, q.netUsdcBridged);
+  if (!live) return fail(503, `No route for ${ticker} on ${ORDER_VENUE_LABELS[venue]} right now.`);
+
+  // Extra buffer on XLM pay so minor SDEX price movement doesn't cause a false refund.
+  const floorBps = payAsset === 'XLM' ? Math.max(slippageBps, 350) : slippageBps;
+  q.estimatedRealShares = live.outShares;
+  q.recommendedMinShares = live.outShares * (1 - floorBps / 10_000);
+  q.referenceSharePriceUsd = q.netUsdcBridged / live.outShares;
+  return NextResponse.json({
+    ok: true,
+    mode: process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet' ? 'mainnet' : 'testnet',
+    ticker,
+    venue,
+    payAsset,
+    payAmount,
+    xlmPriceUsd: xlmLive?.price ?? 0,
+    xlmPriceSource: xlmLive?.source ?? 'unused',
+    stockPriceUsd: q.referenceSharePriceUsd,
+    liveRobinhoodMarket: venue === 'robinhood' ? { isTradingHalt: live.isTradingHalt } : null,
+    quotes: [q],
+  });
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const rawTicker = (searchParams.get('ticker') || 'NVDA').toUpperCase();
+  const venue = searchParams.get('venue');
+  if (venue && venue !== 'solana') {
+    return venueQuoteResponse(
+      rawTicker,
+      venue as Exclude<OrderVenue, 'solana'>,
+      (searchParams.get('payAsset') || 'USDC').toUpperCase() === 'XLM' ? 'XLM' : 'USDC',
+      Math.max(0, Number(searchParams.get('amount') || '100') || 0),
+      Math.min(1000, Math.max(25, Number(searchParams.get('slippageBps') || '250') || 250)),
+    );
+  }
   if (!(FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(rawTicker)) {
     return NextResponse.json(
       {

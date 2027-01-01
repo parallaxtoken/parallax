@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAccount, useConnect } from 'wagmi';
 import { useConnectModal } from '@rainbow-me/rainbowkit';
 import {
@@ -15,23 +15,17 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
-  BASE_VERIFIED_STOCKS,
   DESTINATION_NETWORKS,
-  FLAGSHIP_STOCK_TICKERS,
-  ROBINHOOD_CHAIN_SPEC,
   STELLAR_MAINNET,
   STELLAR_TESTNET,
-  computeCrossChainStockQuote,
+  orderSymbol,
+  type OrderVenue,
   encodeEvmRecipient32,
   encodeSolanaRecipient32,
   type CrossChainQuoteBreakdown,
   type DestinationNetworkId,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import {
-  buildRobinhoodConnectUrl,
-  isRobinhoodConnectConfigured,
-} from '@/lib/robinhoodConnect';
 import {
   ParallaxCctpClient,
   ParallaxRouterClient,
@@ -46,23 +40,18 @@ import {
   signStellarTransactionXdr,
 } from '@/lib/stellarWallet';
 import { buildDeliveryIntentMessage } from '@/lib/deliveryIntent';
+import type { VenueListing } from '@/lib/server/venuePrices';
 import { useStellarWallet } from './StellarWalletProvider';
 import { explainSorobanError } from '@/lib/errors';
 import { NetworkSelect, type NetworkLogoId, type NetworkOption } from './NetworkSelect';
 import {
   connectSolanaWalletAddress,
   executeSolanaJupiterSwap,
-  getJupiterFallbackUrl,
   type SolanaSwapResult,
 } from '@/lib/solanaSwap';
 
-// Active live CCTP destinations on Stellar Mainnet ParallaxCctpEntry (Domain 19 X Layer not enabled on-chain yet)
-const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>> = [
-  'base',
-  'robinhood',
-  'solana',
-  'bsc',
-];
+const networkOf = (venue: OrderVenue): Exclude<DestinationNetworkId, 'stellar' | 'xlayer'> =>
+  venue === 'base' || venue === 'robinhood' || venue === 'solana' ? venue : 'bsc';
 
 const NETWORK_NAMES: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
   solana: 'Solana',
@@ -86,6 +75,7 @@ function cleanAssetCode(code: string): string {
 
 interface QuoteApiResponse {
   ok: boolean;
+  venue?: OrderVenue;
   mode: 'testnet' | 'mainnet';
   ticker: string;
   payAsset: 'XLM' | 'USDC';
@@ -160,12 +150,8 @@ interface SettlerReadiness {
   solanaAutoSettleReady: boolean;
 }
 
-export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: string } = {}) {
-  const isEmbedded = Boolean(embeddedTicker);
-  const matchedFlagship =
-    embeddedTicker && (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(embeddedTicker.toUpperCase())
-      ? (embeddedTicker.toUpperCase() as FlagshipStockTicker)
-      : null;
+export function CrossChainBuyClient({ embeddedTicker, venues }: { embeddedTicker: string; venues: VenueListing[] }) {
+  const ticker = embeddedTicker.toUpperCase();
 
   const {
     wallet,
@@ -180,8 +166,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     refreshBalances,
   } = useStellarWallet();
 
-  const [ticker, setTicker] = useState<FlagshipStockTicker>(matchedFlagship ?? 'NVDA');
-  const [networkId, setNetworkId] = useState<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>>('base');
+  const [venueId, setVenueId] = useState<OrderVenue>(venues[0]!.id);
+  const venue = venues.find((v) => v.id === venueId) ?? venues[0]!;
+  const networkId = networkOf(venue.id);
   const [payAsset, setPayAsset] = useState<'USDC' | 'XLM'>('USDC');
   const [amountStr, setAmountStr] = useState('100');
   const [minSharesStr, setMinSharesStr] = useState('');
@@ -192,6 +179,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
 
   const [quoteData, setQuoteData] = useState<QuoteApiResponse | null>(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   const [txBusy, setTxBusy] = useState(false);
   const [txStep, setTxStep] = useState<string | null>(null);
@@ -264,30 +252,21 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       .catch(() => {});
   }, []);
 
+  // Preselect from the link that opened the page: ?venue=ONDO, or the older ?chain=base.
   useEffect(() => {
-    if (matchedFlagship) {
-      setTicker(matchedFlagship);
-    }
-    if (typeof window !== 'undefined') {
-      const sp = new URLSearchParams(window.location.search);
-      if (!matchedFlagship) {
-        const q = sp.get('ticker')?.toUpperCase();
-        if (q && (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(q)) {
-          setTicker(q as FlagshipStockTicker);
-        }
-      }
-      const ch = sp.get('chain')?.toLowerCase();
-      if (ch === 'base' || ch === 'robinhood' || ch === 'solana' || ch === 'bsc') {
-        setNetworkId(ch);
-      }
-      const pay = sp.get('pay')?.toUpperCase();
-      if (pay === 'USDC' || pay === 'XLM') setPayAsset(pay);
-      const amt = sp.get('amount');
-      if (amt && Number(amt) > 0) setAmountStr(amt);
-      const rec = sp.get('recipient');
-      if (rec) setRecipient(rec);
-    }
-  }, [matchedFlagship]);
+    const sp = new URLSearchParams(window.location.search);
+    const wanted = sp.get('venue')?.toLowerCase();
+    const chain = sp.get('chain')?.toLowerCase();
+    const match =
+      venues.find((v) => v.id.toLowerCase() === wanted) ?? venues.find((v) => networkOf(v.id) === chain);
+    if (match) setVenueId(match.id);
+    const pay = sp.get('pay')?.toUpperCase();
+    if (pay === 'USDC' || pay === 'XLM') setPayAsset(pay);
+    const amt = sp.get('amount');
+    if (amt && Number(amt) > 0) setAmountStr(amt);
+    const rec = sp.get('recipient');
+    if (rec) setRecipient(rec);
+  }, [venues]);
 
   useEffect(() => {
     setRecipientCheck(null);
@@ -310,65 +289,49 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     return () => clearTimeout(timer);
   }, [recipient, networkId, ticker]);
 
-  // Debounced live quote refresh from Jupiter + LI.FI + CoinGecko + Circle Iris
+  // Debounced live quote from the venue that would deliver.
   useEffect(() => {
     const amt = Number(amountStr);
+    setQuoteError(null);
     if (!Number.isFinite(amt) || amt <= 0) return;
     let cancelled = false;
     setQuoteLoading(true);
     const timer = setTimeout(() => {
       fetch(
-        `/api/cctp/quote?ticker=${ticker}&payAsset=${payAsset}&amount=${encodeURIComponent(String(amt))}`,
+        `/api/cctp/quote?ticker=${encodeURIComponent(ticker)}&venue=${venueId}&payAsset=${payAsset}&amount=${encodeURIComponent(String(amt))}`,
         { cache: 'no-store' }
       )
         .then((r) => r.json())
-        .then((d: QuoteApiResponse) => {
-          if (!cancelled && d.ok) {
-            setQuoteData(d);
-          }
+        .then((d: QuoteApiResponse & { error?: string }) => {
+          if (cancelled) return;
+          if (d.ok) setQuoteData({ ...d, venue: venueId });
+          else setQuoteError(d.error ?? 'No live price right now.');
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!cancelled) setQuoteError('No live price right now.');
+        })
         .finally(() => {
           if (!cancelled) setQuoteLoading(false);
         });
-    }, 220);
+    }, 400);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [ticker, payAsset, amountStr]);
+  }, [ticker, venueId, payAsset, amountStr]);
 
-  // Instant 0ms reactive recalculation whenever amount, USDC/XLM, or network changes
   const parsedAmount = Number(amountStr);
   const validAmount = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : 0;
 
-  const liveQuotes = useMemo<Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, CrossChainQuoteBreakdown> | null>(() => {
-    if (!quoteData || validAmount <= 0) return null;
-    const out = {} as Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, CrossChainQuoteBreakdown>;
-    for (const id of DESTINATIONS) {
-      const apiRow = quoteData.quotes.find((q) => q.networkId === id);
-      const exactMatch =
-        apiRow &&
-        quoteData.payAsset === payAsset &&
-        Math.abs(quoteData.payAmount - validAmount) < 1e-6 &&
-        quoteData.ticker === ticker;
-      if (exactMatch && apiRow) {
-        out[id] = apiRow;
-      } else {
-        out[id] = computeCrossChainStockQuote({
-          ticker,
-          payAsset,
-          payAmount: validAmount,
-          xlmPriceUsd: quoteData.xlmPriceUsd,
-          networkId: id,
-          stockPriceUsd: quoteData.stockPriceUsd,
-        });
-      }
-    }
-    return out;
-  }, [quoteData, validAmount, payAsset, ticker]);
-
-  const activeQuote = liveQuotes ? liveQuotes[networkId] : null;
+  // Only a quote for exactly what is on screen counts: no estimate is ever signed against.
+  const activeQuote =
+    quoteData &&
+    quoteData.venue === venueId &&
+    quoteData.ticker === ticker &&
+    quoteData.payAsset === payAsset &&
+    Math.abs(quoteData.payAmount - validAmount) < 1e-6
+      ? (quoteData.quotes.find((q) => q.networkId === networkId) ?? null)
+      : null;
   const activeSpec = DESTINATION_NETWORKS[networkId];
 
   // On Solana, require verified stock ATA before auto-settle so first-time buyers never strand USDC.
@@ -388,15 +351,6 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     networkId === 'robinhood' && regionInfo !== null && !regionInfo.robinhoodStockTokenEligible;
   const robinhoodHalted =
     networkId === 'robinhood' && Boolean(quoteData?.liveRobinhoodMarket?.isTradingHalt);
-  const rhConnectUrl =
-    isRobinhoodConnectConfigured() && (connectedEvmAddress || recipient.startsWith('0x'))
-      ? buildRobinhoodConnectUrl({
-          walletAddress: connectedEvmAddress || recipient,
-          assetCode: 'USDC',
-          network: 'BASE',
-        })
-      : null;
-
   // Poll /api/cctp/settle automatically when an auto-delivery Mainnet burn is in flight
   useEffect(() => {
     if (
@@ -562,6 +516,12 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       return;
     }
 
+    if (!activeQuote) {
+      setTxError(quoteError ?? 'Waiting for a live price. Try again in a moment.');
+      return;
+    }
+
+    const orderName = orderSymbol(ticker, venue.id);
     const mainnet = isMainnetMode();
     const rpcUrl = getRpcUrl();
     const networkPassphrase = getNetworkPassphrase();
@@ -665,7 +625,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             routeMode: activeSpec.routeModeEnum,
             mintRecipient32,
             deliveryRecipient32,
-            ticker,
+            ticker: orderName,
             minSharesWad,
             maxFeeStroops: forwardFeeStroops,
             maxWrapperFeeStroops,
@@ -696,7 +656,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             routeMode: activeSpec.routeModeEnum,
             mintRecipient32,
             deliveryRecipient32,
-            ticker,
+            ticker: orderName,
             minSharesWad,
             maxFeeStroops: forwardFeeStroops,
             maxWrapperFeeStroops,
@@ -751,7 +711,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           setTxStep('1/2 · Sign delivery wallet in Freighter…');
           const intentMessage = buildDeliveryIntentMessage({
             user: wallet.publicKey,
-            ticker,
+            ticker: orderName,
             destinationDomain: activeSpec.cctpDomain,
             recipient: recipient.trim(),
             amountStroops: usdcStroopsToSpend.toString(),
@@ -796,7 +756,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           destinationDomain: activeSpec.cctpDomain,
           routeMode: activeSpec.routeModeEnum,
           mintRecipient32: recipientBytes,
-          ticker,
+          ticker: orderName,
           minSharesWad,
           maxFeeStroops: forwardFeeStroops,
           maxWrapperFeeStroops,
@@ -868,7 +828,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     setSolSwapBusy(true);
     try {
       const res = await executeSolanaJupiterSwap({
-        ticker,
+        ticker: ticker as FlagshipStockTicker,
         usdcAmount: Number(spendUsdc.toFixed(2)),
         slippageBps: 100,
       });
@@ -876,7 +836,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Jupiter swap failed.';
       if (msg === 'NO_WALLET') {
-        setSolSwapError('No Solana browser wallet detected (Phantom/Solflare). Use the Jupiter link below.');
+        setSolSwapError('No Solana browser wallet detected (Phantom/Solflare). Install one, then try again.');
       } else {
         setSolSwapError(msg);
       }
@@ -886,7 +846,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   }
 
   return (
-    <div className={isEmbedded ? 'mt-4 space-y-4' : 'space-y-6'}>
+    <div className={'mt-4 space-y-4'}>
       {/* Stellar Wallet Bar */}
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -913,36 +873,20 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               </button>
             </>
           ) : (
-            <div className="grid w-full grid-cols-2 gap-2">
-              {!isMainnetMode() && (
-                <button
-                  type="button"
-                  disabled={walletBusy}
-                  onClick={() => {
-                    clearWalletError();
-                    void connectInstantWallet();
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-net px-3 py-2.5 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
-                >
-                  {walletBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-                  <span>{walletBusy ? 'Setting up…' : 'Instant Wallet'}</span>
-                </button>
-              )}
+            !isMainnetMode() && (
               <button
                 type="button"
                 disabled={walletBusy}
                 onClick={() => {
                   clearWalletError();
-                  void connectFreighter();
+                  void connectInstantWallet();
                 }}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink hover:border-net disabled:opacity-50 ${
-                  isMainnetMode() ? 'col-span-2' : ''
-                }`}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rule bg-paper px-3 py-2.5 text-xs font-semibold text-ink hover:border-net disabled:opacity-50"
               >
-                <Wallet className="size-3.5" />
-                <span>Connect Freighter</span>
+                {walletBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                <span>{walletBusy ? 'Setting up…' : 'Instant Wallet'}</span>
               </button>
-            </div>
+            )
           )}
         </div>
 
@@ -967,34 +911,20 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         )}
       </div>
 
-      {/* Destination Network Dropdown */}
-      <NetworkSelect<NetworkLogoId>
-        label="Select Destination Network"
-        value={networkId}
+      <NetworkSelect<OrderVenue>
+        label="Issuer"
+        value={venue.id}
         onChange={(id) => {
-          if (id === 'stellar') return;
           setMinSharesEdited(false);
-          setNetworkId(id);
+          setMinSharesStr('');
+          setVenueId(id);
         }}
-        options={[
-          ...DESTINATIONS.map((id): NetworkOption<NetworkLogoId> => {
-            const q = liveQuotes ? liveQuotes[id] : null;
-            const sym =
-              id === 'base'
-                ? BASE_VERIFIED_STOCKS[ticker].symbol
-                : id === 'robinhood'
-                  ? `${ticker} (RH)`
-                  : id === 'solana'
-                    ? `${ticker}x`
-                    : `${ticker}B`;
-            return {
-              id,
-              name: NETWORK_NAMES[id],
-              rightPrimary: q ? `≈ ${q.estimatedRealShares.toFixed(4)} ${sym}` : sym,
-              rightSecondary: q ? `~${q.estimatedSeconds}s` : undefined,
-            };
-          }),
-        ]}
+        options={venues.map((v): NetworkOption<OrderVenue> => ({
+          id: v.id,
+          logo: networkOf(v.id),
+          name: v.label,
+          rightPrimary: v.priceUsd === null ? undefined : `$${v.priceUsd.toFixed(2)}`,
+        }))}
       />
 
       {/* Destination Wallet */}
@@ -1042,33 +972,6 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
           <p className={`mt-1 text-[11px] ${recipientCheck.valid ? 'text-net' : 'text-gross'}`}>
             {recipientCheck.valid ? `✓ ${recipientCheck.note}` : `✗ ${recipientCheck.error}`}
           </p>
-        )}
-        {useAutoStockSettle && (
-          <div className="mt-1.5 rounded-lg border border-net/30 bg-net/10 px-2.5 py-1.5 text-[11px] font-medium leading-snug text-net">
-            <span>
-              Auto-Delivery: Real{' '}
-              {networkId === 'base'
-                ? `${BASE_VERIFIED_STOCKS[ticker].symbol} (Base Mainnet)`
-                : networkId === 'robinhood'
-                  ? `${ticker} Stock Token (Robinhood Chain 4663 · LI.FI Intents)`
-                  : networkId === 'solana'
-                    ? `${ticker}x (Solana)`
-                    : `${ticker}B (BNB Chain)`}{' '}
-              lands directly in your wallet
-            </span>
-          </div>
-        )}
-        {rhConnectUrl && (
-          <div className="mt-1.5">
-            <a
-              href={rhConnectUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-net hover:underline"
-            >
-              Fund wallet via Robinhood Connect ($0 buying power fee) <ExternalLink className="size-3" />
-            </a>
-          </div>
         )}
       </div>
 
@@ -1118,21 +1021,12 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       </div>
 
       {payAsset === 'XLM' && quoteData && (
-        <p className="text-[11px] text-graphite">
-          1 XLM ≈ <span className="num font-mono text-ink">${quoteData.xlmPriceUsd.toFixed(4)}</span> ·{' '}
-          {isMainnetMode()
-            ? 'Swaps XLM → Circle USDC via Aquarius and bridges in 1 Freighter signature (no USDC trustline needed).'
-            : (
-              <>
-                Swaps on-chain to USDC via <code className="font-mono">ParallaxRouter</code> before CCTP burn.
-              </>
-            )}
-        </p>
+        <p className="num font-mono text-[11px] text-graphite">1 XLM ≈ ${quoteData.xlmPriceUsd.toFixed(4)}</p>
       )}
 
       <div>
         <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-graphite">
-          Min {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares
+          Min {venue.symbol} Shares
         </label>
         <input
           type="number"
@@ -1158,17 +1052,10 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
         <div className="flex items-center justify-between">
           <span className="text-graphite">
-            {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} price
+            {venue.symbol} price
           </span>
           <span className="num font-mono text-ink">
-            {quoteData
-              ? `$${(networkId === 'base' && activeQuote && activeQuote.estimatedRealShares > 0
-                  ? activeQuote.netUsdcBridged / activeQuote.estimatedRealShares
-                  : quoteData.stockPriceUsd
-                ).toFixed(2)}`
-              : quoteLoading
-                ? 'Loading…'
-                : '–'}
+            {activeQuote ? `$${activeQuote.referenceSharePriceUsd.toFixed(2)}` : quoteLoading ? 'Loading…' : '–'}
           </span>
         </div>
         <div className="flex items-center justify-between">
@@ -1179,7 +1066,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
         <div className="flex items-center justify-between border-t border-rule pt-1.5 font-semibold text-net">
           <span className="inline-flex items-center gap-1.5">
-            Est. {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} Shares
+            Est. {venue.symbol} Shares
             {quoteLoading && <Loader2 className="size-3 animate-spin text-graphite" />}
           </span>
           <span className="num font-mono">
@@ -1204,6 +1091,10 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
       )}
 
+      {quoteError && !quoteLoading && (
+        <p role="status" className="rounded-xl border border-rule bg-paper p-3 text-xs text-ink">{quoteError}</p>
+      )}
+
       {txError && (
         <div className="flex items-start gap-2 rounded-xl border border-gross/30 bg-gross/10 p-3 text-xs text-gross">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -1218,17 +1109,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             <p className="font-semibold">
               Robinhood Stock Tokens unavailable in {regionInfo?.country} (View-Only Mode)
             </p>
-            <p className="text-[11px] text-graphite">
-              {regionInfo?.restrictedReason}{' '}
-              <a
-                href={regionInfo?.prospectusUrl || ROBINHOOD_CHAIN_SPEC.prospectusUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="font-medium text-net underline"
-              >
-                RHJ Prospectus &amp; Terms ↗
-              </a>
-            </p>
+            <p className="text-[11px] text-graphite">{regionInfo?.restrictedReason}</p>
           </div>
         </div>
       )}
@@ -1240,46 +1121,51 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
       )}
 
-      <button
-        type="button"
-        disabled={
-          txBusy ||
-          !wallet ||
-          validAmount <= 0 ||
-          robinhoodGeoBlocked ||
-          robinhoodHalted ||
-          (recipientCheck !== null && !recipientCheck.valid)
-        }
-        onClick={() => void handleExecute()}
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
-      >
-        {txBusy ? (
-          <span>{txStep || 'Signing on Stellar…'}</span>
-        ) : (
-          <>
-            <span>
-              {robinhoodGeoBlocked
-                ? `Unavailable in ${regionInfo?.country ?? 'Region'} (Read-Only)`
-                : `Buy ${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} on ${NETWORK_NAMES[networkId]}`}
-            </span>
-            <ArrowRight className="size-4" />
-          </>
-        )}
-      </button>
-
-      <p className="text-[10px] leading-relaxed text-graphite">
-        {networkId === 'robinhood' ? (
-          <>
-            Robinhood Stock Tokens (Chain 4663) are ERC-20 debt securities issued by Robinhood Assets (Jersey) Limited (no voting rights; restricted in US, UK, CA, CH).{' '}
-            <a href={ROBINHOOD_CHAIN_SPEC.prospectusUrl} target="_blank" rel="noreferrer" className="underline">
-              docs.robinhood.com/rhj
-            </a>
-            .
-          </>
-        ) : (
-          'Tokenized stocks are issuer-backed certificates subject to issuer terms and regional eligibility; not investment advice.'
-        )}
-      </p>
+      {!wallet ? (
+        <button
+          type="button"
+          disabled={walletBusy}
+          onClick={() => {
+            clearWalletError();
+            void connectFreighter();
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+        >
+          <Wallet className="size-4" />
+          <span>Connect wallet</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={
+            txBusy ||
+            validAmount <= 0 ||
+            !activeQuote ||
+            // A Base, BNB Chain or Robinhood order must deliver the stock, never just USDC.
+            (isMainnetMode() && networkId !== 'solana' && !useAutoStockSettle) ||
+            robinhoodGeoBlocked ||
+            robinhoodHalted ||
+            (recipientCheck !== null && !recipientCheck.valid)
+          }
+          onClick={() => void handleExecute()}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
+        >
+          {txBusy ? (
+            <span>{txStep || 'Signing on Stellar…'}</span>
+          ) : (
+            <>
+              <span>
+                {robinhoodGeoBlocked
+                  ? `Unavailable in ${regionInfo?.country ?? 'your region'}`
+                  : isMainnetMode() && networkId === 'solana' && !useAutoStockSettle
+                    ? 'Send USDC to Solana'
+                    : `Buy ${venue.symbol}`}
+              </span>
+              <ArrowRight className="size-4" />
+            </>
+          )}
+        </button>
+      )}
 
       {networkId === 'solana' && (
         <div className="rounded-xl border border-rule bg-paper p-3 space-y-2">
@@ -1287,14 +1173,6 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
             <span className="text-[11px] font-semibold uppercase tracking-wider text-graphite">
               Solana Swap (Jupiter)
             </span>
-            <a
-              href={getJupiterFallbackUrl(ticker)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] text-graphite hover:text-ink"
-            >
-              jup.ag <ExternalLink className="size-3" />
-            </a>
           </div>
           <button
             type="button"

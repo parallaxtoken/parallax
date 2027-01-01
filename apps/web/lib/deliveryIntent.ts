@@ -1,6 +1,7 @@
 import { FLAGSHIP_STOCK_TICKERS, type FlagshipStockTicker } from '@parallax/registry';
 
-export type DeliveryIntentTicker = FlagshipStockTicker | 'USDC';
+/** An order name from `orderSymbol` (`NVDA`, `NVDA__ONDO`) or `USDC`. */
+export type DeliveryIntentTicker = string;
 
 export interface DeliveryIntentPayload {
   user: string;

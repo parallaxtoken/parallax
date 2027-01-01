@@ -1,4 +1,4 @@
-import { FLAGSHIP_STOCK_TICKERS } from '@parallax/registry';
+import { parseOrderSymbol } from '@parallax/registry';
 import {
   Address as StellarAddress,
   FeeBumpTransaction,
@@ -64,7 +64,7 @@ function toBigIntOrNull(value: unknown): bigint | null {
 function parseTicker(value: unknown): DeliveryIntentTicker | null {
   if (typeof value !== 'string') return null;
   const upper = value.toUpperCase();
-  if (upper === 'USDC' || (FLAGSHIP_STOCK_TICKERS as readonly string[]).includes(upper)) {
+  if (upper === 'USDC' || parseOrderSymbol(upper)) {
     return upper as DeliveryIntentTicker;
   }
   return null;

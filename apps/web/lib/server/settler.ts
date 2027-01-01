@@ -1,16 +1,17 @@
 import 'server-only';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import {
-  BASE_VERIFIED_STOCKS,
   ROBINHOOD_CHAIN_SPEC,
-  ROBINHOOD_VERIFIED_STOCKS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
   encodeSolanaRecipient32,
   robinhoodRawToUnderlyingSharesWad,
-  wrappersFor,
   type FlagshipStockTicker,
+  parseOrderSymbol,
+  baseTokenFor,
+  robinhoodTokenFor,
+  bscTokenFor,
 } from '@parallax/registry';
 import { wadFromDecimal } from '@parallax/kernel';
 import { fetchRobinhoodAsset } from './robinhood';
@@ -945,18 +946,11 @@ export async function settleCrossChainStockTx(
     const isDirectBase = !isBsc && !isRobinhood;
     const isUsdcStablecoin = intent.ticker === 'USDC';
 
-    const baseStock =
-      isDirectBase && !isUsdcStablecoin
-        ? BASE_VERIFIED_STOCKS[intent.ticker as FlagshipStockTicker]
-        : null;
-    const robinhoodStock =
-      isRobinhood && !isUsdcStablecoin
-        ? ROBINHOOD_VERIFIED_STOCKS[intent.ticker as FlagshipStockTicker]
-        : null;
-    const bstock =
-      isBsc && !isUsdcStablecoin
-        ? wrappersFor(intent.ticker as FlagshipStockTicker).find((w) => w.issuer === 'BSTOCKS')
-        : null;
+    const order = isUsdcStablecoin ? null : parseOrderSymbol(intent.ticker);
+    const stockTicker = order?.ticker ?? intent.ticker;
+    const baseStock = isDirectBase && order ? baseTokenFor(order.ticker) : null;
+    const robinhoodStock = isRobinhood && order ? robinhoodTokenFor(order.ticker) : null;
+    const bstock = isBsc && order ? bscTokenFor(order.ticker, order.bscIssuer) : null;
     if (isDirectBase && isUsdcStablecoin) {
       return {
         status: 400,
@@ -983,7 +977,7 @@ export async function settleCrossChainStockTx(
     if (isBsc && !isUsdcStablecoin && !bstock) {
       return {
         status: 400,
-        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No BSC bStock wrapper found for ${intent.ticker}.` },
+        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No BNB Chain token is listed for ${intent.ticker}.` },
       };
     }
 
@@ -1005,7 +999,7 @@ export async function settleCrossChainStockTx(
         ? baseStock!.address
         : isRobinhood
           ? robinhoodStock!.address
-          : bstock!.token;
+          : bstock!.address;
     const targetDecimals = isUsdcStablecoin
       ? isRobinhood
         ? 6
@@ -1327,7 +1321,7 @@ export async function settleCrossChainStockTx(
 
       let multiplierWad = 10n ** 18n;
       if (isRobinhood && !isUsdcStablecoin) {
-        const multStr = (await fetchRobinhoodAsset(intent.ticker))?.currentMultiplier;
+        const multStr = (await fetchRobinhoodAsset(stockTicker))?.currentMultiplier;
         if (multStr && /^\d+(\.\d+)?$/.test(multStr) && Number(multStr) > 0) multiplierWad = wadFromDecimal(multStr);
       }
       const floorRaw = isUsdcStablecoin ? 0n : minRawForShares(intent.minSharesWad ?? 0n, targetDecimals, multiplierWad);
@@ -1631,7 +1625,13 @@ export async function settleCrossChainStockTx(
         },
       };
     }
-    const spec = SOLANA_VERIFIED_XSTOCKS[intent.ticker];
+    const spec = SOLANA_VERIFIED_XSTOCKS[intent.ticker as FlagshipStockTicker];
+    if (!spec) {
+      return {
+        status: 400,
+        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No Solana xStock is listed for ${intent.ticker}.` },
+      };
+    }
     const ticker = intent.ticker;
 
     const solLock = await acquireConvexSettlementLock({
