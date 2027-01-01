@@ -2,6 +2,8 @@ import 'server-only';
 import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import {
   BASE_VERIFIED_STOCKS,
+  ROBINHOOD_CHAIN_SPEC,
+  ROBINHOOD_VERIFIED_STOCKS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
@@ -919,15 +921,21 @@ export async function settleCrossChainStockTx(
     }
 
     const userEvmRecipient = getAddress(verifiedIntent.recipient);
-    const isDirectBase = intent.routeMode !== 2;
+    const isBsc = intent.routeMode === 2;
+    const isRobinhood = intent.routeMode === 3;
+    const isDirectBase = !isBsc && !isRobinhood;
     const isUsdcStablecoin = intent.ticker === 'USDC';
 
     const baseStock =
       isDirectBase && !isUsdcStablecoin
         ? BASE_VERIFIED_STOCKS[intent.ticker as FlagshipStockTicker]
         : null;
+    const robinhoodStock =
+      isRobinhood && !isUsdcStablecoin
+        ? ROBINHOOD_VERIFIED_STOCKS[intent.ticker as FlagshipStockTicker]
+        : null;
     const bstock =
-      !isDirectBase && !isUsdcStablecoin
+      isBsc && !isUsdcStablecoin
         ? wrappersFor(intent.ticker as FlagshipStockTicker).find((w) => w.issuer === 'BSTOCKS')
         : null;
     if (isDirectBase && isUsdcStablecoin) {
@@ -947,29 +955,47 @@ export async function settleCrossChainStockTx(
         body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No Base Mainnet stock token mapped for ${intent.ticker}.` },
       };
     }
-    if (!isDirectBase && !isUsdcStablecoin && !bstock) {
+    if (isRobinhood && !isUsdcStablecoin && !robinhoodStock) {
+      return {
+        status: 400,
+        body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No Robinhood Chain (4663) Stock Token mapped for ${intent.ticker}.` },
+      };
+    }
+    if (isBsc && !isUsdcStablecoin && !bstock) {
       return {
         status: 400,
         body: { ok: false, state: 'ERROR', txHash: cleanHash, error: `No BSC bStock wrapper found for ${intent.ticker}.` },
       };
     }
 
-    const targetChainLabel = isDirectBase ? 'Base' : 'BSC';
+    const targetChainLabel = isDirectBase ? 'Base' : isRobinhood ? 'Robinhood Chain' : 'BSC';
     const targetSymbol = isUsdcStablecoin
-      ? 'USDC'
+      ? isRobinhood
+        ? 'USDG'
+        : 'USDC'
       : isDirectBase
         ? baseStock!.symbol
-        : bstock!.symbol;
+        : isRobinhood
+          ? robinhoodStock!.symbol
+          : bstock!.symbol;
     const targetTokenAddress = isUsdcStablecoin
-      ? BSC_USDC_ADDRESS
+      ? isRobinhood
+        ? ROBINHOOD_CHAIN_SPEC.usdgAddress
+        : BSC_USDC_ADDRESS
       : isDirectBase
         ? baseStock!.address
-        : bstock!.token;
+        : isRobinhood
+          ? robinhoodStock!.address
+          : bstock!.token;
     const targetDecimals = isUsdcStablecoin
-      ? 18
+      ? isRobinhood
+        ? 6
+        : 18
       : isDirectBase
         ? baseStock!.decimals
-        : bstock!.decimals;
+        : isRobinhood
+          ? robinhoodStock!.decimals
+          : bstock!.decimals;
 
     // C2 + C3: Atomic serializable Convex lock (fail-closed!) before quoting/swapping
     const publicClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });
@@ -1280,7 +1306,7 @@ export async function settleCrossChainStockTx(
           const lifiHeaders: Record<string, string> = process.env.LIFI_API_KEY
             ? { 'x-lifi-api-key': process.env.LIFI_API_KEY }
             : {};
-          const toChainId = isDirectBase ? '8453' : '56';
+          const toChainId = isDirectBase ? '8453' : isRobinhood ? '4663' : '56';
           const quoteUrl =
             `https://li.quest/v1/quote?fromChain=8453&toChain=${toChainId}` +
             `&fromToken=${BASE_USDC_ADDRESS}&toToken=${targetTokenAddress}` +
@@ -1422,7 +1448,9 @@ export async function settleCrossChainStockTx(
         : `https://scan.li.fi/tx/${swapHash}`;
       const walletTokenUrl = isDirectBase
         ? `https://basescan.org/token/${targetTokenAddress}?a=${userEvmRecipient}`
-        : `https://bscscan.com/token/${targetTokenAddress}?a=${userEvmRecipient}`;
+        : isRobinhood
+          ? `${ROBINHOOD_CHAIN_SPEC.explorerUrl}/token/${targetTokenAddress}?a=${userEvmRecipient}`
+          : `https://bscscan.com/token/${targetTokenAddress}?a=${userEvmRecipient}`;
       const settled: SettleResult = {
         ok: true,
         state: 'SETTLED',
@@ -1438,7 +1466,7 @@ export async function settleCrossChainStockTx(
         settlementTxHash: swapHash,
         stockExplorerUrl,
         walletTokenUrl,
-        note: `Delivered ≈ ${stockAmt} ${targetSymbol} directly to ${userEvmRecipient} on ${isDirectBase ? 'Base Mainnet' : 'BNB Chain'}.`,
+        note: `Delivered ≈ ${stockAmt} ${targetSymbol} directly to ${userEvmRecipient} on ${isDirectBase ? 'Base Mainnet' : isRobinhood ? 'Robinhood Chain (4663)' : 'BNB Chain'}.`,
       };
       localSettlementCache.set(cleanHash, settled);
       await writeConvexSettlement({

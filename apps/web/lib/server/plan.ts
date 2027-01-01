@@ -113,7 +113,7 @@ export async function buildPlan(req: PlanRequest): Promise<Plan | PlanError> {
     const gateSell = referenceGate(shelf.independent, shelf.referenceNote);
     if (gateSell) return gateSell;
     const mask = maskOf(req.issuers);
-    const candidates = shelf.wrappers.filter((w) => w.unitWad && (mask & MASK[w.issuer]) !== 0 && w.contractReceive !== 'REFUSED');
+    const candidates = shelf.wrappers.filter((w) => w.issuer !== 'ROBINHOOD' && w.unitWad && (mask & MASK[w.issuer]) !== 0 && w.contractReceive !== 'REFUSED');
     const pick = candidates.sort((a, b) => b.registryIndex - a.registryIndex)[0] ?? candidates[0];
     if (!pick) return { ok: false, code: 'NO_WRAPPER', message: 'no wrapper can take a contract-filled sell' };
     const unit = BigInt(pick.unitWad as string);
@@ -151,7 +151,7 @@ export async function buildPlan(req: PlanRequest): Promise<Plan | PlanError> {
   if (gateBuy) return gateBuy;
 
   const mask = maskOf(req.issuers);
-  const eligible = shelf.wrappers.filter((w) => w.quote && !w.quote.brokenQuote && w.unitPaused === false && (mask & MASK[w.issuer]) !== 0);
+  const eligible = shelf.wrappers.filter((w) => w.issuer !== 'ROBINHOOD' && w.quote && !w.quote.brokenQuote && w.unitPaused === false && (mask & MASK[w.issuer]) !== 0);
   if (req.intent === 'standing-buy' && !BOOK) return { ok: false, code: 'BOOK_NOT_DEPLOYED', message: 'ParallaxBook is not deployed yet.' };
   const pickable = req.intent === 'standing-buy' ? eligible.filter((w) => w.contractReceive !== 'REFUSED') : eligible;
   const best = pickable.sort((a, b) => (BigInt(b.quote!.sharesWad) > BigInt(a.quote!.sharesWad) ? 1 : -1))[0];

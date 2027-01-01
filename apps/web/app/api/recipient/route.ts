@@ -40,20 +40,21 @@ export async function GET(req: Request) {
     });
   }
 
-  if (network === 'base' || network === 'bsc' || network === 'xlayer') {
+  if (network === 'base' || network === 'bsc' || network === 'xlayer' || network === 'robinhood') {
     try {
       encodeEvmRecipient32(address);
       const isZero = /^0x0{40}$/i.test(address);
       if (isZero) {
         return NextResponse.json({ valid: false, error: 'Zero address (0x000...000) is not allowed.' });
       }
+      const label = network === 'robinhood' ? 'ROBINHOOD CHAIN (4663)' : network.toUpperCase();
       return NextResponse.json({
         valid: true,
         network,
         kind: 'evm',
         address,
         recipientState: 'ready',
-        note: `Valid ${network.toUpperCase()} EVM wallet address. Stocks/USDC will settle directly to your non-custodial wallet.`,
+        note: `Valid ${label} EVM wallet address. Stocks/USDC will settle directly to your non-custodial wallet.`,
       });
     } catch (e) {
       return NextResponse.json({

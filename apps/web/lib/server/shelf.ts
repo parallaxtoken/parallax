@@ -2,6 +2,7 @@ import 'server-only';
 import { PublicRwaClient, SignedClient, type MarketStatus, type RwaDynamic } from '@parallax/binance';
 import { independentReference, verdict as refVerdict, DEFAULT_MAX_DISAGREE_BPS, type ReferenceVerdict } from '@parallax/independent';
 import {
+  ROBINHOOD_CHAIN_SPEC,
   USDT,
   WRAPPERS,
   directRoutes,
@@ -13,6 +14,14 @@ import {
   TICKERS,
   type WrapperRecord,
 } from '@parallax/registry';
+import {
+  fetchRobinhoodAsset,
+  fetchRobinhoodCorporateActions,
+  fetchRobinhoodPrice,
+  normalizeRobinhoodQuote,
+  type RobinhoodCorporateAction,
+  type RobinhoodTradingCapabilities,
+} from './robinhood';
 import {
   BROKEN_QUOTE_THRESHOLD,
   WAD,
@@ -59,7 +68,7 @@ export type Degradation = { kind: 'UNREACHABLE' | 'GEO_BLOCKED' | 'AUTH' | 'RATE
 export interface WrapperView {
   symbol: string;
   token: `0x${string}`;
-  issuer: WrapperRecord['issuer'];
+  issuer: WrapperRecord['issuer'] | 'ROBINHOOD';
   registryIndex: number;
   contractReceive: WrapperRecord['contractReceive'];
   unitWad: string | null;
@@ -78,6 +87,22 @@ export interface WrapperView {
   icon: string | null;
 }
 
+export interface RobinhoodShelfMeta {
+  contractAddress: `0x${string}`;
+  chainId: 4663;
+  tokenName: string;
+  currentMultiplier: string;
+  pendingMultiplier: string;
+  pendingMultiplierEffectiveTime?: string;
+  rawBid: string | null;
+  rawAsk: string | null;
+  tokenAsk: string | null;
+  isTradingHalt: boolean;
+  mintBurnUsdVolume: string | null;
+  tradingCapabilities: RobinhoodTradingCapabilities | null;
+  corporateActions: RobinhoodCorporateAction[];
+}
+
 export interface ShelfView {
   ticker: string;
   tickerId: `0x${string}`;
@@ -91,6 +116,8 @@ export interface ShelfView {
   wrappers: WrapperView[];
   /** registry index of the wrapper that delivers the most shares for the quote size, if any is not broken */
   bestIndex: number | null;
+  /** Live Robinhood Chain (4663) ERC-8056 Stock Token metadata & corporate actions when available. */
+  robinhood?: RobinhoodShelfMeta | null;
   degraded: Degradation | null;
   asOf: string;
   block: string | null;
@@ -139,7 +166,12 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
     let degraded: Degradation | null = session.degraded;
     const block = await chain.getBlockNumber().catch(() => null);
 
-    const dyns = await Promise.all(ws.map((w) => dynamicFor(w.token)));
+    const [dyns, rhAsset, rhPrice, rhActions] = await Promise.all([
+      Promise.all(ws.map((w) => dynamicFor(w.token))),
+      fetchRobinhoodAsset(T),
+      fetchRobinhoodPrice(T),
+      fetchRobinhoodCorporateActions(T),
+    ]);
     const ondoIdx = ws.findIndex((w) => w.issuer === 'ONDO');
     const ondoDyn = ondoIdx >= 0 ? dyns[ondoIdx] : null;
     let referenceUsdPerShare: bigint | null = null;
@@ -233,6 +265,84 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
         });
       }),
     );
+    // Phase 1: Append live Robinhood Chain (4663) ERC-8056 Stock Token row when active for this ticker
+    let robinhoodMeta: RobinhoodShelfMeta | null = null;
+    if (rhAsset) {
+      const rhDep = rhAsset.deployments.find((d) => d.chainId === ROBINHOOD_CHAIN_SPEC.id) ?? rhAsset.deployments[0];
+      const multNum = Number(rhAsset.currentMultiplier || '1');
+      const multWad = Number.isFinite(multNum) && multNum > 0 ? wadFromDecimal(rhAsset.currentMultiplier) : WAD;
+      const rawAskNum = Number(rhPrice?.ask ?? 0);
+      const tokenAskNum = Number(rhPrice?.tokenAsk ?? 0);
+      const norm = normalizeRobinhoodQuote({
+        quoteUsd,
+        rawAsk: rawAskNum,
+        tokenAsk: tokenAskNum > 0 ? tokenAskNum : undefined,
+        multiplier: Number.isFinite(multNum) && multNum > 0 ? multNum : 1,
+      });
+
+      let rhQuote: WrapperView['quote'] = null;
+      if (norm && !rhPrice?.isTradingHalt) {
+        const upsWad = wadFromDecimal(norm.usdPerShare.toFixed(8));
+        const sharesWad = wadFromDecimal(norm.underlyingSharesOut.toFixed(12));
+        const tokensWad = wadFromDecimal(norm.rawTokensOut.toFixed(12));
+        const net = referenceUsdPerShare ? (upsWad * WAD) / referenceUsdPerShare - WAD : null;
+        rhQuote = {
+          venue: 'Robinhood Chain (4663)',
+          pool: null,
+          tokensOutWad: tokensWad.toString(),
+          sharesWad: sharesWad.toString(),
+          usdPerShare: upsWad.toString(),
+          netVsReferenceBps: net === null ? null : Number((net * 10000n) / WAD),
+          brokenQuote: net !== null && (net < 0n ? -net : net) > BROKEN_QUOTE_THRESHOLD,
+        };
+      }
+
+      const mintBurnUsd = Number(rhPrice?.mintBurnUsdVolume ?? 0);
+      if (rhDep) {
+        robinhoodMeta = {
+          contractAddress: rhDep.contractAddress,
+          chainId: 4663,
+          tokenName: rhAsset.tokenName,
+          currentMultiplier: rhAsset.currentMultiplier,
+          pendingMultiplier: rhAsset.pendingMultiplier,
+          pendingMultiplierEffectiveTime: rhAsset.pendingMultiplierEffectiveTime,
+          rawBid: rhPrice?.bid ?? null,
+          rawAsk: rhPrice?.ask ?? null,
+          tokenAsk: norm ? norm.tokenPriceUsd.toFixed(4) : null,
+          isTradingHalt: Boolean(rhPrice?.isTradingHalt),
+          mintBurnUsdVolume: rhPrice?.mintBurnUsdVolume ?? null,
+          tradingCapabilities: rhAsset.tradingCapabilities ?? null,
+          corporateActions: rhActions,
+        };
+
+        views.push({
+          symbol: `${rhAsset.tokenSymbol} (RH)`,
+          token: rhDep.contractAddress,
+          issuer: 'ROBINHOOD',
+          registryIndex: 100,
+          contractReceive: 'OK',
+          unitWad: multWad.toString(),
+          unitPaused: Boolean(rhPrice?.isTradingHalt),
+          unitError: null,
+          apiTokenPriceUsd: norm ? norm.tokenPriceUsd.toFixed(4) : null,
+          apiMultiplier: rhAsset.currentMultiplier,
+          apiMultiplierMatchesChain: true,
+          quote: rhQuote,
+          quoteNote: rhPrice?.isTradingHalt
+            ? 'Underlying asset currently halted on RHJ.'
+            : 'Robinhood Chain (4663) ERC-8056 Stock Token via LI.FI Intents / 0x RFQ / Uniswap.',
+          deepestPoolUsd: Number.isFinite(mintBurnUsd) && mintBurnUsd > 0 ? mintBurnUsd : null,
+          depth: {
+            pools: 3,
+            protocols: ['LI.FI Intents', 'Uniswap / 0x RFQ'],
+            source: 'MARKET_TOP_LIQUIDITY',
+            liquidityUsdReported: mintBurnUsd > 0,
+          },
+          icon: rhAsset.logoUrl ?? null,
+        });
+      }
+    }
+
     views.sort((a, b) => a.registryIndex - b.registryIndex);
 
     const live = views.filter((v) => v.quote && !v.quote.brokenQuote && v.unitPaused === false);
@@ -241,7 +351,7 @@ export async function getShelf(ticker: string, quoteUsd = 50): Promise<ShelfView
     return {
       ticker: T, tickerId: tickerIdOf(T), quoteUsd, session,
       referenceUsdPerShare: referenceUsdPerShare?.toString() ?? null, referenceNote, independent, issuerReferenceUsdPerShare: issuerRef?.toString() ?? null, wrappers: views,
-      bestIndex: best ? best.registryIndex : null, degraded, asOf: new Date().toISOString(), block: block?.toString() ?? null,
+      bestIndex: best ? best.registryIndex : null, robinhood: robinhoodMeta, degraded, asOf: new Date().toISOString(), block: block?.toString() ?? null,
     } satisfies ShelfView;
   });
 }

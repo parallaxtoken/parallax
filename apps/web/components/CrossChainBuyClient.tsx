@@ -18,6 +18,7 @@ import {
   BASE_VERIFIED_STOCKS,
   DESTINATION_NETWORKS,
   FLAGSHIP_STOCK_TICKERS,
+  ROBINHOOD_CHAIN_SPEC,
   STELLAR_MAINNET,
   STELLAR_TESTNET,
   computeCrossChainStockQuote,
@@ -27,6 +28,10 @@ import {
   type DestinationNetworkId,
   type FlagshipStockTicker,
 } from '@parallax/registry';
+import {
+  buildRobinhoodConnectUrl,
+  isRobinhoodConnectConfigured,
+} from '@/lib/robinhoodConnect';
 import {
   ParallaxCctpClient,
   ParallaxRouterClient,
@@ -51,18 +56,25 @@ import {
 } from '@/lib/solanaSwap';
 
 // Active live CCTP destinations on Stellar Mainnet ParallaxCctpEntry (Domain 19 X Layer not enabled on-chain yet)
-const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>> = ['base', 'solana', 'bsc'];
+const DESTINATIONS: Array<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>> = [
+  'base',
+  'robinhood',
+  'solana',
+  'bsc',
+];
 
 const NETWORK_NAMES: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
   solana: 'Solana',
   bsc: 'Binance (BSC)',
   base: 'Base',
+  robinhood: 'Robinhood',
 };
 
 const RECIPIENT_LABELS: Record<Exclude<DestinationNetworkId, 'stellar' | 'xlayer'>, string> = {
   solana: 'Solana wallet address',
   bsc: 'Binance / BNB Chain wallet (0x…)',
   base: 'Base wallet address (0x…)',
+  robinhood: 'Robinhood Chain (4663) wallet (0x…)',
 };
 
 function cleanAssetCode(code: string): string {
@@ -92,7 +104,24 @@ interface QuoteApiResponse {
     outShares: number;
     executionDurationSec: number;
   } | null;
+  liveRobinhoodMarket?: {
+    tool: string;
+    symbol: string;
+    tokenAddress: string;
+    rawTokensOut: number;
+    uiMultiplier: number;
+    outShares: number;
+    executionDurationSec: number;
+    isTradingHalt: boolean;
+  } | null;
   quotes: CrossChainQuoteBreakdown[];
+}
+
+interface RegionEligibility {
+  country: string | null;
+  robinhoodStockTokenEligible: boolean;
+  restrictedReason: string | null;
+  prospectusUrl: string;
 }
 
 interface RecipientCheck {
@@ -168,6 +197,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const [txError, setTxError] = useState<string | null>(null);
   const [legStatus, setLegStatus] = useState<LegStatus | null>(null);
   const [settlerInfo, setSettlerInfo] = useState<SettlerReadiness | null>(null);
+  const [regionInfo, setRegionInfo] = useState<RegionEligibility | null>(null);
 
   const [solSwapBusy, setSolSwapBusy] = useState(false);
   const [solSwapError, setSolSwapError] = useState<string | null>(null);
@@ -180,13 +210,22 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   const [awaitingPasskeyFill, setAwaitingPasskeyFill] = useState(false);
 
   useEffect(() => {
-    if (connectedEvmAddress && (networkId === 'base' || networkId === 'bsc')) {
+    if (connectedEvmAddress && (networkId === 'base' || networkId === 'bsc' || networkId === 'robinhood')) {
       if (awaitingPasskeyFill || !recipient.trim()) {
         setRecipient(connectedEvmAddress);
         setAwaitingPasskeyFill(false);
       }
     }
   }, [connectedEvmAddress, awaitingPasskeyFill, networkId, recipient]);
+
+  useEffect(() => {
+    fetch('/api/region', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d: RegionEligibility & { ok?: boolean }) => {
+        if (d.ok) setRegionInfo(d);
+      })
+      .catch(() => {});
+  }, []);
 
   async function handleConnectPasskeyBaseWallet() {
     if (connectedEvmAddress) {
@@ -237,7 +276,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         }
       }
       const ch = sp.get('chain')?.toLowerCase();
-      if (ch === 'base' || ch === 'solana' || ch === 'bsc') {
+      if (ch === 'base' || ch === 'robinhood' || ch === 'solana' || ch === 'bsc') {
         setNetworkId(ch);
       }
       const pay = sp.get('pay')?.toUpperCase();
@@ -334,7 +373,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
   // On Solana, require verified stock ATA before auto-settle so first-time buyers never strand USDC.
   const useAutoStockSettle =
     isMainnetMode() &&
-    ((networkId === 'bsc' || networkId === 'base')
+    ((networkId === 'bsc' || networkId === 'base' || networkId === 'robinhood')
       ? Boolean(settlerInfo?.baseAutoSettleReady && settlerInfo?.baseSettlerAddress)
       : networkId === 'solana'
         ? Boolean(
@@ -343,6 +382,19 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               recipientCheck?.hasStockAccount === 'exists'
           )
         : false);
+
+  const robinhoodGeoBlocked =
+    networkId === 'robinhood' && regionInfo !== null && !regionInfo.robinhoodStockTokenEligible;
+  const robinhoodHalted =
+    networkId === 'robinhood' && Boolean(quoteData?.liveRobinhoodMarket?.isTradingHalt);
+  const rhConnectUrl =
+    isRobinhoodConnectConfigured() && (connectedEvmAddress || recipient.startsWith('0x'))
+      ? buildRobinhoodConnectUrl({
+          walletAddress: connectedEvmAddress || recipient,
+          assetCode: 'USDC',
+          network: 'BASE',
+        })
+      : null;
 
   // Poll /api/cctp/settle automatically when an auto-delivery Mainnet burn is in flight
   useEffect(() => {
@@ -942,7 +994,7 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-graphite">
           Destination Network
         </label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {DESTINATIONS.map((id) => {
             const q = liveQuotes ? liveQuotes[id] : null;
             const selected = networkId === id;
@@ -967,7 +1019,11 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
                 {q && (
                   <div className="mt-0.5 font-mono text-[11px] font-semibold text-net">
                     ≈ {q.estimatedRealShares.toFixed(4)}{' '}
-                    {id === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker}
+                    {id === 'base'
+                      ? BASE_VERIFIED_STOCKS[ticker].symbol
+                      : id === 'robinhood'
+                        ? `${ticker} (RH)`
+                        : ticker}
                   </div>
                 )}
               </button>
@@ -1032,11 +1088,25 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
               Auto-Delivery: Real{' '}
               {networkId === 'base'
                 ? `${BASE_VERIFIED_STOCKS[ticker].symbol} (Base Mainnet)`
-                : networkId === 'solana'
-                  ? `${ticker}x (Solana)`
-                  : `${ticker}B (BNB Chain)`}{' '}
+                : networkId === 'robinhood'
+                  ? `${ticker} Stock Token (Robinhood Chain 4663 · LI.FI Intents)`
+                  : networkId === 'solana'
+                    ? `${ticker}x (Solana)`
+                    : `${ticker}B (BNB Chain)`}{' '}
               lands directly in your wallet
             </span>
+          </div>
+        )}
+        {rhConnectUrl && (
+          <div className="mt-1.5">
+            <a
+              href={rhConnectUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-net hover:underline"
+            >
+              Fund wallet via Robinhood Connect ($0 buying power fee) <ExternalLink className="size-3" />
+            </a>
           </div>
         )}
       </div>
@@ -1180,9 +1250,45 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         </div>
       )}
 
+      {robinhoodGeoBlocked && (
+        <div className="flex items-start gap-2 rounded-xl border border-session/40 bg-session/10 p-3 text-xs text-ink">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-session" />
+          <div className="space-y-1">
+            <p className="font-semibold">
+              Robinhood Stock Tokens unavailable in {regionInfo?.country} (View-Only Mode)
+            </p>
+            <p className="text-[11px] text-graphite">
+              {regionInfo?.restrictedReason}{' '}
+              <a
+                href={regionInfo?.prospectusUrl || ROBINHOOD_CHAIN_SPEC.prospectusUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-net underline"
+              >
+                RHJ Prospectus &amp; Terms ↗
+              </a>
+            </p>
+          </div>
+        </div>
+      )}
+
+      {robinhoodHalted && !robinhoodGeoBlocked && (
+        <div className="flex items-start gap-2 rounded-xl border border-gross/30 bg-gross/10 p-3 text-xs text-gross">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span>Trading for {ticker} is currently halted on Robinhood Chain (RHJ). Execution paused until halt clears.</span>
+        </div>
+      )}
+
       <button
         type="button"
-        disabled={txBusy || !wallet || validAmount <= 0 || (recipientCheck !== null && !recipientCheck.valid)}
+        disabled={
+          txBusy ||
+          !wallet ||
+          validAmount <= 0 ||
+          robinhoodGeoBlocked ||
+          robinhoodHalted ||
+          (recipientCheck !== null && !recipientCheck.valid)
+        }
         onClick={() => void handleExecute()}
         className="flex w-full items-center justify-center gap-2 rounded-xl bg-net px-4 py-3 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-50"
       >
@@ -1191,7 +1297,9 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
         ) : (
           <>
             <span>
-              Buy {networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} on {NETWORK_NAMES[networkId]}
+              {robinhoodGeoBlocked
+                ? `Unavailable in ${regionInfo?.country ?? 'Region'} (Read-Only)`
+                : `Buy ${networkId === 'base' ? BASE_VERIFIED_STOCKS[ticker].symbol : ticker} on ${NETWORK_NAMES[networkId]}`}
             </span>
             <ArrowRight className="size-4" />
           </>
@@ -1199,7 +1307,17 @@ export function CrossChainBuyClient({ embeddedTicker }: { embeddedTicker?: strin
       </button>
 
       <p className="text-[10px] leading-relaxed text-graphite">
-        Non-custodial execution. Tokenized stocks are issuer-backed certificates subject to issuer terms and regional eligibility; not investment advice.
+        {networkId === 'robinhood' ? (
+          <>
+            Robinhood Stock Tokens (Chain 4663) are ERC-20 debt securities issued by Robinhood Assets (Jersey) Limited (no voting rights; restricted in US, UK, CA, CH).{' '}
+            <a href={ROBINHOOD_CHAIN_SPEC.prospectusUrl} target="_blank" rel="noreferrer" className="underline">
+              docs.robinhood.com/rhj
+            </a>
+            .
+          </>
+        ) : (
+          'Non-custodial execution. Tokenized stocks are issuer-backed certificates subject to issuer terms and regional eligibility; not investment advice.'
+        )}
       </p>
 
       {networkId === 'solana' && (

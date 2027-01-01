@@ -80,4 +80,18 @@ None that stop the build. The items above need an account action by the owner.
   - Built and tested **trustless V3 zero-relayer contracts** (ready for Mainnet activation): EVM `ParallaxCctpHookReceiver.sol` (`5/5` Foundry tests proving atomic Circle CCTP V2 `receiveMessage` → `ParallaxCctpReceiver` share-floor escrow → permissionless solver fill / self-custodial `claimRefund`) and Soroban Protocol 30 `parallax-xlm-receiver` (`4/4` Rust tests, `13.1 KB` `wasm32v1-none`, permissionless Circle `CctpForwarder` → Aquarius `USDC → XLM` direct payout).
 - **Verification:** `23/23` Soroban Rust tests + `99/99` `@parallaxtoken/stellar-sdk` tests + `13/13` web lib tests (`8/8` CCTP envelope + `5/5` EIP-5792) + `7/7` Foundry CCTP receiver/hook tests + `0` TypeScript errors + GitHub Actions CI green.
 
+## Session 5, 2027-01-01 (Robinhood Chain 4663 + ERC-8056 Stock Tokens — Phases 1, 2 & 3)
+
+### Implemented & Verified
+- **Phase 1 — Robinhood as 4th Shelf & Weighing Issuer:**
+  - Added `@parallax/registry` Chain `4663` spec, 9 verified flagship ERC-8056 Stock Token contracts (`NVDA`, `TSLA`, `GOOGL`, `QQQ`, `AAPL`, `MSFT`, `SPY`, `AMZN`, `META`), `ERC8056_ABI` (`uiMultiplier()`, `balanceOfUI()`, `newUIMultiplier()`), and `CHAINLINK_FEED_ABI`.
+  - Built live cached RHJ REST client (`apps/web/lib/server/robinhood.ts`) consuming `GET /rhj/assets` (216 active Chain `4663` Stock Tokens), `/rhj/prices/{symbol}` (15s cache, raw vs. token bid/ask, `isTradingHalt`), and `/rhj/corporate-actions` (1h cache, splits/dividends).
+  - Integrated Robinhood (`RHJ · Chain 4663`) into `/app` Shelf, `ShelfTable` share-weighing comparison, `/app/t/[ticker]` ERC-8056 & corporate actions panel, and public `/api/robinhood/assets` endpoint.
+- **Phase 2 — Robinhood Chain (`4663`) Cross-Chain Execution:**
+  - Added `robinhoodChain` (`chainId: 4663`, `https://rpc.mainnet.chain.robinhood.com`, Blockscout explorer, Multicall3) to `wagmi.ts`.
+  - Wired live `Stellar XLM/USDC → Circle CCTP V2 → Base → LI.FI Intents (~6s) → Robinhood Chain (4663)` quoting (`/api/cctp/quote`), destination card (`CrossChainBuyClient`), allowlisted settler routing (`settler.ts`, `routeMode = 3` on live `CBI5…IZO3`), and live ERC-8056 `balanceOfUI()` holdings reading (`ReverseStockSellClient`).
+- **Phase 3 — Regional Geo-Guard, Robinhood Connect & RHJ Disclosures:**
+  - Added `/api/region` using Vercel's free `x-vercel-ip-country` header to differentiate globally viewable underlying equity benchmarks from restricted Stock Token execution (`US`, `GB`, `CA`, `CH`, `AE`, sanctioned regions per RHJ Reg S / FSMA Section 21) with view-only fallback and `docs.robinhood.com/rhj` prospectus links.
+  - Added production-ready Robinhood Connect helper (`apps/web/lib/robinhoodConnect.ts` + `.env.example` `NEXT_PUBLIC_ROBINHOOD_CONNECT_APP_ID`) for `$0` buying-power wallet funding once partner App ID is configured.
+
 

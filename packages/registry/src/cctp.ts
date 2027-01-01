@@ -19,13 +19,14 @@ export const CCTP_DOMAIN = {
   xlayer: 37,
 } as const;
 
-export type DestinationNetworkId = 'solana' | 'base' | 'xlayer' | 'bsc' | 'stellar';
+export type DestinationNetworkId = 'solana' | 'base' | 'robinhood' | 'xlayer' | 'bsc' | 'stellar';
 
 export type CrossChainRouteMode =
   | 'DirectBase'
   | 'DirectSolana'
   | 'DirectXLayer'
   | 'BaseToBscIntent'
+  | 'BaseToRobinhoodIntent'
   | 'StellarNative';
 
 /**
@@ -100,7 +101,11 @@ export interface DestinationNetworkSpec {
   cctpDomain: number;
   routeMode: CrossChainRouteMode;
   routeModeEnum: number; // matches Soroban CrossChainRouteMode discriminant
-  hops: '1-hop Circle CCTP V2' | '2-hop CCTP -> Intent -> BSC ParallaxBook' | '0-hop Local Soroban';
+  hops:
+    | '1-hop Circle CCTP V2'
+    | '2-hop CCTP -> Intent -> BSC ParallaxBook'
+    | '2-hop CCTP -> LI.FI Intents -> Robinhood Chain (4663)'
+    | '0-hop Local Soroban';
   addressKind: 'evm' | 'solana' | 'stellar';
   addressPlaceholder: string;
   stockWrappers: string[];
@@ -139,6 +144,23 @@ export const DESTINATION_NETWORKS: Record<DestinationNetworkId, DestinationNetwo
     explorerTxBase: 'https://basescan.org/tx/',
     settlementContract: 'ParallaxCctpReceiver + Base Mainnet Auto-Delivery (Chain 8453)',
     statusNote: 'Direct 1-hop Circle CCTP V2 burn on Stellar -> Base Mainnet USDC -> auto-swapped to real stock in your Base wallet.',
+  },
+  robinhood: {
+    id: 'robinhood',
+    label: 'Robinhood Chain (CCTP -> LI.FI Intents -> Chain 4663)',
+    shortLabel: 'Robinhood',
+    cctpDomain: CCTP_DOMAIN.base,
+    routeMode: 'BaseToRobinhoodIntent',
+    routeModeEnum: 3,
+    hops: '2-hop CCTP -> LI.FI Intents -> Robinhood Chain (4663)',
+    addressKind: 'evm',
+    addressPlaceholder: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    stockWrappers: ['216 Active Robinhood Stock Tokens (ERC-20 / ERC-8056 uiMultiplier on Chain 4663)'],
+    estimatedSeconds: 96,
+    estimatedForwardFeeUsd: 0.06,
+    explorerTxBase: 'https://robinhoodchain.blockscout.com/tx/',
+    settlementContract: 'LI.FI Diamond (0xB477…4Af3) + RHJ ERC-8056 Stock Tokens (Chain 4663)',
+    statusNote: 'Stellar XLM/USDC burns via CCTP V2 to Base -> LI.FI Intents (~6s) delivers Robinhood Stock Tokens to your EVM wallet on Chain 4663 (eligible non-US/UK/CA/CH regions).',
   },
   solana: {
     id: 'solana',

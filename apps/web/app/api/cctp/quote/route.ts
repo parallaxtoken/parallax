@@ -4,6 +4,7 @@ import {
   CCTP_DOMAIN,
   DESTINATION_NETWORKS,
   FLAGSHIP_STOCK_TICKERS,
+  ROBINHOOD_VERIFIED_STOCKS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
   STELLAR_MAINNET_CCTP,
@@ -13,6 +14,7 @@ import {
   type FlagshipStockTicker,
 } from '@parallax/registry';
 import { acquireIrisBudget } from '@/lib/server/iris';
+import { fetchRobinhoodAsset, fetchRobinhoodPrice } from '@/lib/server/robinhood';
 import { estimateAquariusXlmToUsdc } from '@parallaxtoken/stellar-sdk';
 
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -267,6 +269,64 @@ async function fetchLiveLifiBscQuote(
   }
 }
 
+async function fetchLiveLifiRobinhoodQuote(
+  ticker: FlagshipStockTicker,
+  netUsdcAmount: number
+): Promise<{
+  tool: string;
+  symbol: string;
+  tokenAddress: string;
+  rawTokensOut: number;
+  uiMultiplier: number;
+  outShares: number;
+  executionDurationSec: number;
+  isTradingHalt: boolean;
+} | null> {
+  if (netUsdcAmount < 1) return null;
+  const spec = ROBINHOOD_VERIFIED_STOCKS[ticker];
+  if (!spec) return null;
+  const lifiKey = process.env.LIFI_API_KEY;
+  const headers: Record<string, string> = lifiKey ? { 'x-lifi-api-key': lifiKey } : {};
+  const fromAmount = Math.floor(netUsdcAmount * 1_000_000);
+
+  try {
+    const [lifiRes, rhAsset, rhPrice] = await Promise.all([
+      fetch(
+        `https://li.quest/v1/quote?fromChain=8453&toChain=4663` +
+          `&fromToken=${BASE_USDC_ADDRESS}&toToken=${spec.address}` +
+          `&fromAmount=${fromAmount}&fromAddress=${QUOTE_PREVIEW_EVM}&slippage=0.03`,
+        { headers, signal: AbortSignal.timeout(9_000), cache: 'no-store' }
+      ),
+      fetchRobinhoodAsset(ticker),
+      fetchRobinhoodPrice(ticker),
+    ]);
+    if (!lifiRes.ok) return null;
+    const data = (await lifiRes.json()) as {
+      tool?: string;
+      estimate?: { toAmount?: string; executionDuration?: number };
+    };
+    const toRaw = data.estimate?.toAmount;
+    if (!toRaw) return null;
+    const rawTokensOut = Number(toRaw) / 10 ** spec.decimals;
+    const multNum = Number(rhAsset?.currentMultiplier ?? '1');
+    const uiMultiplier = Number.isFinite(multNum) && multNum > 0 ? multNum : 1;
+    // ERC-8056: underlying shares = raw token amount * uiMultiplier
+    const outShares = rawTokensOut * uiMultiplier;
+    return {
+      tool: data.tool || 'lifiIntents',
+      symbol: spec.symbol,
+      tokenAddress: spec.address,
+      rawTokensOut,
+      uiMultiplier,
+      outShares,
+      executionDurationSec: Number(data.estimate?.executionDuration ?? 6),
+      isTradingHalt: Boolean(rhPrice?.isTradingHalt),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchLiveIrisForwardFeeUsd(destDomain: number): Promise<number | null> {
   const slot = await acquireIrisBudget(1);
   if (!slot.allowed) return null;
@@ -342,7 +402,7 @@ export async function GET(req: Request) {
 
   const xlmPriceUsd = xlmLive?.price ?? 0;
   const stockPriceUsd = stockLive?.usdPrice ?? baseRefQuote!.impliedUsdPerShare;
-  const networkIds: DestinationNetworkId[] = ['solana', 'base', 'xlayer', 'bsc', 'stellar'];
+  const networkIds: DestinationNetworkId[] = ['solana', 'base', 'robinhood', 'xlayer', 'bsc', 'stellar'];
 
   const quotes = networkIds.map((networkId) => {
     const effectivePrice =
@@ -370,12 +430,14 @@ export async function GET(req: Request) {
     return q;
   });
 
-  // Refine Base (KyberSwap), Solana (Jupiter), AND BSC (LI.FI) in parallel with exact live DEX output
+  // Refine Base (KyberSwap), Robinhood Chain 4663 (LI.FI Intents), Solana (Jupiter), AND BSC (LI.FI) in parallel
   const baseQuote = quotes.find((q) => q.networkId === 'base');
+  const rhQuote = quotes.find((q) => q.networkId === 'robinhood');
   const solQuote = quotes.find((q) => q.networkId === 'solana');
   const bscQuote = quotes.find((q) => q.networkId === 'bsc');
-  const [liveBaseSwap, liveSolSwap, liveLifiBsc] = await Promise.all([
+  const [liveBaseSwap, liveRobinhoodSwap, liveSolSwap, liveLifiBsc] = await Promise.all([
     baseQuote ? fetchLiveBaseKyberQuote(ticker, baseQuote.netUsdcBridged) : Promise.resolve(null),
+    rhQuote ? fetchLiveLifiRobinhoodQuote(ticker, rhQuote.netUsdcBridged) : Promise.resolve(null),
     solQuote ? fetchLiveJupiterSwapQuote(ticker, solQuote.netUsdcBridged) : Promise.resolve(null),
     bscQuote ? fetchLiveLifiBscQuote(ticker, bscQuote.netUsdcBridged) : Promise.resolve(null),
   ]);
@@ -386,6 +448,11 @@ export async function GET(req: Request) {
   if (baseQuote && liveBaseSwap) {
     baseQuote.estimatedRealShares = liveBaseSwap.outShares;
     baseQuote.recommendedMinShares = liveBaseSwap.outShares * (1 - floorSlippageBps / 10_000);
+  }
+  if (rhQuote && liveRobinhoodSwap) {
+    rhQuote.estimatedRealShares = liveRobinhoodSwap.outShares;
+    rhQuote.recommendedMinShares = liveRobinhoodSwap.outShares * (1 - floorSlippageBps / 10_000);
+    rhQuote.estimatedSeconds = 90 + liveRobinhoodSwap.executionDurationSec;
   }
   if (solQuote && liveSolSwap) {
     solQuote.estimatedRealShares = liveSolSwap.outShares;
@@ -402,9 +469,9 @@ export async function GET(req: Request) {
     ok: true,
     mode: isMainnet ? 'mainnet' : 'testnet',
     honestyNotice: isMainnet
-      ? 'Mainnet live pricing (KyberSwap Base + Jupiter Solana + LI.FI BSC + Circle Iris fees) and Mainnet CCTP execution.'
+      ? 'Mainnet live pricing (KyberSwap Base + LI.FI Robinhood Chain 4663 + Jupiter Solana + LI.FI BSC + Circle Iris fees) and Mainnet CCTP execution.'
       : 'Live Mainnet market quotes. Stellar execution is currently on Testnet.',
-    priceSource: 'kyberswap-base-mainnet+jupiter-solana-mainnet+lifi-bsc-mainnet',
+    priceSource: 'kyberswap-base-mainnet+lifi-robinhood-4663+jupiter-solana-mainnet+lifi-bsc-mainnet',
     xlmPriceSource: xlmLive?.source ?? 'unused',
     ticker,
     payAsset,
@@ -420,6 +487,7 @@ export async function GET(req: Request) {
           outShares: liveBaseSwap.outShares,
         }
       : null,
+    liveRobinhoodMarket: liveRobinhoodSwap,
     liveSolanaMarket: stockLive
       ? {
           ...stockLive,

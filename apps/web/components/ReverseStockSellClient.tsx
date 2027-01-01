@@ -7,6 +7,7 @@ import {
   useBalance,
   useDisconnect,
   usePublicClient,
+  useReadContract,
   useReadContracts,
   useSendTransaction,
   useSwitchChain,
@@ -24,7 +25,10 @@ import {
 } from 'lucide-react';
 import {
   BASE_VERIFIED_STOCKS,
+  ERC8056_ABI,
   FLAGSHIP_STOCK_TICKERS,
+  ROBINHOOD_CHAIN_SPEC,
+  ROBINHOOD_VERIFIED_STOCKS,
   SOLANA_USDC_MINT,
   SOLANA_VERIFIED_XSTOCKS,
   type FlagshipStockTicker,
@@ -251,6 +255,19 @@ export function ReverseStockSellClient({
   }, [baseBalancesData]);
 
   const activeBaseStock = baseStockBalances[ticker];
+  const rhStockSpec = ROBINHOOD_VERIFIED_STOCKS[ticker];
+  const { data: rhUiBalanceRaw } = useReadContract({
+    address: rhStockSpec?.address,
+    abi: ERC8056_ABI,
+    functionName: 'balanceOfUI',
+    args: evmAddress ? [evmAddress] : undefined,
+    chainId: ROBINHOOD_CHAIN_SPEC.id,
+    query: { enabled: Boolean(evmConnected && evmAddress && rhStockSpec) },
+  });
+  const rhUiBalanceFormatted =
+    typeof rhUiBalanceRaw === 'bigint' && rhUiBalanceRaw > 0n
+      ? Number(formatUnits(rhUiBalanceRaw, 18))
+      : 0;
   const heldBaseStocks = useMemo(
     () => FLAGSHIP_STOCK_TICKERS.filter((t) => baseStockBalances[t]?.raw > 0n),
     [baseStockBalances]
@@ -1207,6 +1224,22 @@ export function ReverseStockSellClient({
           <span>Swap Verified {stockLabel} → USDC on Jupiter</span>
           <ExternalLink className="size-4" />
         </a>
+      )}
+
+      {evmConnected && rhUiBalanceFormatted > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-net/30 bg-net/10 px-3 py-2 text-xs">
+          <span className="font-mono text-ink">
+            Robinhood Chain (4663): <strong>{rhUiBalanceFormatted.toFixed(6)} {ticker}</strong> (ERC-8056 UI shares)
+          </span>
+          <a
+            href={`${ROBINHOOD_CHAIN_SPEC.explorerUrl}/token/${rhStockSpec.address}?a=${evmAddress}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-semibold text-net underline"
+          >
+            Blockscout <ExternalLink className="size-3" />
+          </a>
+        </div>
       )}
 
       <p className="text-[10px] leading-relaxed text-graphite">

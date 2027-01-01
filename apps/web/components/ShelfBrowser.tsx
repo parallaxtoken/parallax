@@ -24,8 +24,8 @@ export interface ShelfRowData {
   core: boolean;
 }
 
-const CHIP: Record<string, string> = { BSTOCKS: 'bg-unit', ONDO: 'bg-session', XSTOCKS: 'bg-gross' };
-const NAME: Record<string, string> = { BSTOCKS: 'bStocks', ONDO: 'Ondo', XSTOCKS: 'xStocks' };
+const CHIP: Record<string, string> = { BSTOCKS: 'bg-unit', ONDO: 'bg-session', XSTOCKS: 'bg-gross', ROBINHOOD: 'bg-net' };
+const NAME: Record<string, string> = { BSTOCKS: 'bStocks', ONDO: 'Ondo', XSTOCKS: 'xStocks', ROBINHOOD: 'Robinhood Chain (4663)' };
 
 export function ShelfBrowser({ rows, concepts }: { rows: ShelfRowData[]; concepts: string[] }) {
   const [q, setQ] = useState('');

@@ -3,6 +3,7 @@ import { CORE_TICKERS, TICKERS, wrappersFor } from '@parallax/registry';
 import { ShelfBrowser, type ShelfRowData } from '@/components/ShelfBrowser';
 import { ScrollReveal } from '@/components/Motion';
 import { getShelf } from '@/lib/server/shelf';
+import { fetchRobinhoodAssetsMap } from '@/lib/server/robinhood';
 
 export const revalidate = 30;
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -17,9 +18,11 @@ const ISSUER_LEGEND = [
   { key: 'BSTOCKS', label: 'bStocks', chip: 'bg-unit' },
   { key: 'ONDO', label: 'Ondo', chip: 'bg-session' },
   { key: 'XSTOCKS', label: 'xStocks', chip: 'bg-gross' },
+  { key: 'ROBINHOOD', label: 'Robinhood', chip: 'bg-net' },
 ] as const;
 
 export default async function ShelfPage() {
+  const rhAssets = await fetchRobinhoodAssetsMap();
   const rows: ShelfRowData[] = await Promise.all(
     TICKERS.map(async (t): Promise<ShelfRowData> => {
       const ws = wrappersFor(t);
@@ -38,9 +41,11 @@ export default async function ShelfPage() {
       }
       const m = meta && meta.ok ? meta.data : null;
       const cleanConcepts = (m?.conceptsEn ?? []).filter((c) => !BLOCKED_CONCEPT_RE.test(c));
+      const baseIssuers: string[] = Array.from(new Set(ws.map((w) => w.issuer)));
+      if (rhAssets.has(t.toUpperCase())) baseIssuers.push('ROBINHOOD');
       return {
         ticker: t, company: m?.companyName ?? null, icon: m?.iconUrl ?? null, concepts: cleanConcepts,
-        issuers: Array.from(new Set(ws.map((w) => w.issuer))),
+        issuers: baseIssuers,
         deepestPoolUsd: Math.max(0, ...ws.map((w) => w.deepestDirectPool?.reserveUsd ?? 0)) || null,
         live, core,
       };

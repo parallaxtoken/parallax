@@ -5,6 +5,7 @@ const ISSUER: Record<string, { name: string; chip: string }> = {
   BSTOCKS: { name: 'bStocks', chip: 'bg-unit' },
   ONDO: { name: 'Ondo', chip: 'bg-session' },
   XSTOCKS: { name: 'xStocks', chip: 'bg-gross' },
+  ROBINHOOD: { name: 'Robinhood', chip: 'bg-net' },
 };
 
 /** One row per wrapper: unit, price per share, net premium. The wrapper with the most shares wears the green glow. */
