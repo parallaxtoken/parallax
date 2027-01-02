@@ -6,7 +6,7 @@ import {
   encodeSolanaRecipient32,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { StrKey } from '@stellar/stellar-sdk';
+import { validateStellarAddress } from '@/lib/stellarAddress';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,17 +26,17 @@ export async function GET(req: Request) {
   }
 
   if (network === 'stellar') {
-    const valid =
-      StrKey.isValidEd25519PublicKey(address) || StrKey.isValidMed25519PublicKey(address);
+    const check = validateStellarAddress(address, { fieldLabel: 'Stellar recipient address' });
     return NextResponse.json({
-      valid,
+      valid: check.valid,
       network: 'stellar',
       kind: 'stellar',
-      address,
-      recipientState: valid ? 'ready' : 'invalid',
-      ...(valid
-        ? { note: 'Valid Stellar G… / M… address for Circle CctpForwarder delivery.' }
-        : { error: 'Invalid Stellar address (expected G… or muxed M… StrKey).' }),
+      addressKind: check.kind,
+      address: check.address,
+      recipientState: check.valid ? 'ready' : 'invalid',
+      ...(check.valid
+        ? { note: 'Valid Stellar G… / M… / C… / W… address for Circle CctpForwarder delivery.' }
+        : { error: check.error }),
     });
   }
 

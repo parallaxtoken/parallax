@@ -18,6 +18,11 @@ import { wadFromDecimal } from '@parallax/kernel';
 import { fetchRobinhoodAsset } from './robinhood';
 import { Keypair, StrKey, rpc } from '@stellar/stellar-sdk';
 import {
+  PLAIN_ACCOUNT_ONLY,
+  isValidStellarAddress,
+  validateStellarAddress,
+} from '@/lib/stellarAddress';
+import {
   base58Encode,
   decodeRecipient32,
   extractBuyIntentFromStellarEnvelope,
@@ -188,7 +193,7 @@ export function verifySep53Signature(
   message: string,
   signatureBase64: string
 ): boolean {
-  if (!StrKey.isValidEd25519PublicKey(userPublicKey)) return false;
+  if (!isValidStellarAddress(userPublicKey, PLAIN_ACCOUNT_ONLY)) return false;
   const cleanSig = signatureBase64.trim();
   if (!cleanSig) return false;
 
@@ -224,8 +229,12 @@ function validateAndNormalizeIntent(
   if (!payload) {
     return { ok: false, error: 'Malformed Parallax Auto-Delivery Intent message.' };
   }
-  if (!StrKey.isValidEd25519PublicKey(payload.user)) {
-    return { ok: false, error: 'Invalid Stellar account public key in intent.' };
+  const userCheck = validateStellarAddress(payload.user, {
+    allowedKinds: PLAIN_ACCOUNT_ONLY,
+    fieldLabel: 'Stellar intent account',
+  });
+  if (!userCheck.valid) {
+    return { ok: false, error: userCheck.error! };
   }
   if (input.signerAddress.trim() && input.signerAddress.trim() !== payload.user) {
     return { ok: false, error: 'Signer address does not match Stellar Account in intent.' };

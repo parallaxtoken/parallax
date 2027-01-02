@@ -8,7 +8,12 @@ import { getWalletClient, sendTransaction, switchChain, waitForTransactionReceip
 import { base, bsc } from 'wagmi/chains';
 import { erc20Abi, formatUnits, numberToHex, type Address, type Hex } from 'viem';
 import { AlertTriangle, ArrowRight, CheckCircle2, ExternalLink, Loader2, Wallet } from 'lucide-react';
-import { StrKey, TransactionBuilder, rpc } from '@stellar/stellar-sdk';
+import { TransactionBuilder, rpc } from '@stellar/stellar-sdk';
+import {
+  ALL_STELLAR_ADDRESS_KINDS,
+  PLAIN_ACCOUNT_ONLY,
+  isValidStellarAddress,
+} from '@/lib/stellarAddress';
 import type { OrderVenue } from '@parallax/registry';
 import type { VenueListing } from '@/lib/server/venueListings';
 import { sendEip5792AtomicBatch } from '@/lib/eip5792';
@@ -165,7 +170,12 @@ export function ReverseStockSellClient({
 
   const recipient = (recipientInput ?? headerStellarWallet?.publicKey ?? '').trim();
   const recipientValid =
-    StrKey.isValidEd25519PublicKey(recipient) || (venue.id === 'base' && StrKey.isValidMed25519PublicKey(recipient));
+    venue.id === 'base'
+      ? isValidStellarAddress(
+          recipient,
+          receiveAsset === 'XLM' ? ['account', 'muxed-account'] : ALL_STELLAR_ADDRESS_KINDS
+        )
+      : isValidStellarAddress(recipient, PLAIN_ACCOUNT_ONLY);
 
   function resetAmount() {
     setShares('');

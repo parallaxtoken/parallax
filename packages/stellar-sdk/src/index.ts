@@ -10,5 +10,6 @@
 
 export * from './types.js';
 export * from './constants.js';
+export * from './address.js';
 export * from './contracts/index.js';
 export * from './sep/index.js';

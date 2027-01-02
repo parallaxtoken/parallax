@@ -15,6 +15,7 @@ import {
   TransactionBuilder,
   rpc,
 } from '@stellar/stellar-sdk';
+import { PLAIN_ACCOUNT_ONLY, isValidStellarAddress } from '@/lib/stellarAddress';
 
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
@@ -66,7 +67,7 @@ async function fetchLiveXlmUsd(): Promise<number> {
 
 function detectChain(addr: string): 'stellar' | 'base' | 'solana' | 'invalid' {
   const t = addr.trim();
-  if (StrKey.isValidEd25519PublicKey(t)) return 'stellar';
+  if (isValidStellarAddress(t)) return 'stellar';
   if (/^0x[0-9a-fA-F]{40}$/.test(t)) {
     try {
       encodeEvmRecipient32(t);
@@ -99,7 +100,7 @@ function parseNaturalLanguagePrompt(prompt: string): BatchLegInput[] {
     .filter(Boolean);
 
   const legs: BatchLegInput[] = [];
-  const addrRegex = /(G[A-Z2-7]{55}|0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})/;
+  const addrRegex = /([GMCW][A-Z2-7]{55,68}|0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})/;
   const amtAssetRegex = /(\d+(?:\.\d+)?)\s*(USDC|XLM|USD)?(?:\s*(?:of|in|for|worth of)?\s*(NVDA|AAPL|TSLA|MSFT|GOOGL|AMZN|META|SPY|QQQ|USDC|XLM))?/i;
 
   for (const seg of segments) {
@@ -185,7 +186,7 @@ export async function POST(req: Request) {
       let error: string | undefined;
       if (chain === 'invalid') {
         valid = false;
-        error = 'Unrecognized wallet address (expected Stellar G..., EVM 0x..., or Solana Base58).';
+        error = 'Unrecognized wallet address (expected Stellar G.../M.../C.../W..., EVM 0x..., or Solana Base58).';
       } else if (!Number.isFinite(amount) || amount <= 0) {
         valid = false;
         error = 'Amount must be positive.';
@@ -245,7 +246,7 @@ export async function POST(req: Request) {
       policyVerdict === 'APPROVED' &&
       stellarLegs.length > 0 &&
       body.sourceStellarAddress &&
-      StrKey.isValidEd25519PublicKey(body.sourceStellarAddress.trim())
+      isValidStellarAddress(body.sourceStellarAddress.trim(), PLAIN_ACCOUNT_ONLY)
     ) {
       try {
         const rpcUrl =
