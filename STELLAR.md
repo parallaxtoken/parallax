@@ -31,6 +31,8 @@
   - Base Mainnet `ParallaxBaseReverseRouter` v2 (`8453`): `0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`
   - Base Mainnet `ParallaxCctpReceiver` (`8453`): `0x341C73CbD8703F57394c62882F490265392d55eF`
 - **Stellar Testnet (Live — Protocol 30 "Bell"):** Recorded in [`.deployments/testnet.json`](.deployments/testnet.json):
+  - `ParallaxAgentVault` (Parallax Agent): `CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK`
+  - `ParallaxCctpEntry` v2 sandbox (Circle Testnet CCTP V2): `CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA`
   - `ParallaxOracle` v2: `CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46`
   - `ParallaxDepositRouter`: `CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U`
   - `ParallaxAgentPolicy` v2: `CCFHQJU4FPVP4CRYPJIGTOXV25POOSPLUK7REXOX53JFLBTBBT4RR2ZU`

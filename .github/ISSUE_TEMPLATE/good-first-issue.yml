@@ -26,7 +26,7 @@ body:
     attributes:
       label: Acceptance Criteria
       value: |
-        - [ ] Matches 2026 Stellar baseline (`soroban-sdk` v27 / `wasm32v1-none` / `@stellar/stellar-sdk` v17+)
+        - [ ] Matches 2026 Stellar baseline (`soroban-sdk` 30 / `wasm32v1-none` / `@stellar/stellar-sdk` v17+)
         - [ ] Unit tests added and passing (`cargo test` and/or `pnpm -r test`)
         - [ ] Zero mocks, hardcoded prices, or committed secrets
         - [ ] CI checks green

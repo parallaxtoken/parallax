@@ -2,6 +2,19 @@
 
 Said plainly. Nothing here is hidden in the README.
 
+## Current product (Stellar)
+
+- **Delivery passes through a settler wallet.** Circle mints USDC to a Parallax settler on the destination network, which swaps it into the stock for the delivery wallet read from the Stellar transaction ([SECURITY.md](SECURITY.md)).
+- **Single admin key** on the Stellar entry contract until the multi-signature admin lands (Stage 2 in [ROADMAP.md](ROADMAP.md)).
+- **Parallax Agent is Testnet only.** It has not been audited. The Agent page and the plan keeper are not built yet, so plans run when someone calls `run_plan`.
+- **Circle's forwarding fee moves.** Each agent order must pass Circle's current fee; a fee below Circle's price leaves the transfer attested but not delivered until it is minted by hand.
+- **Solana and BNB Chain** buys and sells are built but no Mainnet round trip is recorded yet.
+- **Not advice.** Tokenized stocks are issuer tokens that track shares, not shares. Read the issuer terms.
+
+## Original BNB Chain standing-order engine
+
+The limits below describe the first version of Parallax (standing orders on BNB Chain with a keeper). They are kept for the record.
+
 1. **The floor is a floor, not the best price.** The book accepts any fill at or above the signed shares. An untrusted filler could deliver exactly the floor. The keeper picks the most shares among allowlisted routes; the contract only guarantees the minimum. Set a tight floor.
 2. **Mostly one wrapper family is deep.** On BNB Chain the bStocks pools are orders of magnitude deeper than Ondo and xStocks pools (measured in `DISCOVERY.md`). Standing orders in practice fill from bStocks; Ondo through the aggregator when the order is large enough; xStocks have no usable route.
 3. **Ondo minimum order.** The aggregator enforces a 5 USD minimum order on Ondo names. Smaller orders can only use direct pools, which are thin for Ondo.

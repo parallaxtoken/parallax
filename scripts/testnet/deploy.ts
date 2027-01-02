@@ -1,5 +1,5 @@
 /**
- * Parallax REAL Stellar Testnet Full-Stack Deployer (Stellar CLI v27+ / wasm32v1-none)
+ * Parallax REAL Stellar Testnet Full-Stack Deployer (Stellar CLI 30 / wasm32v1-none)
  *
  * Deploys and links all 4 Soroban contracts + Testnet SACs:
  * 1. pUSDC (mintable Testnet settlement USDC SAC) + pNVDA / pAAPL / pTSLA equity SACs

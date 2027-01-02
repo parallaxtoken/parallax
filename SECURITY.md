@@ -10,6 +10,17 @@
 | Issuer | external | pause tokens, change units; the book reads both at fill |
 | Router | external, allowlisted | receives an exact approval during one call |
 
+### Parallax Agent (`ParallaxAgentVault`, Stellar Testnet)
+
+| Actor | Trust | Can do |
+|---|---|---|
+| Owner | their own funds only | set a USDC spending limit on their own wallet (`approve`), grant or revoke an agent's rules, approve or reject large orders, create or cancel plans |
+| Agent | none beyond its rules | `execute_agent_buy` within the owner's rules and limit; cannot change the rules, stock, price limit or delivery wallet |
+| Keeper / anyone | none | `run_plan` when due, passing only Circle's current fee (capped by the owner) |
+| Vault admin | launch limits | set launch limits and pause new orders; cannot move owners' USDC |
+
+The vault holds no USDC between transactions: each order pulls exactly its amount from the owner's wallet, spends it, returns the rounding remainder, and checks its own balance is unchanged. The MCP tools only read and build unsigned transactions.
+
 ## Properties
 
 See `INVARIANTS.md`. The contract has no admin withdrawal, no custody between transactions, and no unit argument in `fill`.

@@ -1,7 +1,7 @@
 /**
- * Parallax REAL Stellar Mainnet Soroban v27 Full-Stack Deployer
+ * Parallax REAL Stellar Mainnet Soroban Full-Stack Deployer (soroban-sdk 30)
  *
- * Deploys all 5 core Soroban v27 contracts on Stellar Public Network (Mainnet):
+ * Deploys all 5 core Soroban contracts on Stellar Public Network (Mainnet):
  *   1. ParallaxOracle    (SEP-40 share-multiplier oracle)
  *   2. WrapperRegistry   (linked to ParallaxOracle + allowlisted ParallaxRouter)
  *   3. ParallaxRouter    (linked to real Circle Mainnet USDC SAC)
@@ -70,7 +70,7 @@ async function main() {
   const mode = (process.env.STELLAR_DEPLOY_MODE || 'cctp-only') as 'cctp-only' | 'cctp-and-router' | 'all';
   const adminAddress = lastLine(run('stellar', ['keys', 'address', identity]));
 
-  console.log('=== PARALLAX STELLAR MAINNET SOROBAN v27 DEPLOYMENT ===');
+  console.log('=== PARALLAX STELLAR MAINNET SOROBAN DEPLOYMENT ===');
   console.log(`Mode:            ${mode}`);
   console.log(`RPC:             ${MAINNET_RPC_URL}`);
   console.log(`Deployer/Admin:  ${adminAddress}`);

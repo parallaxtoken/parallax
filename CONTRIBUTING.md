@@ -1,33 +1,46 @@
-# Contributing to Parallax (Stellar Drips Wave)
+# Contributing to Parallax
 
-Thank you for contributing to **Parallax**! We participate in the Stellar ecosystem and follow strict **one-issue-per-PR**, zero-mock, and 2026 Stellar technical standards.
+Thank you for contributing to **Parallax**. Parallax lets a Stellar wallet buy and sell US stocks on other networks through Circle CCTP V2, and lets an AI agent buy within rules the owner signed. Start with [`README.md`](README.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-## Complexity Tiers (Drips Wave)
-- `trivial-100` (**100 pts**): Docs fixes, test coverage expansions, UI polish, schema validations.
-- `medium-150` (**150 pts**): SDK helpers, Stellar Wallets Kit v2 improvements, keeper RPC adapters, SEP-40 oracle tests.
-- `high-200` (**200 pts**): Soroban contract features (`soroban-sdk` v27, `wasm32v1-none`), Soroswap/Phoenix router adapters, `cargo-fuzz` harnesses, OpenZeppelin Relayer gasless flows.
+## Complexity tiers (Stellar Drips Wave)
 
-## Mandatory Engineering Rules
-1. **One issue per PR:** Reference `Closes #<issue>` in your PR description. Unlinked or multi-issue PRs will be asked to split.
-2. **No fabricated data:** Never return hardcoded prices, fake JWTs, or fake tx hashes. Fail closed when an external feed or RPC is unavailable.
-3. **2026 Stellar Contract Baseline:**
-   - `soroban-sdk = "27"` targeting `wasm32v1-none` (optimized WASM `<= 128 KB`).
-   - Atomic `pub fn __constructor(...)` (CAP-0058), `#[contractevent]` (CAP-0067), `#[contracterror]` `#[repr(u32)]`.
-   - Proactive `extend_ttl` on every persistent & instance storage write.
-   - Exact `env.auths()` assertions, `event.to_xdr()` checks, and `cargo scout-audit` clean.
-4. **Modern Client Stack:**
-   - Node.js 22+, `@stellar/stellar-sdk` v17+ (never install `@stellar/stellar-base` alongside it).
-   - Use Stellar Wallets Kit v2 / `@stellar/freighter-api` and `rpc.pollTransaction` for tx UX.
+- `trivial-100` (**100 pts**): docs fixes, test coverage, UI polish, schema validation.
+- `medium-150` (**150 pts**): SDK helpers (`packages/stellar-sdk`), MCP tools, wallet UX, keeper and RPC adapters.
+- `high-200` (**200 pts**): Soroban contract features (`soroban-sdk` 30, `wasm32v1-none`), new delivery networks, fuzz and property tests, security hardening.
 
-## Local Verification
+## Rules
+
+1. **One issue per PR.** Write `Closes #<issue>` in the PR description.
+2. **No made-up data.** Never return hardcoded prices, fake hashes or fake results. Fail closed when a feed or RPC is down. Numbers in the README must come from files checked by `scripts/check_claims.ts`.
+3. **Never hold user funds or keys.** New features keep users' USDC in their own wallet (allowances spent in the same transaction, as the Agent Vault does) and return unsigned transactions for the user or agent to sign.
+4. **Soroban baseline:**
+   - `soroban-sdk = "30.0.0"`, target `wasm32v1-none`, built with `stellar` CLI 30; each Wasm `<= 128 KB` (CI checks).
+   - `__constructor`, `#[contractevent]`, `#[contracterror]` with `#[repr(u32)]`.
+   - `extend_ttl` on every storage write; never use TTL as a deadline.
+   - Tests assert `env.auths()` for every signed call; `cargo clippy -- -D warnings` and `cargo fmt` clean; `cargo scout-audit` clean.
+5. **Client baseline:** Node.js 22+, `@stellar/stellar-sdk` 17+ (never alongside `@stellar/stellar-base`), Freighter or Stellar Wallets Kit v2, `rpc.pollTransaction` for confirmations.
+
+## Check your change
+
 ```bash
-# Contracts (tests + wasm32v1-none release build)
+# Contracts
 cd contracts/soroban
-cargo test -- --nocapture
-cargo build --target wasm32v1-none --release
+cargo test --workspace
+cargo clippy -p <crate> -- -D warnings
+cargo fmt -p <crate> --check
+stellar contract build --package <crate>     # stellar CLI 30
 
-# TypeScript packages & web app
+# TypeScript (from the repo root)
 pnpm install
-pnpm -r test
-pnpm -r typecheck
+pnpm --filter @parallaxtoken/stellar-sdk test
+(cd apps/web && npx tsc --noEmit)
+pnpm test:hygiene
+pnpm test:e2e
+npx tsx scripts/check_claims.ts
 ```
+
+`pnpm test:hygiene` and `pnpm test:e2e` rewrite the summaries in `data/tests/`; commit them only when your change adds or removes tests.
+
+## Security
+
+Report vulnerabilities privately as described in [`SECURITY.md`](SECURITY.md), not in a public issue.

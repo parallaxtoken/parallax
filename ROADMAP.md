@@ -16,6 +16,7 @@ This page separates what works today from what comes next. The funded work and i
 |---|---|---|
 | **1. Buy and sell from Stellar** | Pay USDC or XLM with one Stellar signature, receive the stock on another network, and sell back to Stellar | **Live on Mainnet** |
 | **2. Safe and reachable everywhere** | Shared contract control, delivery without a server-held wallet, an audit, more wallets, and a path from local money to USDC on Stellar | **Next** |
+| **Parallax Agent** | An AI agent or auto-invest plan buys within rules the owner signed, spending from the owner's own wallet | **Contract and MCP tools run on Stellar Testnet** |
 | **3. Trade through Stellar** | Standing orders placed and settled by Soroban contracts on Stellar Mainnet | **Contracts run on Stellar Testnet** |
 | **4. Stocks on Stellar** | List and trade regulated stock tokens issued on Stellar | **Waiting for a regulated issuer on Stellar** |
 
@@ -75,6 +76,17 @@ Transaction links are in [EVIDENCE.md](EVIDENCE.md).
 - [ ] Publish a usage page built from contract events
 - [ ] Reach 100 wallets, 250 purchases and \$50,000 in purchases, not counting team wallets
 
+## Parallax Agent (contract and MCP tools run on Stellar Testnet)
+
+The owner keeps USDC in their own Stellar wallet, gives the `ParallaxAgentVault` contract a USDC spending limit, and signs an agent's rules once. The contract checks every order against those rules; the agent signs with its own key and never holds the owner's money. Design: [`docs/AGENT_UPGRADE.md`](docs/AGENT_UPGRADE.md).
+
+- [x] Agent Vault contract with mandates, approvals for large orders, auto-invest plans and per-order Circle fees
+- [x] Deployed to Testnet; agent buy, approved order and plan run delivered on Base Sepolia ([EVIDENCE.md](EVIDENCE.md))
+- [x] SDK client (`ParallaxAgentVaultClient`) and MCP tools (`get_mandate`, `list_agent_orders`, `simulate_agent_order`, `build_agent_order`), live on the production MCP server
+- [ ] Agent page in the app: set the limit and rules, approve orders, see receipts
+- [ ] Keeper job that runs due plans
+- [ ] Audit and multi-signature admin (with Stage 2), then a small Mainnet beta with low limits
+
 ## Stage 3: Trade through Stellar (contracts run on Stellar Testnet)
 
 `ParallaxBook`, `WrapperRegistry` and `ParallaxOracle` run on Stellar Testnet. They let a user place a standing order in real shares: the USDC waits in a Soroban contract on Stellar until the price is reached, and a stock split or dividend cannot quietly change what they receive.
@@ -104,4 +116,4 @@ There is no date for Stage 4, because it depends on a regulated issuer bringing 
 
 ## Known limits
 
-Parallax currently uses a server-held wallet to deliver purchases and a single admin key for its Stellar contract. [SECURITY.md](SECURITY.md) and [LIMITATIONS.md](LIMITATIONS.md) describe both.
+Parallax currently uses a server-held wallet to deliver purchases and a single admin key for its Stellar contract. The Parallax Agent is on Testnet only. [SECURITY.md](SECURITY.md) and [LIMITATIONS.md](LIMITATIONS.md) describe both.

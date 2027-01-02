@@ -17,13 +17,13 @@ pnpm verify:judge
 ### Full Local Test & Build Suite
 
 ```bash
-# 1. Soroban Protocol 30 Rust contracts (19 unit tests; soroban-sdk 30.0.0, stellar-cli 30.0.1)
+# 1. Soroban Protocol 30 Rust contracts (soroban-sdk 30.0.0, stellar-cli 30.0.1)
 cd contracts/soroban
 cargo test --workspace
 stellar contract build --package parallax-cctp-entry --optimize
 cd ../..
 
-# 2. TypeScript SDK (99 tests) + CCTP Envelope Parser (8 tests) + Web typecheck + Hygiene + Claims ledger
+# 2. TypeScript SDK + CCTP Envelope Parser + Web typecheck + Hygiene + E2E + Claims ledger
 pnpm --filter @parallaxtoken/stellar-sdk build
 pnpm --filter @parallaxtoken/stellar-sdk test
 pnpm exec tsx --test apps/web/lib/__tests__/cctpEnvelope.test.ts
@@ -83,6 +83,10 @@ pnpm dev
   - Base Mainnet Real Stock Auto-Swap (`0.00659544 NVDAc`): `0x5325df23e4a8867470c9f26b1c7c3bbf84b05142a88c1401b6d05c6d009dc5e5`
 
 ### Stellar Testnet — Protocol 30 ("Bell" / `soroban-sdk 30.0.0`, `wasm32v1-none`)
+- **`ParallaxAgentVault` (Parallax Agent; owner's USDC stays in the owner's wallet under a spending limit):**
+  - Contract ID: `CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK`
+  - WASM Hash: `c162114867d7aed40359afa8fe51766292e3ba4eca70215033580fd65dc790db`
+  - Agent buy, approved large order and plan run delivered on Base Sepolia: see [`EVIDENCE.md`](EVIDENCE.md)
 - **`ParallaxOracle` v2 (3-Source Multi-Oracle Median Price Guard):**
   - Contract ID: `CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46`
   - WASM Hash: `f38212cdf057dfa4c1f310710bb36a26e0a7164f41dfd943c03be72ead791ebf` (`13.0 KB`)
@@ -109,7 +113,7 @@ pnpm dev
   - 4 Circle Iris-Confirmed (`CONFIRMED` on Base Sepolia) Live Burns: v1 regression (`184e6108…77a162f`), 1-sig USDC v2 (`be04b8dd…bba1831`), 1-sig XLM Approach 1 (`17fe8834…bb4c81d`), 1-sig XLM Approach 2 on 0-USDC-trustline wallet (`3de600bd…d01a2a9`)
 
 ### AI Agent & Developer Discovery (Stateless, Zero-Auth, Non-Custodial)
-- **MCP Server (Streamable HTTP JSON-RPC 2.0):** `POST https://web-mu-rosy-80.vercel.app/mcp` (`list_markets`, `quote_stock_buy`, `quote_stock_sell`, `check_oracle_guard`, `plan_agent_batch`, `track_transfer`)
+- **MCP Server (Streamable HTTP JSON-RPC 2.0):** `POST https://web-mu-rosy-80.vercel.app/mcp` (`list_markets`, `quote_stock_buy`, `quote_stock_sell`, `check_oracle_guard`, `plan_agent_batch`, `track_transfer`, and the Parallax Agent tools `get_mandate`, `list_agent_orders`, `simulate_agent_order`, `build_agent_order`)
 - **Agent Manifest (`llms.txt`):** `GET https://web-mu-rosy-80.vercel.app/llms.txt`
 - **OpenAPI 3.1 Spec:** `GET https://web-mu-rosy-80.vercel.app/api/openapi.json`
 - **Permissionless Base → Stellar CCTP Claim:** `POST https://web-mu-rosy-80.vercel.app/api/cctp/stellar-claim` & `/app/claim`

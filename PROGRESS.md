@@ -95,3 +95,14 @@ None that stop the build. The items above need an account action by the owner.
   - Added production-ready Robinhood Connect helper (`apps/web/lib/robinhoodConnect.ts` + `.env.example` `NEXT_PUBLIC_ROBINHOOD_CONNECT_APP_ID`) for `$0` buying-power wallet funding once partner App ID is configured.
 - **Live Robinhood round trip (`AAPL`, `2027-01-01`):** `20 XLM` bought `0.00615195 AAPL` in `36` seconds ([`fee993ec…3ea9`](https://stellar.expert/explorer/public/tx/fee993ec307f9ba6d17f0b5bcd405b21929639c63c24cd015a42f7d4b4463ea9) → [`0x6ae16a…70e8`](https://robinhoodchain.blockscout.com/tx/0x6ae16a7f815fb4faab5194bb702edb597ef5f3c2c080d60f91c56725e91270e8)), and the sale paid `16.7403669 XLM` back to Stellar in `1m 51s` ([`0xb2480a…636f`](https://robinhoodchain.blockscout.com/tx/0xb2480a0d19df40db956e92ea8ca9626c24f20c7a44ada904cedcaed85529636f) → [`889e496e…91e3`](https://stellar.expert/explorer/public/tx/889e496e89cdb2c24a510b8356ec8c1ebdc5c646a8e0f0c3c2b27534017f91e3)). Every step is in `EVIDENCE.md`.
 - **ETH for gas:** a wallet with no ETH on Robinhood Chain cannot pay for its own sale. In this test the wallet swapped `0.00074086 AAPL` for gas first ([`0x94432e…c880`](https://robinhoodchain.blockscout.com/tx/0x94432ec59c994aa51c239f50d1a47e4e336d7ac89c6c5fafb9a882a4ad8ac880)). Robinhood buys now deliver about `$0.15` of ETH with the shares when the wallet holds less than `0.00005 ETH`, paid once and only after the shares land (`apps/web/lib/server/gasTopUp.ts`). Simulated on Base; not yet run with real money.
+
+## Session 6, 2027-01-02 (Parallax Agent on Testnet)
+
+### Implemented & Verified
+- `ParallaxAgentVault` (Soroban, `soroban-sdk 30`): owner's rules per agent, approvals for large orders, auto-invest plans, per-order Circle forwarding fee under an owner ceiling. The owner's USDC stays in the owner's own wallet under a spending limit; each order pulls exactly its amount. 18 unit tests.
+- Deployed to Stellar Testnet (`CBKHXS…AMUK`). An agent buy, an approved large order and a plan run were delivered on Base Sepolia through Circle CCTP V2 ([EVIDENCE.md](EVIDENCE.md)).
+- SDK `ParallaxAgentVaultClient`; MCP tools `get_mandate`, `list_agent_orders`, `simulate_agent_order`, `build_agent_order`, live on production.
+- ARCHITECTURE.md rewritten; agent flow diagram; README, CONTRIBUTING and the Parallax skill updated.
+
+### Open
+- Agent page, plan keeper, audit and multi-signature admin before any Mainnet agent.
