@@ -30,7 +30,7 @@ const TOOLS = [
   {
     name: 'quote_stock_buy',
     description:
-      'Get a live non-custodial quote for buying a tokenized US stock from Stellar Mainnet (paying in USDC or native XLM) delivered directly to a Base, Solana, BNB Chain, or X Layer wallet via Circle CCTP V2.',
+      'Get a live quote for buying a tokenized US stock from Stellar Mainnet (paying in USDC or native XLM) delivered to a Base, Solana, BNB Chain, or X Layer wallet via Circle CCTP V2. Delivery passes through a Parallax settler wallet (see SECURITY.md).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -213,7 +213,7 @@ async function handleRpc(origin: string, msg: JsonRpcRequest) {
           version: '0.3.0',
         },
         instructions:
-          'Stateless, non-custodial Parallax Protocol MCP server for Stellar Mainnet <-> Base/Solana tokenized US stock quoting, reverse off-ramping, multi-oracle verification, and agent batch planning. Holds zero keys.',
+          'Stateless, read-only Parallax Protocol MCP server for Stellar Mainnet <-> Base/Solana tokenized US stock quoting, reverse off-ramping, multi-oracle verification, and agent batch planning. Holds zero keys.',
       },
     };
   }

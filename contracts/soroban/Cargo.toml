@@ -11,6 +11,7 @@ members = [
     "crates/mock-aquarius-pool",
     "crates/deposit-router",
     "crates/agent-policy",
+    "crates/agent-vault",
     "crates/batch-router",
     "crates/xlm-receiver",
 ]

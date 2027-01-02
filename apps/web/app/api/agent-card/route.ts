@@ -8,7 +8,7 @@ export async function GET(req: Request) {
   return NextResponse.json({
     name: 'Parallax Protocol',
     description:
-      'Non-custodial tokenized US stocks & native USDC stablecoin bridge across Stellar (Protocol 30), Base Mainnet, Solana, and BNB Chain over Circle CCTP V2.',
+      'Tokenized US stocks & native USDC stablecoin bridge across Stellar (Protocol 30), Base Mainnet, Solana, and BNB Chain over Circle CCTP V2. Stock delivery passes through a Parallax settler wallet (see SECURITY.md).',
     url: `${origin}/mcp`,
     version: '0.4.0',
     provider: { organization: 'Parallax Protocol' },

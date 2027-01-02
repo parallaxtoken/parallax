@@ -1,0 +1,19 @@
+[package]
+name = "parallax-agent-vault"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Owner-funded USDC vault that lets AI agents and auto-invest plans buy stocks through ParallaxCctpEntry, inside on-chain mandates"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+parallax-types = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+parallax-cctp-entry = { path = "../cctp-entry" }
+parallax-mock-cctp = { path = "../mock-cctp" }

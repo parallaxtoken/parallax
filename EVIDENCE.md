@@ -2,6 +2,40 @@
 
 Organization: Parallax Protocol. Maintainer: warlock-netizen. Updated after every deployment and transaction. Amounts are small by design.
 
+## Stellar Testnet: Agent Vault test orders through Circle CCTP V2 to Base Sepolia (2027-01-02)
+
+`ParallaxAgentVault` [`CC6UNVIHRVNB6SKUWVN5JFNAIJVVSQMYKOHCUZYCZR7R5ARIFDMZAOTM`](https://stellar.expert/explorer/testnet/contract/CC6UNVIHRVNB6SKUWVN5JFNAIJVVSQMYKOHCUZYCZR7R5ARIFDMZAOTM) (Wasm `0c76374b…2c81`, deploy [`fe72466f…21ad`](https://stellar.expert/explorer/testnet/tx/fe72466fb6591ac958865d13bc3f0d362bf6fbca467c32de73a146f9532f21ad)), calling the Testnet `ParallaxCctpEntry` sandbox `CC5JH55B…BGIA`, Circle Testnet USDC and Circle's Testnet `TokenMessengerMinter`. Owner `GAUE4N72…AYANK`, agent `GDRDVM5U…RGO3X`, delivery `0x7BA4…F4B1` on Base Sepolia. Launch limits: 100 USDC per order, 500 USDC per owner per day.
+
+| Step | Transaction | Result |
+| :--- | :--- | :--- |
+| Owner deposits 50 USDC | [`124662c2…6ca2`](https://stellar.expert/explorer/testnet/tx/124662c2375cb43009b31ab8441bf4d3115339a0dd0be15831f37a41b82b6ca2) | Balance 50 |
+| Owner grants the agent a mandate (10 per order, 30 per day, 5 orders, approval above 8, NVDA up to 300) | [`99354f9f…ee9c`](https://stellar.expert/explorer/testnet/tx/99354f9ff2c7ff2a94f1366418641bee333d3c1a32bce39ae026baf5361cee9c) | Mandate active |
+| Agent buys 5 USDC of NVDA, agent's signature only | [`16461dd2…656f`](https://stellar.expert/explorer/testnet/tx/16461dd208e335bfa260f2905ef27939a66dd77c1d017805a402570c4151656f) | Executed, order 1 |
+| Agent asks for 9 USDC | [`10b851a6…f2f7`](https://stellar.expert/explorer/testnet/tx/10b851a607e9f05c5f3dab6db09d173ed2aedd1a4a41b7e3f6cb23ec4703f2f7) | Pending, order 2 |
+| Owner approves order 2 | [`c6bee7da…f23a`](https://stellar.expert/explorer/testnet/tx/c6bee7dabb135d17c0c3b672f0dec7f420654cf9be04804274e4bd2de326f23a) | Executed |
+| Agent asks for 11 USDC; agent asks for TSLA | simulated | Refused: order cap (`#7`), stock not allowed (`#6`) |
+| Owner creates a weekly 4 USDC NVDA plan | [`c62ca1c6…6ec7`](https://stellar.expert/explorer/testnet/tx/c62ca1c69d895cd2d9e22ebc5d44a9f67547059fa738d9850ac6d325e4bf6ec7) | Plan 1 |
+| Plan run by the agent key, not the owner | [`e2138d0c…1923`](https://stellar.expert/explorer/testnet/tx/e2138d0cbd487f09c5b85fbad5630313de1525db8e41fd568d083ee22dcd1923) | Executed, order 3; a second run right away is refused as not due (`#16`) |
+| Owner re-grants with a 0.06 USDC forward fee | [`88b3d5a0…3b81`](https://stellar.expert/explorer/testnet/tx/88b3d5a0fb439d7fee08df0cbc395e7a77ef77e69809d77904e5c12b9c9f3b81) | Kept the day's 14 USDC spent and 2 orders |
+| Agent buys 5 USDC | [`0bb3ad26…ff80`](https://stellar.expert/explorer/testnet/tx/0bb3ad26754ef889eac0c670e4153ce24d85b52488b99ebda5ea4dad640cff80) | Circle forwarded and minted on Base Sepolia: [`0x80ff8763…1cf8`](https://sepolia.basescan.org/tx/0x80ff876321bee9df04073585fb4209bfc343cc3de090706f9ce00bbaf1501cf8) |
+
+After every order the vault's USDC equalled the owner's balance (32 USDC after orders 1–3).
+
+**Finding:** orders 1–3 carried a 0.05 USDC forward fee. Circle attested all three, but its forwarding service refused them (`INSUFFICIENT_FEE`) because the Base Sepolia forward fee was 0.0524 USDC that day. The 18 USDC is attested and can still be minted on Base Sepolia with `receiveMessage`. Fixed below.
+
+### Fix: each order pays Circle's live forwarding fee (2027-01-02)
+
+The route now stores the owner's ceiling (`max_forward_fee`), and each order passes Circle's current fee from `GET /v2/burn/USDC/fees/27/6?forward=true`. New vault [`CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO`](https://stellar.expert/explorer/testnet/contract/CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO) (Wasm `baad0b8b…d5a0`, deploy [`a34dd7a2…2744`](https://stellar.expert/explorer/testnet/tx/a34dd7a24d6d23bf9009f931da7bd33fede9264f0cc5876aaa54463968162744)); the first vault's remaining 27 USDC was withdrawn ([`f7572d1e…ce43`](https://stellar.expert/explorer/testnet/tx/f7572d1edee814d4ca56ae2a5cdcea9ba69151e4be40624cdaf869dc1366ce43)).
+
+| Step | Transaction | Result |
+| :--- | :--- | :--- |
+| Owner deposits 25 USDC; mandate with a 0.10 USDC fee ceiling | [`91d99c3e…71a1`](https://stellar.expert/explorer/testnet/tx/91d99c3e5a5df79abf0f1de021eece0ef0b0f256cc0e05bec5d08b3fe8c971a1), [`8571cdc5…cfec`](https://stellar.expert/explorer/testnet/tx/8571cdc5000771ce73f280602c5355757146724a80fef80b27d34edc5361cfec) | Balance 25 |
+| Agent passes a fee above the ceiling | simulated | Refused (`#21`, fee above limit) |
+| Agent buys 5 USDC of NVDA with Circle's fee (0.052594) | [`acd56a2f…9896`](https://stellar.expert/explorer/testnet/tx/acd56a2ff840c1ad422c7d641a0a65bf7a348519c636ca44221c1222371b9896) | Forwarded and minted on Base Sepolia: [`0x384eda58…a688`](https://sepolia.basescan.org/tx/0x384eda58fdc4c7a94e084f058665c767d7cbc0d9c81c2397a987c21f1d4ba688) |
+| Weekly 4 USDC plan ([`3e24b18f…b90a`](https://stellar.expert/explorer/testnet/tx/3e24b18f6ea2b332f664913a7df7c4fc6fb8540aae94cc4c25f107c82255b90a)) run by the agent key with Circle's fee | [`71339ee3…0c3b`](https://stellar.expert/explorer/testnet/tx/71339ee32cd3792147a281885200dbe655a19538e433cfedeca5722a30bd0c3b) | Forwarded and minted on Base Sepolia: [`0xd03a7bf4…8f45`](https://sepolia.basescan.org/tx/0xd03a7bf47e53ec1a34db9dd1db52087d19f5a564e559ac80a5d0240f00e38f45) |
+
+Circle's `feeExecuted` equalled the fee passed (`52594`, 6 decimals) on both, and the vault held exactly the owner's 16 USDC afterwards.
+
 ## Stellar Mainnet ↔ Robinhood Chain (4663): first live `AAPL` round trip (2027-01-01)
 
 Checked against Stellar Horizon, the Base and Robinhood Chain RPCs, Circle Iris, and the LI.FI and NEAR Intents status APIs.
