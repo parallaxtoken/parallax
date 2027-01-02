@@ -1,0 +1,68 @@
+name: wasm-attest
+
+# Builds every Soroban contract from this commit with the pinned toolchain, records the
+# SHA-256 of each Wasm, signs a GitHub build-provenance attestation for the files, and
+# compares the hashes with what .deployments/*.json says is deployed.
+# Verify a file later with: gh attestation verify <file>.wasm --repo parallaxtoken/parallax
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'contracts/soroban/**'
+      - '.deployments/**'
+      - '.github/workflows/wasm-attest.yml'
+    tags:
+      - 'contracts-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  STELLAR_CLI_VERSION: 30.0.1
+
+jobs:
+  build-and-attest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - name: Install stellar-cli
+        run: |
+          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin stellar
+          stellar --version
+      - name: Build all contracts
+        working-directory: contracts/soroban
+        run: stellar contract build
+      - name: Collect Wasm and hashes
+        run: |
+          mkdir -p wasm-out
+          cp contracts/soroban/target/wasm32v1-none/release/parallax_*.wasm wasm-out/
+          (cd wasm-out && sha256sum *.wasm | tee SHA256SUMS)
+          {
+            echo "### Wasm built from ${GITHUB_SHA::7}"
+            echo '```'
+            cat wasm-out/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare with deployed hashes
+        run: node scripts/ci/compare_wasm_hashes.mjs wasm-out/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'wasm-out/*.wasm'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parallax-wasm-${{ github.sha }}
+          path: wasm-out/
+      - name: Publish a release for a contracts tag
+        if: startsWith(github.ref, 'refs/tags/contracts-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" wasm-out/* --title "$GITHUB_REF_NAME" --notes "Soroban Wasm built by CI from ${GITHUB_SHA}. Each file has a GitHub build-provenance attestation; check it with gh attestation verify."

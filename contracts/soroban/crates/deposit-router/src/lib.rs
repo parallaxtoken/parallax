@@ -249,7 +249,7 @@ impl ParallaxDepositRouter {
             .ok_or(ParallaxError::InvalidParams)?;
         token::Client::new(&env, &usdc).transfer(
             &depositor,
-            &env.current_contract_address(),
+            env.current_contract_address(),
             &canonical_amount,
         );
 

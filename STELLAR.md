@@ -7,7 +7,7 @@
 
 ## 1. Technical Baseline
 
-- **Smart Contracts (`contracts/soroban/`):** Rust workspace on **`soroban-sdk = "30.0.0"`** (`stellar-cli 30.0.1`), compiled for **`wasm32v1-none`** (`3.8 KB`–`27.6 KB`, strictly `<= 128 KB`, `19/19` unit tests passing):
+- **Smart Contracts (`contracts/soroban/`):** Rust workspace on **`soroban-sdk = "30.0.0"`** (`stellar-cli 30.0.1`), compiled for **`wasm32v1-none`** (`4.2 KB`–`34.2 KB`, strictly `<= 128 KB`, `65/65` contract tests passing, including exact-signature, event and randomized tests):
   - **`ParallaxCctpEntry` v2** (`crates/cctp-entry`): Live & upgraded on Stellar Mainnet (`CBI5…IZO3`, WASM `771438cc…1d45`, `27.6 KB`). Supports 1-signature USDC (`buy_stock_cross_chain_v2`) and 1-signature atomic Aquarius XLM→USDC→CCTP V2 (`buy_stock_cross_chain_with_xlm`, pinned to Mainnet Aquarius `CA6PU…CJBE`, works with 0 USDC trustline) with on-chain `delivery_recipient` and 10-stroop canonicalization.
   - **`ParallaxRouter`** (`crates/router`): Two-way asset router (`swap_asset_to_usdc` + `burn_stock_to_xlm`) for XLM ⇄ USDC / Stock conversion.
   - **`ParallaxOracle` v2** (`crates/oracle`): Multi-Oracle Median Price Guard (`guarded_median_price`, 250 bps circuit breaker).
@@ -18,7 +18,7 @@
 - **Base Mainnet EVM Contracts (`contracts/src/`):**
   - **`ParallaxBaseReverseRouter` v2 (`0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3`):** Immutable, zero-admin, zero-custody 1-click reverse router with KyberSwap `MetaAggregationRouterV2` (`0x6131B5fae19EA4f9D964eAc0408E4408b66337b5`) pinned as an immutable and Circle `CctpForwarder` (`CBZL2…DF5T`) hook validation enforced on-chain.
   - **`ParallaxCctpReceiver` (`0x341C73CbD8703F57394c62882F490265392d55eF`):** Base Mainnet share-floor receiver contract.
-- **Official TypeScript SDK (`@parallaxtoken/stellar-sdk`):** Published on npm and integrated directly into `apps/web` (`92/92` tests passing).
+- **Official TypeScript SDK (`@parallaxtoken/stellar-sdk`):** Published on npm and integrated directly into `apps/web` (`106/106` tests passing).
 
 ---
 

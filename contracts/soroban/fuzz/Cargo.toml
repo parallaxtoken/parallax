@@ -1,0 +1,33 @@
+[package]
+name = "parallax-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+parallax-cctp-entry = { path = "../crates/cctp-entry" }
+parallax-mock-cctp = { path = "../crates/mock-cctp" }
+parallax-router = { path = "../crates/router" }
+
+# Not part of the contracts workspace.
+[workspace]
+
+[[bin]]
+name = "quote"
+path = "fuzz_targets/quote.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "router_swap"
+path = "fuzz_targets/router_swap.rs"
+test = false
+doc = false
+bench = false

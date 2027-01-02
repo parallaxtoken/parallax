@@ -1,0 +1,70 @@
+name: deep-checks
+
+# Fuzzing (cargo-fuzz, libFuzzer) and mutation testing (cargo-mutants) of the Soroban contracts.
+# Fuzzing runs on every contracts change to main; mutation testing runs weekly and on demand.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'contracts/soroban/**'
+      - '.github/workflows/deep-checks.yml'
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: Seconds to fuzz each target
+        default: '300'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [quote, router_swap]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Fuzz ${{ matrix.target }}
+        working-directory: contracts/soroban/fuzz
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=${{ github.event.inputs.fuzz_seconds || '120' }}
+      - name: Upload crash inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: contracts/soroban/fuzz/artifacts/
+
+  mutants:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [parallax-agent-vault, parallax-cctp-entry, parallax-router]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants
+      - name: Mutation test ${{ matrix.crate }}
+        working-directory: contracts/soroban
+        # A surviving mutant is a change to the contract that no test notices.
+        run: cargo mutants --package ${{ matrix.crate }} --timeout 300 --jobs 2 --no-shuffle
+      - name: Upload mutants report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutants-${{ matrix.crate }}
+          path: contracts/soroban/mutants.out/

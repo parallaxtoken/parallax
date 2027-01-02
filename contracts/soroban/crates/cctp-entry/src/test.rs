@@ -539,7 +539,7 @@ fn test_one_sig_v2_usdc_and_xlm_both_approaches_zero_custody() {
     assert_eq!(usdc.balance(&user_no_trustline), 0); // User NEVER needed USDC!
     // Contract retained ONLY wrapper_take (0 here) + 0..=9 stroops canonical dust (NEVER forward_fee or principal!)
     let delta_a2 = usdc.balance(&entry_id) - entry_usdc_before_a2;
-    assert!(delta_a2 >= 0 && delta_a2 < 10);
+    assert!((0..10).contains(&delta_a2));
     assert_eq!(usdc.balance(&entry_id), entry.accrued_fees());
 
     // 7. Test Solana 32-byte delivery_recipient via Approach 2 (0-trustline XLM -> Solana)

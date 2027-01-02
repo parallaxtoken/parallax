@@ -97,6 +97,9 @@ pub struct RegistryUpgraded {
     pub new_wasm_hash: BytesN<32>,
 }
 
+#[cfg(test)]
+mod test;
+
 #[contract]
 pub struct WrapperRegistry;
 

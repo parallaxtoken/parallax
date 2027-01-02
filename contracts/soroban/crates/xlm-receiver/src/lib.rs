@@ -14,7 +14,8 @@
 use parallax_types::{INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD};
 use soroban_sdk::{
     auth::{ContractContext, InvokerContractAuthEntry, SubContractInvocation},
-    contract, contractclient, contractevent, contractimpl, contracttype, symbol_short, token, vec,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
+    symbol_short, token, vec,
     Address, Bytes, Env, IntoVal, Vec,
 };
 
@@ -35,6 +36,18 @@ pub trait AquariusPoolInterface {
 #[contractclient(name = "CctpForwarderClient")]
 pub trait CctpForwarderInterface {
     fn mint_and_forward(env: Env, message: Bytes, attestation: Bytes);
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum ReceiverError {
+    NotInitialized = 1,
+    InvalidParams = 2,
+    NothingMinted = 3,
+    ZeroOutput = 4,
+    Overflow = 5,
+    PoolTokensMismatch = 6,
 }
 
 #[contracttype]
@@ -74,7 +87,7 @@ impl ParallaxCctpXlmReceiver {
         env.storage()
             .instance()
             .get(&ReceiverKey::Config)
-            .expect("receiver not initialized")
+            .unwrap_or_else(|| panic_with_error!(env, ReceiverError::NotInitialized))
     }
 
     fn authorize_pool_transfer(env: &Env, cfg: &ReceiverConfig, me: &Address, usdc_amount: i128) {
@@ -103,11 +116,15 @@ impl ParallaxCctpXlmReceiver {
         aquarius_pool: Address,
         cctp_forwarder: Address,
     ) {
-        assert!(usdc != xlm, "usdc and xlm must differ");
+        if usdc == xlm {
+            panic_with_error!(&env, ReceiverError::InvalidParams);
+        }
 
         let pool = AquariusPoolClient::new(&env, &aquarius_pool);
         let tokens = pool.get_tokens();
-        assert!(tokens.len() == 2, "pool must have 2 tokens");
+        if tokens.len() != 2 {
+            panic_with_error!(&env, ReceiverError::PoolTokensMismatch);
+        }
 
         let t0 = tokens.get(0).unwrap();
         let t1 = tokens.get(1).unwrap();
@@ -116,7 +133,7 @@ impl ParallaxCctpXlmReceiver {
         } else if t0 == xlm && t1 == usdc {
             (1u32, 0u32)
         } else {
-            panic!("aquarius pool tokens do not match usdc/xlm");
+            panic_with_error!(&env, ReceiverError::PoolTokensMismatch);
         };
 
         let cfg = ReceiverConfig {
@@ -144,16 +161,24 @@ impl ParallaxCctpXlmReceiver {
         pool.estimate_swap(&cfg.usdc_idx, &cfg.xlm_idx, &usdc_amount)
     }
 
-    /// Permissionless atomic Circle CCTP V2 mint -> Aquarius USDC->XLM swap -> direct XLM delivery.
-    /// Zero relayer trust: measures the exact Circle USDC minted during `mint_and_forward`, swaps
-    /// 100% through the pinned Aquarius pool with `min_xlm_out` floor, and sends XLM directly to `recipient`.
+    /// Atomic Circle CCTP V2 mint -> Aquarius USDC->XLM swap -> direct XLM delivery.
+    /// Measures the exact Circle USDC minted during `mint_and_forward`, swaps 100% through the
+    /// pinned Aquarius pool with a non-zero `min_xlm_out` floor, and sends XLM to `recipient`.
+    ///
+    /// The recipient must authorize the call (a relayer can submit it with the recipient's signed
+    /// auth entry). Otherwise anyone watching for the Circle message could claim the mint first and
+    /// name themselves as recipient, or pass a zero floor and sandwich the swap.
     pub fn mint_and_swap_to_xlm(
         env: Env,
         recipient: Address,
         cctp_message: Bytes,
         cctp_attestation: Bytes,
         min_xlm_out: u128,
-    ) -> i128 {
+    ) -> Result<i128, ReceiverError> {
+        recipient.require_auth();
+        if min_xlm_out == 0 {
+            return Err(ReceiverError::InvalidParams);
+        }
         let cfg = Self::load_config(&env);
         let me = env.current_contract_address();
         let usdc_client = token::Client::new(&env, &cfg.usdc);
@@ -165,7 +190,9 @@ impl ParallaxCctpXlmReceiver {
 
         let usdc_after = usdc_client.balance(&me);
         let usdc_minted = usdc_after - usdc_before;
-        assert!(usdc_minted > 0, "no usdc minted by cctp forwarder");
+        if usdc_minted <= 0 {
+            return Err(ReceiverError::NothingMinted);
+        }
 
         Self::authorize_pool_transfer(&env, &cfg, &me, usdc_minted);
         let pool = AquariusPoolClient::new(&env, &cfg.aquarius_pool);
@@ -176,8 +203,10 @@ impl ParallaxCctpXlmReceiver {
             &(usdc_minted as u128),
             &min_xlm_out,
         );
-        let xlm_out = i128::try_from(xlm_out_u128).expect("xlm overflow");
-        assert!(xlm_out > 0, "zero xlm output");
+        let xlm_out = i128::try_from(xlm_out_u128).map_err(|_| ReceiverError::Overflow)?;
+        if xlm_out <= 0 {
+            return Err(ReceiverError::ZeroOutput);
+        }
 
         xlm_client.transfer(&me, &recipient, &xlm_out);
         XlmAutoDelivered {
@@ -187,7 +216,7 @@ impl ParallaxCctpXlmReceiver {
         }
         .publish(&env);
 
-        xlm_out
+        Ok(xlm_out)
     }
 
     /// Direct user-authorized atomic USDC -> XLM swap via pinned Aquarius pool straight to `recipient`.
@@ -197,9 +226,11 @@ impl ParallaxCctpXlmReceiver {
         recipient: Address,
         usdc_amount: i128,
         min_xlm_out: u128,
-    ) -> i128 {
+    ) -> Result<i128, ReceiverError> {
         user.require_auth();
-        assert!(usdc_amount > 0, "usdc_amount must be positive");
+        if usdc_amount <= 0 || min_xlm_out == 0 {
+            return Err(ReceiverError::InvalidParams);
+        }
 
         let cfg = Self::load_config(&env);
         let me = env.current_contract_address();
@@ -217,8 +248,10 @@ impl ParallaxCctpXlmReceiver {
             &(usdc_amount as u128),
             &min_xlm_out,
         );
-        let xlm_out = i128::try_from(xlm_out_u128).expect("xlm overflow");
-        assert!(xlm_out > 0, "zero xlm output");
+        let xlm_out = i128::try_from(xlm_out_u128).map_err(|_| ReceiverError::Overflow)?;
+        if xlm_out <= 0 {
+            return Err(ReceiverError::ZeroOutput);
+        }
 
         xlm_client.transfer(&me, &recipient, &xlm_out);
         XlmAutoDelivered {
@@ -228,7 +261,7 @@ impl ParallaxCctpXlmReceiver {
         }
         .publish(&env);
 
-        xlm_out
+        Ok(xlm_out)
     }
 }
 
@@ -350,18 +383,58 @@ mod test {
     }
 
     #[test]
-    #[should_panic(expected = "no usdc minted")]
     fn test_mint_and_swap_reverts_on_zero_mint() {
         let (env, _usdc_id, _xlm_id, receiver_id, _fwd_id, receiver, fwd) = setup();
         let recipient = Address::generate(&env);
 
         fwd.set_next_mint(&receiver_id, &0);
-        receiver.mint_and_swap_to_xlm(
-            &recipient,
-            &Bytes::from_slice(&env, b"cctp-msg"),
-            &Bytes::from_slice(&env, b"iris-att"),
-            &1,
+        assert_eq!(
+            receiver.try_mint_and_swap_to_xlm(
+                &recipient,
+                &Bytes::from_slice(&env, b"cctp-msg"),
+                &Bytes::from_slice(&env, b"iris-att"),
+                &1,
+            ),
+            Err(Ok(ReceiverError::NothingMinted))
         );
+    }
+
+    #[test]
+    fn test_only_the_recipient_can_claim_a_mint_and_a_floor_is_required() {
+        use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
+        let (env, _usdc_id, xlm_id, receiver_id, _fwd_id, receiver, fwd) = setup();
+        let victim = Address::generate(&env);
+        let attacker = Address::generate(&env);
+        let msg = Bytes::from_slice(&env, b"cctp-msg");
+        let att = Bytes::from_slice(&env, b"iris-att");
+        fwd.set_next_mint(&receiver_id, &(10 * 10_000_000));
+
+        // Zero floor is refused even for the rightful recipient.
+        assert_eq!(
+            receiver.try_mint_and_swap_to_xlm(&victim, &msg, &att, &0),
+            Err(Ok(ReceiverError::InvalidParams))
+        );
+
+        // An attacker signing for themselves cannot name the victim's mint to themselves
+        // without the recipient's authorization: naming themselves works only with their own
+        // signature, naming the victim requires the victim's.
+        let args: soroban_sdk::Vec<soroban_sdk::Val> =
+            (victim.clone(), msg.clone(), att.clone(), 1u128).into_val(&env);
+        let c = ParallaxCctpXlmReceiverClient::new(&env, &receiver_id);
+        assert!(c
+            .mock_auths(&[MockAuth {
+                address: &attacker,
+                invoke: &MockAuthInvoke {
+                    contract: &receiver_id,
+                    fn_name: "mint_and_swap_to_xlm",
+                    args,
+                    sub_invokes: &[],
+                },
+            }])
+            .try_mint_and_swap_to_xlm(&victim, &msg, &att, &1)
+            .is_err());
+        assert_eq!(token::Client::new(&env, &xlm_id).balance(&victim), 0);
+        assert_eq!(token::Client::new(&env, &xlm_id).balance(&attacker), 0);
     }
 
     #[test]

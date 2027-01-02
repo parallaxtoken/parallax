@@ -37,7 +37,10 @@ fn evm(env: &Env, tail: u8) -> BytesN<32> {
 }
 
 fn setup<'a>() -> Setup<'a> {
-    let env = Env::default();
+    setup_in(Env::default())
+}
+
+fn setup_in<'a>(env: Env) -> Setup<'a> {
     env.mock_all_auths();
     env.ledger().with_mut(|l| {
         l.timestamp = T0;
@@ -810,4 +813,185 @@ fn rounding_remainder_goes_back_to_the_owner() {
     assert!(r.spent_usdc < amount);
     assert_eq!(s.usdc.balance(&owner), 100 * USDC - r.spent_usdc);
     assert_eq!(s.usdc.balance(&s.vault_id), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Exact signatures and on-chain events
+// ---------------------------------------------------------------------------
+
+mod exact {
+    extern crate std;
+    use super::*;
+    use soroban_sdk::{testutils::{AuthorizedInvocation, Events}, Event, Val};
+
+    fn one(s: &Setup, who: &Address, f: &str, args: soroban_sdk::Vec<Val>) -> std::vec::Vec<(Address, AuthorizedInvocation)> {
+        std::vec![(
+            who.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((s.vault_id.clone(), Symbol::new(&s.env, f), args)),
+                sub_invocations: std::vec![],
+            }
+        )]
+    }
+
+    #[test]
+    fn admin_changes_need_exactly_the_admin_and_are_announced() {
+        let s = setup();
+        s.vault.set_launch_limits(&(50 * USDC), &(200 * USDC));
+        assert_eq!(s.env.auths(), one(&s, &s.admin, "set_launch_limits", (50 * USDC, 200 * USDC).into_val(&s.env)));
+        assert_eq!(
+            s.env.events().all().filter_by_contract(&s.vault_id),
+            [LimitsChanged { max_order_usdc: 50 * USDC, max_daily_per_owner_usdc: 200 * USDC }.to_xdr(&s.env, &s.vault_id)]
+        );
+
+        s.vault.set_paused(&true);
+        assert_eq!(s.env.auths(), one(&s, &s.admin, "set_paused", (true,).into_val(&s.env)));
+        assert_eq!(
+            s.env.events().all().filter_by_contract(&s.vault_id),
+            [PausedChanged { paused: true }.to_xdr(&s.env, &s.vault_id)]
+        );
+
+        let next = Address::generate(&s.env);
+        s.vault.set_admin(&next);
+        assert_eq!(s.env.auths(), one(&s, &s.admin, "set_admin", (next.clone(),).into_val(&s.env)));
+        assert_eq!(
+            s.env.events().all().filter_by_contract(&s.vault_id),
+            [AdminChanged { new_admin: next.clone() }.to_xdr(&s.env, &s.vault_id)]
+        );
+        s.vault.set_paused(&false);
+        assert_eq!(s.env.auths()[0].0, next);
+    }
+
+    #[test]
+    fn a_mandate_is_signed_only_by_its_owner_and_is_announced() {
+        let s = setup();
+        let owner = Address::generate(&s.env);
+        let agent = Address::generate(&s.env);
+        let t = terms(&s.env);
+
+        s.vault.grant_mandate(&owner, &agent, &t);
+        assert_eq!(
+            s.env.auths(),
+            one(&s, &owner, "grant_mandate", (owner.clone(), agent.clone(), t.clone()).into_val(&s.env))
+        );
+        assert_eq!(
+            s.env.events().all().filter_by_contract(&s.vault_id),
+            [MandateGranted {
+                owner: owner.clone(),
+                agent: agent.clone(),
+                max_order_usdc: t.max_order_usdc,
+                daily_cap_usdc: t.daily_cap_usdc,
+                approval_above_usdc: t.approval_above_usdc,
+                expires_at: t.expires_at,
+            }
+            .to_xdr(&s.env, &s.vault_id)]
+        );
+
+        s.vault.revoke_mandate(&owner, &agent);
+        assert_eq!(s.env.auths(), one(&s, &owner, "revoke_mandate", (owner.clone(), agent.clone()).into_val(&s.env)));
+        assert_eq!(
+            s.env.events().all().filter_by_contract(&s.vault_id),
+            [MandateRevoked { owner: owner.clone(), agent: agent.clone() }.to_xdr(&s.env, &s.vault_id)]
+        );
+
+        // The agent cannot grant itself a mandate over the owner's wallet.
+        let args: soroban_sdk::Vec<Val> = (owner.clone(), agent.clone(), t.clone()).into_val(&s.env);
+        assert!(s
+            .vault
+            .mock_auths(&[MockAuth {
+                address: &agent,
+                invoke: &MockAuthInvoke { contract: &s.vault_id, fn_name: "grant_mandate", args, sub_invokes: &[] },
+            }])
+            .try_grant_mandate(&owner, &agent, &t)
+            .is_err());
+    }
+
+    #[test]
+    fn a_stranger_cannot_change_limits_pause_or_admin() {
+        let s = setup();
+        let attacker = Address::generate(&s.env);
+        let auth = |f: &'static str, args: soroban_sdk::Vec<Val>| (f, args);
+        let cases = [
+            auth("set_admin", (attacker.clone(),).into_val(&s.env)),
+            auth("set_paused", (true,).into_val(&s.env)),
+            auth("set_launch_limits", (1_000 * USDC, 1_000 * USDC).into_val(&s.env)),
+        ];
+        for (f, args) in cases.iter() {
+            let m = [MockAuth {
+                address: &attacker,
+                invoke: &MockAuthInvoke { contract: &s.vault_id, fn_name: f, args: args.clone(), sub_invokes: &[] },
+            }];
+            let c = s.vault.mock_auths(&m);
+            let refused = match *f {
+                "set_admin" => c.try_set_admin(&attacker).is_err(),
+                "set_paused" => c.try_set_paused(&true).is_err(),
+                _ => c.try_set_launch_limits(&(1_000 * USDC), &(1_000 * USDC)).is_err(),
+            };
+            assert!(refused, "{f} accepted a stranger's signature");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Randomized: whatever an agent sends, it never spends past the owner's limits
+// ---------------------------------------------------------------------------
+
+mod prop {
+    extern crate std;
+    use super::*;
+    use proptest::prelude::*;
+    use soroban_sdk::testutils::EnvTestConfig;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        #[test]
+        fn an_agent_never_spends_past_the_mandate(
+            orders in proptest::collection::vec((1i128..=40 * USDC, any::<bool>()), 1..12),
+        ) {
+            let s = setup_in(Env::new_with_config(EnvTestConfig { capture_snapshot_at_drop: false }));
+            let owner = funded_owner(&s, 1_000 * USDC);
+            let agent = Address::generate(&s.env);
+            let t = terms(&s.env);
+            s.vault.grant_mandate(&owner, &agent, &t);
+            let nvda = symbol_short!("NVDA");
+
+            let mut day_spent = 0i128;
+            let mut day_orders = 0u32;
+            let mut total = 0i128;
+            for (amount, next_day) in orders {
+                if next_day {
+                    s.env.ledger().with_mut(|l| l.timestamp += 86_400);
+                    day_spent = 0;
+                    day_orders = 0;
+                }
+                let before = s.usdc.balance(&owner);
+                let res = s.vault.try_execute_agent_buy(&owner, &agent, &nvda, &amount, &0i128, &FWD);
+                let paid = before - s.usdc.balance(&owner);
+                match res {
+                    Ok(Ok(OrderOutcome::Executed(r))) => {
+                        // The receipt is what left the wallet: the order, less the stroops that
+                        // are not a whole 6-decimal unit, which stay with the owner.
+                        prop_assert_eq!(r.spent_usdc, paid);
+                        prop_assert!(paid <= amount && amount - paid < 10);
+                        prop_assert!(amount <= t.max_order_usdc && amount <= t.approval_above_usdc);
+                        day_spent += amount;
+                        day_orders += 1;
+                        total += paid;
+                    }
+                    Ok(Ok(OrderOutcome::Pending(_))) => {
+                        prop_assert_eq!(paid, 0);
+                        prop_assert!(amount > t.approval_above_usdc);
+                        day_orders += 1;
+                    }
+                    _ => prop_assert_eq!(paid, 0),
+                }
+                prop_assert!(day_spent <= t.daily_cap_usdc);
+                prop_assert!(day_orders <= t.max_orders_per_day);
+                // The vault never keeps owner money between orders.
+                prop_assert_eq!(s.usdc.balance(&s.vault_id), 0);
+            }
+            prop_assert_eq!(1_000 * USDC - s.usdc.balance(&owner), total);
+        }
+    }
 }

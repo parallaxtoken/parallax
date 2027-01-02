@@ -106,7 +106,7 @@ fn test_place_cancel_exact_auths_events_and_ttl() {
         setup(&env);
 
     let deadline = env.ledger().timestamp() + 3600;
-    let order_id = book.place_buy(&owner, &ticker, &(100 * STROOP), &(1 * WAD), &deadline, &1u32);
+    let order_id = book.place_buy(&owner, &ticker, &(100 * STROOP), &WAD, &deadline, &1u32);
     assert_eq!(order_id, 0);
 
     // Exact env.auths() assertion: owner must authorize place_buy on ParallaxBook
@@ -118,7 +118,7 @@ fn test_place_cancel_exact_auths_events_and_ttl() {
                 function: AuthorizedFunction::Contract((
                     book_id.clone(),
                     Symbol::new(&env, "place_buy"),
-                    (owner.clone(), ticker.clone(), 100 * STROOP, 1 * WAD, deadline, 1u32)
+                    (owner.clone(), ticker.clone(), 100 * STROOP, WAD, deadline, 1u32)
                         .into_val(&env),
                 )),
                 sub_invocations: std::vec![],
@@ -336,11 +336,11 @@ fn test_pause_and_expired_order_guards() {
         setup(&env);
 
     let deadline = env.ledger().timestamp() + 10;
-    let oid = book.place_buy(&owner, &ticker, &(50 * STROOP), &(1 * WAD), &deadline, &1u32);
+    let oid = book.place_buy(&owner, &ticker, &(50 * STROOP), &WAD, &deadline, &1u32);
 
     book.set_paused(&true);
     assert_eq!(
-        book.try_place_buy(&owner, &ticker, &(50 * STROOP), &(1 * WAD), &deadline, &1u32),
+        book.try_place_buy(&owner, &ticker, &(50 * STROOP), &WAD, &deadline, &1u32),
         Err(Ok(ParallaxError::Paused))
     );
     assert_eq!(
@@ -391,6 +391,7 @@ fn test_full_four_contract_channel_list_buy_fill_refuse_and_sell() {
 
     let book_id = env.register(ParallaxBook, (&admin, &usdc, &reg_id));
     let book = ParallaxBookClient::new(&env, &book_id);
+    router.set_route_caller(&book_id);
 
     // 3. List pMSFT on the platform: register wrapper + link SEP-40 oracle + set router rate + fund inventory
     let ticker = Symbol::new(&env, "MSFT");
@@ -433,12 +434,12 @@ fn test_full_four_contract_channel_list_buy_fill_refuse_and_sell() {
 
     // 6. SELL & RETURN USDC: Restore 1.0x multiplier, buyer sells 1.0 MSFT share at >= $390/share -> receives $400 pUSDC
     oracle.set_price(&msft_asset, &(10_000_000i128), &0u64);
-    msft_tok.approve(&buyer, &book_id, &(1 * STROOP), &(env.ledger().sequence() + 1000));
-    let sell_id = book.place_sell(&buyer, &ticker, &(1 * WAD), &(390 * STROOP), &deadline, &1u32);
+    msft_tok.approve(&buyer, &book_id, &STROOP, &(env.ledger().sequence() + 1000));
+    let sell_id = book.place_sell(&buyer, &ticker, &WAD, &(390 * STROOP), &deadline, &1u32);
     let sell_route = msft.clone().to_xdr(&env);
     book.fill(&filler, &sell_id, &0u32, &router_id, &sell_route);
 
-    assert_eq!(msft_tok.balance(&buyer), 1 * STROOP);
+    assert_eq!(msft_tok.balance(&buyer), STROOP);
     assert_eq!(usdc_tok.balance(&buyer), 1_600 * STROOP);
     assert_eq!(msft_tok.balance(&book_id), 0);
     assert_eq!(usdc_tok.balance(&book_id), 0);

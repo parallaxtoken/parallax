@@ -17,6 +17,8 @@ pub enum RouterDataKey {
     /// Price in USDC base units (7-dec stroops) per 1.0 whole stock token.
     /// Example: $150.00/token -> 1_500_000_000 stroops.
     TokenPriceUsdc(Address),
+    /// The one contract (the order book) allowed to call `execute_route`.
+    RouteCaller,
 }
 
 #[contractevent]
@@ -48,6 +50,13 @@ pub struct StockReversedToXlm {
     pub stock_burned: i128,
     pub usdc_value: i128,
     pub xlm_out: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RouteCallerUpdated {
+    #[topic]
+    pub caller: Address,
 }
 
 #[contractevent]
@@ -125,6 +134,17 @@ impl ParallaxRouter {
         Ok(())
     }
 
+    /// Names the one contract (the order book) allowed to call `execute_route`.
+    pub fn set_route_caller(env: Env, caller: Address) {
+        Self::require_admin(&env);
+        env.storage().instance().set(&RouterDataKey::RouteCaller, &caller);
+        RouteCallerUpdated { caller }.publish(&env);
+    }
+
+    pub fn route_caller(env: Env) -> Option<Address> {
+        env.storage().instance().get(&RouterDataKey::RouteCaller)
+    }
+
     pub fn get_rate(env: Env, stock_token: Address) -> Option<i128> {
         env.storage()
             .persistent()
@@ -134,6 +154,10 @@ impl ParallaxRouter {
     /// Implements `SwapRouterTrait::execute_route` invoked by `ParallaxBook::fill`.
     /// - Buy path (`token_out != usdc`): `amount_in` is USDC base units -> delivers stock tokens to `recipient`.
     /// - Sell path (`token_out == usdc`): `amount_in` is stock token units, `route_data` holds XDR-encoded `stock_token` Address -> delivers USDC to `recipient`.
+    ///
+    /// Pays out of the router's inventory for funds the caller already sent, so only the
+    /// configured route caller (the order book, as direct invoker) may call it. Fails closed
+    /// when no caller is configured.
     pub fn execute_route(
         env: Env,
         token_out: Address,
@@ -141,6 +165,12 @@ impl ParallaxRouter {
         recipient: Address,
         route_data: Bytes,
     ) -> Result<i128, ParallaxError> {
+        let caller: Address = env
+            .storage()
+            .instance()
+            .get(&RouterDataKey::RouteCaller)
+            .ok_or(ParallaxError::RouterNotAllowlisted)?;
+        caller.require_auth();
         Self::extend_instance(&env);
         if amount_in <= 0 {
             return Err(ParallaxError::InvalidParams);
@@ -419,6 +449,11 @@ impl ParallaxRouter {
 }
 
 #[cfg(test)]
+mod security_test;
+#[cfg(test)]
+mod prop_test;
+
+#[cfg(test)]
 mod test {
     extern crate std;
     use super::*;
@@ -449,7 +484,7 @@ mod test {
         client.set_rate(&xlm_id, &1_400_000);
 
         // Seed router with XLM liquidity and user with 0.25 NVDA + 14 USDC
-        StellarAssetClient::new(&env, &xlm_id).mint(&router_id, &5_000_000_0000); // 5,000 XLM
+        StellarAssetClient::new(&env, &xlm_id).mint(&router_id, &50_000_000_000); // 5,000 XLM
         StellarAssetClient::new(&env, &nvda_id).mint(&user, &2_500_000); // 0.25 NVDA
         StellarAssetClient::new(&env, &usdc_id).mint(&user, &140_000_000); // $14 USDC
 

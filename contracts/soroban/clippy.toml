@@ -1,0 +1,3 @@
+# Contract entry points mirror fixed on-chain interfaces (Circle CCTP, constructors),
+# so their argument counts cannot shrink without breaking callers.
+too-many-arguments-threshold = 12

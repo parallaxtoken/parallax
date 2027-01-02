@@ -1,5 +1,7 @@
 name: scout-audit
 
+# CoinFabrik Scout static analysis of the Soroban contracts. Blocking: a finding fails the run.
+# Scout 0.3.19+ analyses soroban-sdk 30 through the real `stellar contract build`.
 on:
   push:
     branches:
@@ -12,42 +14,68 @@ on:
       - main
     paths:
       - 'contracts/soroban/**'
+      - '.github/workflows/scout.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SCOUT_VERSION: 0.3.19
+  STELLAR_CLI_VERSION: 30.0.1
+  SCOUT_OFFLINE: 1
 
 jobs:
   scout-audit:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: write
-
+    timeout-minutes: 60
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain & Clippy
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
           targets: wasm32v1-none
 
-      - name: Run Soroban Static Analysis (Clippy)
+      - name: Clippy (deny warnings)
         working-directory: contracts/soroban
-        run: cargo clippy --workspace --all-targets
+        # Amounts are written as whole units then 7 stroop digits (100_0000000), on purpose.
+        run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::inconsistent_digit_grouping
 
-      - name: Run CoinFabrik Scout Audit on Soroban Contracts
-        # Upstream dylint_driver v4.1.2 inside scout-actions fails cloning rust-lang/rust 'master' (renamed to 'main').
-        # Kept non-blocking until CoinFabrik bumps dylint_driver in scout-actions.
-        continue-on-error: true
-        uses: coinfabrik/scout-actions@main
+      - name: Cache Scout and Dylint binaries
+        id: cache-scout
+        uses: actions/cache@v4
         with:
-          working_directory: 'contracts/soroban'
-          fail_on_error: false
+          path: |
+            ~/.cargo/bin/cargo-scout-audit
+            ~/.cargo/bin/cargo-dylint
+            ~/.cargo/bin/dylint-link
+          key: scout-${{ env.SCOUT_VERSION }}-${{ runner.os }}
 
-      - name: Upload Scout Audit Report
+      - name: Install Scout
+        if: steps.cache-scout.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-dylint dylint-link cargo-scout-audit@${{ env.SCOUT_VERSION }}
+
+      - name: Install stellar-cli
+        run: |
+          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin stellar
+          stellar --version
+
+      - name: Run Scout
+        working-directory: contracts/soroban
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/scout-out"
+          cargo scout-audit --output-format md-gh --output-path "$GITHUB_WORKSPACE/scout-out/report.md" --cicd "$GITHUB_WORKSPACE/scout-out"
+          if [ -f "$GITHUB_WORKSPACE/scout-out/report.md" ]; then cat "$GITHUB_WORKSPACE/scout-out/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f "$GITHUB_WORKSPACE/scout-out/FAIL" ]; then
+            echo "::error::Scout reported findings. See the job summary or the scout-audit-report artifact."
+            exit 1
+          fi
+
+      - name: Upload Scout report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: scout-audit-report
-          path: ${{ github.workspace }}/report.md
+          path: scout-out/
           if-no-files-found: ignore

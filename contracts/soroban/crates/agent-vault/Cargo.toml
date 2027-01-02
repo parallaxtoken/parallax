@@ -17,3 +17,4 @@ parallax-types = { workspace = true }
 soroban-sdk = { workspace = true, features = ["testutils"] }
 parallax-cctp-entry = { path = "../cctp-entry" }
 parallax-mock-cctp = { path = "../mock-cctp" }
+proptest = "1.5"

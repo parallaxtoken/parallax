@@ -385,6 +385,13 @@ pub struct PausedChanged {
     pub paused: bool,
 }
 
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminChanged {
+    #[topic]
+    pub new_admin: Address,
+}
+
 // ---------------------------------------------------------------------------
 // Contract
 // ---------------------------------------------------------------------------
@@ -844,8 +851,9 @@ impl ParallaxAgentVault {
 
     pub fn set_admin(env: Env, new_admin: Address) {
         let mut cfg = Self::require_admin(&env);
-        cfg.admin = new_admin;
+        cfg.admin = new_admin.clone();
         env.storage().instance().set(&Key::Config, &cfg);
+        AdminChanged { new_admin }.publish(&env);
     }
 
     // ----- owner: agent mandates -----

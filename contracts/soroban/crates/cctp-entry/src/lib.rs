@@ -9,6 +9,10 @@ use soroban_sdk::{
 
 #[cfg(test)]
 mod test;
+#[cfg(test)]
+mod security_test;
+#[cfg(test)]
+mod prop_test;
 
 /// Circle's live Stellar CCTP V2 TokenMessengerMinter interface.
 /// Mainnet contract: `CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL`.
@@ -313,6 +317,30 @@ pub struct CctpFeesWithdrawn {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CctpAdminChanged {
+    #[topic]
+    pub new_admin: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CctpPauseChanged {
+    pub paused: bool,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CctpDomainConfigured {
+    #[topic]
+    pub domain: u32,
+    pub evm_style: bool,
+    pub forward: bool,
+    pub max_forward_fee: i128,
+    pub enabled: bool,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CctpEntryUpgraded {
     pub new_wasm_hash: BytesN<32>,
 }
@@ -521,7 +549,7 @@ impl ParallaxCctpEntry {
     ) {
         assert!(fee_bps <= MAX_FEE_BPS_CEILING, "fee_bps ceiling exceeded");
         assert!(
-            min_fee >= 0 && min_fee <= MAX_MIN_FEE_CEILING,
+            (0..=MAX_MIN_FEE_CEILING).contains(&min_fee),
             "min_fee out of bounds"
         );
         assert!(
@@ -565,7 +593,7 @@ impl ParallaxCctpEntry {
         if domain == DOMAIN_STELLAR {
             return Err(CctpEntryError::SelfDomain);
         }
-        if max_forward_fee < 0 || max_forward_fee > MAX_FORWARD_FEE_CEILING {
+        if !(0..=MAX_FORWARD_FEE_CEILING).contains(&max_forward_fee) {
             return Err(CctpEntryError::BadParams);
         }
         if forward && max_forward_fee == 0 {
@@ -588,6 +616,14 @@ impl ParallaxCctpEntry {
             },
         );
         env.storage().instance().set(&EntryKey::Domains, &domains);
+        CctpDomainConfigured {
+            domain,
+            evm_style,
+            forward,
+            max_forward_fee,
+            enabled,
+        }
+        .publish(&env);
         Ok(())
     }
 
@@ -645,11 +681,13 @@ impl ParallaxCctpEntry {
     pub fn set_paused(env: Env, paused: bool) {
         Self::require_admin(&env);
         env.storage().instance().set(&EntryKey::Paused, &paused);
+        CctpPauseChanged { paused }.publish(&env);
     }
 
     pub fn set_admin(env: Env, new_admin: Address) {
         Self::require_admin(&env);
         env.storage().instance().set(&EntryKey::Admin, &new_admin);
+        CctpAdminChanged { new_admin }.publish(&env);
     }
 
     pub fn params(env: Env) -> CctpParams {

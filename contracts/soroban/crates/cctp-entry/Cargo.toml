@@ -16,3 +16,4 @@ soroban-sdk = { workspace = true, features = ["testutils"] }
 parallax-mock-cctp = { path = "../mock-cctp" }
 parallax-mock-aquarius-pool = { path = "../mock-aquarius-pool" }
 parallax-router = { workspace = true }
+proptest = "1.5"

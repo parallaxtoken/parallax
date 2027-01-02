@@ -80,6 +80,18 @@ Orders above the remaining limit, fees above the owner's ceiling, stocks off the
 
 The older Testnet `ParallaxAgentPolicy` still powers multi-account payouts at [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit).
 
+### How Parallax differs
+
+Several Stellar projects let an owner cap what an AI agent can spend. Parallax is specific in what the spending buys and where the money sits:
+
+| | Parallax |
+| :--- | :--- |
+| **What an order buys** | A real US stock, delivered on Base, Solana, Robinhood Chain or BNB Chain. The stock buy path is live on Stellar Mainnet ([proof](#proof-on-chain)); the Agent Vault that drives it is on Testnet. |
+| **Where the USDC sits** | In the owner's own `G…` wallet. The vault holds a spending limit, pulls exactly one order's amount and spends it in the same transaction. It holds zero USDC between transactions, checked by a randomized test over random order sequences. |
+| **How it leaves Stellar** | Circle CCTP V2 burn and mint through the same `buy_stock_cross_chain_v2` function every buyer uses. No wrapped tokens, no bridge of our own. |
+| **What the agent can change** | Nothing. Caps, stocks, price ceilings, fee ceilings, delivery wallet and network are set by the owner's signature. Tests check the exact signature each call needs and that a stranger's or the agent's signature is refused. |
+| **How it is checked** | Exact-signature and event tests on every admin function, randomized tests on fee and rounding math, fuzzing and mutation testing in CI, blocking Scout analysis, and build attestations for each Wasm. The attack-by-attack map is in [`THREAT_MODEL.md`](THREAT_MODEL.md). |
+
 ---
 
 ## Proof on-chain
@@ -94,7 +106,7 @@ Every Mainnet contract and live trade is listed with links in [`EVIDENCE.md`](EV
 | **Sell back to Stellar, no Stellar signature** | Base → Stellar | Sell [`0xb7424e…4079`](https://basescan.org/tx/0xb7424ecdc0bc24b59df891453a4663ebd0b696202e03530bc9bb42e941364079) → Auto `CctpForwarder` [`b240d17c…3892`](https://stellar.expert/explorer/public/tx/b240d17cd86c4f59de264e420e8991d383d9ea6aef9a676678a0b657846b3892) → **Zero-Popup Direct `24.3015 XLM` Deposit** [`d6a1a8a5…9dab`](https://stellar.expert/explorer/public/tx/d6a1a8a535681fb20932f587549b30e47c5968efb6bee78293e644c5ff089dab) (`0` Freighter clicks!) |
 | **Robinhood Chain round trip** (`AAPL`, `2027-01-01`) | Stellar ↔ Robinhood | Buy [`fee993ec…3ea9`](https://stellar.expert/explorer/public/tx/fee993ec307f9ba6d17f0b5bcd405b21929639c63c24cd015a42f7d4b4463ea9) → `0.00615195 AAPL` delivered [`0x6ae16a…70e8`](https://robinhoodchain.blockscout.com/tx/0x6ae16a7f815fb4faab5194bb702edb597ef5f3c2c080d60f91c56725e91270e8) → Sell [`0xb2480a…636f`](https://robinhoodchain.blockscout.com/tx/0xb2480a0d19df40db956e92ea8ca9626c24f20c7a44ada904cedcaed85529636f) → `16.7403669 XLM` paid [`889e496e…91e3`](https://stellar.expert/explorer/public/tx/889e496e89cdb2c24a510b8356ec8c1ebdc5c646a8e0f0c3c2b27534017f91e3) ([every step](EVIDENCE.md)) |
 | **Base reverse router** (`ParallaxBaseReverseRouter` v2) | Base Mainnet (`8453`) | [`0xEf6A…5cf3`](https://basescan.org/address/0xEf6A146af6F5Dc830a9A623d46eb6B5ef7EC5cf3) (Deploy Tx [`0x1bd8…cb8d`](https://basescan.org/tx/0x1bd82814b1d7938479a957283f31d0bfb7a161c53e934798783e7588dab0cb8d), pinned `0x6131…37b5`, `CctpForwarder` enforced on-chain) |
-| **TypeScript SDK** | npm / Workspace | [`@parallaxtoken/stellar-sdk`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk) (`99/99` tests passing on workspace `main`) |
+| **TypeScript SDK** | npm / Workspace | [`@parallaxtoken/stellar-sdk`](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk) (`106/106` tests passing on workspace `main`) |
 
 ---
 

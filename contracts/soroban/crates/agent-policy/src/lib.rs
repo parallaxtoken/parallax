@@ -167,7 +167,7 @@ impl ParallaxAgentPolicy {
             .ok_or(ParallaxError::InvalidParams)?;
         token::Client::new(&env, &usdc).transfer(
             &owner,
-            &env.current_contract_address(),
+            env.current_contract_address(),
             &amount,
         );
 

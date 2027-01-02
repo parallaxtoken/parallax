@@ -167,11 +167,12 @@ impl ParallaxOracle {
         if price <= 0 {
             return Err(ParallaxError::OraclePriceNonPositive);
         }
-        let ts = if timestamp == 0 {
-            env.ledger().timestamp()
-        } else {
-            timestamp
-        };
+        let now = env.ledger().timestamp();
+        let ts = if timestamp == 0 { now } else { timestamp };
+        // A future-dated price would never count as stale.
+        if ts > now {
+            return Err(ParallaxError::InvalidParams);
+        }
         let key = OracleDataKey::Price(asset.clone());
         env.storage()
             .persistent()
@@ -255,7 +256,8 @@ impl ParallaxOracle {
                 if data.price <= 0 {
                     continue;
                 }
-                if now > data.timestamp && now - data.timestamp > cfg.max_age_secs {
+                // Stale, or dated further in the future than the freshness window: skip.
+                if data.timestamp.abs_diff(now) > cfg.max_age_secs {
                     continue;
                 }
                 let feed_dec = client.decimals();
@@ -324,6 +326,9 @@ impl ParallaxOracle {
         OracleUpgraded { new_wasm_hash }.publish(&env);
     }
 }
+
+#[cfg(test)]
+mod security_test;
 
 #[cfg(test)]
 mod test {
