@@ -103,7 +103,7 @@ Last reviewed: 2027-01-02.
 | Randomized tests (proptest) | same run; `prop_test.rs` in router and cctp-entry, `prop` module in agent-vault, book |
 | Fuzzing (cargo-fuzz, libFuzzer) | `.github/workflows/deep-checks.yml`, targets in `contracts/soroban/fuzz` |
 | Mutation testing (cargo-mutants) | `deep-checks.yml`, weekly and on demand |
-| Static analysis (Scout 0.3.19, Clippy with warnings as errors) | `.github/workflows/scout.yml`, blocking |
+| Static analysis: Clippy with warnings as errors (blocking); CoinFabrik Scout 0.3.19 (runs, not yet blocking: its upstream build fails) | `.github/workflows/scout.yml` |
 | Wasm build attestation and deployed-hash comparison | `.github/workflows/wasm-attest.yml` |
 
 ## Known gaps

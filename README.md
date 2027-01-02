@@ -90,7 +90,7 @@ Several Stellar projects let an owner cap what an AI agent can spend. Parallax i
 | **Where the USDC sits** | In the owner's own `G…` wallet. The vault holds a spending limit, pulls exactly one order's amount and spends it in the same transaction. It holds zero USDC between transactions, checked by a randomized test over random order sequences. |
 | **How it leaves Stellar** | Circle CCTP V2 burn and mint through the same `buy_stock_cross_chain_v2` function every buyer uses. No wrapped tokens, no bridge of our own. |
 | **What the agent can change** | Nothing. Caps, stocks, price ceilings, fee ceilings, delivery wallet and network are set by the owner's signature. Tests check the exact signature each call needs and that a stranger's or the agent's signature is refused. |
-| **How it is checked** | Exact-signature and event tests on every admin function, randomized tests on fee and rounding math, fuzzing and mutation testing in CI, blocking Scout analysis, and build attestations for each Wasm. The attack-by-attack map is in [`THREAT_MODEL.md`](THREAT_MODEL.md). |
+| **How it is checked** | Exact-signature and event tests on every admin function, randomized tests on fee and rounding math, fuzzing and mutation testing in CI, Clippy with warnings as errors, and build attestations for each Wasm. The attack-by-attack map is in [`THREAT_MODEL.md`](THREAT_MODEL.md). |
 
 ---
 
