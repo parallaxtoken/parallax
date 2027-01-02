@@ -1,5 +1,16 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "regions": ["sin1"]
+  "regions": ["sin1"],
+  "functions": {
+    "app/api/agent/vault/keeper/run/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "agent-plan-keeper": {
+      "schedule": "0 * * * *",
+      "function": "api/agent/vault/keeper/run"
+    }
+  }
 }

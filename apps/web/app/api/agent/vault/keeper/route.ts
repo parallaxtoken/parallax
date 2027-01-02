@@ -6,7 +6,8 @@ export const dynamic = 'force-dynamic';
 /**
  * Auto-invest plan keeper status, Stellar Testnet. Always a dry run: it lists each plan
  * and whether it is due, and checks due plans with a simulation. It never signs.
- * Plans are run by `scripts/agent/run_plans.ts` with a keeper key.
+ * Plans are run hourly by the private scheduled function `/api/agent/vault/keeper/run`
+ * (schedule `agent-plan-keeper` in vercel.json), or by `scripts/agent/run_plans.ts`.
  */
 export async function GET() {
   try {
