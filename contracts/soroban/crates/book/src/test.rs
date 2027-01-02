@@ -202,6 +202,91 @@ fn test_live_sep40_oracle_multiplier_and_staleness_checks() {
 }
 
 #[test]
+fn test_buy_fill_with_circle_testnet_usdc() {
+    use soroban_sdk::events::Event;
+
+    // Only the Circle Testnet SAC and issuer come from the snapshot.
+    let mut env = Env::from_ledger_snapshot_file("../../test_snapshots/circle-usdc.json");
+    env.set_config(soroban_sdk::testutils::EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    });
+    let usdc = Address::from_str(
+        &env,
+        "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    );
+    let payment = token::Client::new(&env, &usdc);
+    assert_eq!(
+        payment.symbol(),
+        soroban_sdk::String::from_str(&env, "USDC")
+    );
+    assert_eq!(payment.decimals(), 7);
+
+    let admin = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let filler = Address::generate(&env);
+    let stock = env
+        .register_stellar_asset_contract_v2(admin.clone())
+        .address();
+    let reg_id = env.register(WrapperRegistry, (&admin, None::<Address>, 3600u64));
+    let registry = WrapperRegistryClient::new(&env, &reg_id);
+    let router_id = env.register(ParallaxRouter, (&admin, &usdc));
+    let router = ParallaxRouterClient::new(&env, &router_id);
+    let book_id = env.register(ParallaxBook, (&admin, &usdc, &reg_id));
+    let book = ParallaxBookClient::new(&env, &book_id);
+
+    // Use distinct amounts for the two legs of the local trade.
+    env.mock_all_auths();
+    let ticker = Symbol::new(&env, "TEST");
+    registry.add_wrapper(&ticker, &stock, &Issuer::BStocks, &false);
+    registry.set_router(&router_id, &true);
+    let pay = 2 * STROOP;
+    router.set_rate(&stock, &pay);
+    StellarAssetClient::new(&env, &stock).mint(&router_id, &STROOP);
+    StellarAssetClient::new(&env, &usdc).mint(&buyer, &pay);
+
+    let deadline = env.ledger().timestamp() + 3600;
+    let order_id = book.place_buy(&buyer, &ticker, &pay, &WAD, &deadline, &1u32);
+    payment.approve(&buyer, &book_id, &pay, &(env.ledger().sequence() + 1000));
+    assert_eq!(payment.allowance(&buyer, &book_id), pay);
+
+    let route = Bytes::new(&env);
+    book.fill(&filler, &order_id, &0u32, &router_id, &route);
+    assert_eq!(
+        env.auths(),
+        std::vec![(
+            filler.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    book_id.clone(),
+                    Symbol::new(&env, "fill"),
+                    (filler.clone(), order_id, 0u32, router_id.clone(), route).into_val(&env),
+                )),
+                sub_invocations: std::vec![],
+            }
+        )]
+    );
+    let filled = crate::OrderFilled {
+        order_id,
+        owner: buyer.clone(),
+        token: stock.clone(),
+        token_amount: STROOP,
+        unit: WAD,
+        shares: WAD,
+        usdc_amount: pay,
+        filler,
+    };
+    let events = env.events().all().filter_by_contract(&book_id);
+    assert_eq!(events.events().last(), Some(&filled.to_xdr(&env, &book_id)));
+
+    assert_eq!(payment.allowance(&buyer, &book_id), 0);
+    assert_eq!(payment.balance(&buyer), 0);
+    assert_eq!(payment.balance(&book_id), 0);
+    assert_eq!(payment.balance(&router_id), pay);
+    assert_eq!(token::Client::new(&env, &stock).balance(&buyer), STROOP);
+    assert_eq!(book.get_order(&order_id).status, OrderStatus::Filled);
+}
+
+#[test]
 fn test_buy_fill_with_live_oracle_share_floor_and_zero_residual() {
     let env = Env::default();
     let (_admin, owner, filler, usdc, stock, oracle, router, _reg_id, book_id, reg, book, ticker) =
