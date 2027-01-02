@@ -56,23 +56,22 @@ An owner deposits USDC into the **Agent Vault** (`ParallaxAgentVault`, Soroban) 
 
 - largest order, daily cap and orders per day;
 - allowed stocks and the highest price per share for each;
-- highest total fee, and the delivery wallet and network;
+- highest total fee and highest Circle forwarding fee, and the delivery wallet and network;
 - orders above an amount wait for the owner to approve them;
 - auto-invest plans that anyone can trigger when due, with no catch-up;
 - expiry, instant revoke, and withdrawal of unspent USDC at any time.
 
 The vault buys through the same live `buy_stock_cross_chain_v2` function as every other buyer and authorises only that one order's transfers. Design and roadmap: [`docs/AGENT_UPGRADE.md`](docs/AGENT_UPGRADE.md).
 
-**Tested on Stellar Testnet** (`2027-01-02`) with Circle's real Testnet bridge to Base Sepolia. Vault [`CC6UNV…AOTM`](https://stellar.expert/explorer/testnet/contract/CC6UNVIHRVNB6SKUWVN5JFNAIJVVSQMYKOHCUZYCZR7R5ARIFDMZAOTM):
+**Tested on Stellar Testnet** (`2027-01-02`) with Circle's real Testnet bridge to Base Sepolia. Vault [`CAWFKY…WBSO`](https://stellar.expert/explorer/testnet/contract/CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO):
 
-| Test | Result |
-| :--- | :--- |
-| Agent buys with only its own signature | [`16461dd2…656f`](https://stellar.expert/explorer/testnet/tx/16461dd208e335bfa260f2905ef27939a66dd77c1d017805a402570c4151656f) |
-| Large order waits, then the owner approves it | [`10b851a6…f2f7`](https://stellar.expert/explorer/testnet/tx/10b851a607e9f05c5f3dab6db09d173ed2aedd1a4a41b7e3f6cb23ec4703f2f7) → [`c6bee7da…f23a`](https://stellar.expert/explorer/testnet/tx/c6bee7dabb135d17c0c3b672f0dec7f420654cf9be04804274e4bd2de326f23a) |
-| Auto-invest plan run by a key that is not the owner | [`e2138d0c…1923`](https://stellar.expert/explorer/testnet/tx/e2138d0cbd487f09c5b85fbad5630313de1525db8e41fd568d083ee22dcd1923) |
-| Agent buy delivered on Base Sepolia by Circle | [`0bb3ad26…ff80`](https://stellar.expert/explorer/testnet/tx/0bb3ad26754ef889eac0c670e4153ce24d85b52488b99ebda5ea4dad640cff80) → [`0x80ff87…1cf8`](https://sepolia.basescan.org/tx/0x80ff876321bee9df04073585fb4209bfc343cc3de090706f9ce00bbaf1501cf8) |
+| Test | Stellar | Delivered on Base Sepolia |
+| :--- | :--- | :--- |
+| Agent buys with only its own signature, paying Circle's live fee | [`acd56a2f…9896`](https://stellar.expert/explorer/testnet/tx/acd56a2ff840c1ad422c7d641a0a65bf7a348519c636ca44221c1222371b9896) | [`0x384eda58…a688`](https://sepolia.basescan.org/tx/0x384eda58fdc4c7a94e084f058665c767d7cbc0d9c81c2397a987c21f1d4ba688) |
+| Weekly plan run by a key that is not the owner | [`71339ee3…0c3b`](https://stellar.expert/explorer/testnet/tx/71339ee32cd3792147a281885200dbe655a19538e433cfedeca5722a30bd0c3b) | [`0xd03a7bf4…8f45`](https://sepolia.basescan.org/tx/0xd03a7bf47e53ec1a34db9dd1db52087d19f5a564e559ac80a5d0240f00e38f45) |
+| Large order waits, then the owner approves it | [`10b851a6…f2f7`](https://stellar.expert/explorer/testnet/tx/10b851a607e9f05c5f3dab6db09d173ed2aedd1a4a41b7e3f6cb23ec4703f2f7) → [`c6bee7da…f23a`](https://stellar.expert/explorer/testnet/tx/c6bee7dabb135d17c0c3b672f0dec7f420654cf9be04804274e4bd2de326f23a) | First test vault |
 
-Orders over the cap and stocks off the list were refused, and after every order the vault held exactly the owner's balance. The vault is not on Mainnet yet.
+Orders over the cap, stocks off the list, plans run before they were due and fees above the owner's limit were all refused, and after every order the vault held exactly the owner's balance. The first test run also found that a fixed forwarding fee goes stale, so each order now passes Circle's current fee. Every step is in [`EVIDENCE.md`](EVIDENCE.md). The vault is not on Mainnet yet.
 
 The older Testnet `ParallaxAgentPolicy` still powers multi-account payouts at [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit).
 
