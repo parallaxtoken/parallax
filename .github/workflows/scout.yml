@@ -22,8 +22,6 @@ permissions:
 
 env:
   SCOUT_VERSION: 0.3.19
-  STELLAR_CLI_VERSION: 30.0.1
-  SCOUT_OFFLINE: 1
 
 jobs:
   scout-audit:
@@ -42,32 +40,20 @@ jobs:
         # Amounts are written as whole units then 7 stroop digits (100_0000000), on purpose.
         run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::inconsistent_digit_grouping
 
-      - name: Cache Scout and Dylint binaries
-        id: cache-scout
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/bin/cargo-scout-audit
-            ~/.cargo/bin/cargo-dylint
-            ~/.cargo/bin/dylint-link
-          key: scout-${{ env.SCOUT_VERSION }}-${{ runner.os }}
-
-      - name: Install Scout
-        if: steps.cache-scout.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-dylint dylint-link cargo-scout-audit@${{ env.SCOUT_VERSION }}
-
-      - name: Install stellar-cli
-        run: |
-          curl -fsSL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin stellar
-          stellar --version
-
+      # The published image has Scout, its pinned detector toolchain and stellar-cli 30 prebuilt.
+      # (Building Scout 0.3.19 from crates.io fails: its build step installs dylint-link with a
+      # 2025 nightly while a newer dependency needs Rust 1.97.)
       - name: Run Scout
-        working-directory: contracts/soroban
         run: |
-          mkdir -p "$GITHUB_WORKSPACE/scout-out"
-          cargo scout-audit --output-format md-gh --output-path "$GITHUB_WORKSPACE/scout-out/report.md" --cicd "$GITHUB_WORKSPACE/scout-out"
-          if [ -f "$GITHUB_WORKSPACE/scout-out/report.md" ]; then cat "$GITHUB_WORKSPACE/scout-out/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -f "$GITHUB_WORKSPACE/scout-out/FAIL" ]; then
+          mkdir -p scout-out
+          docker run --rm --platform linux/amd64 \
+            -e SCOUT_OFFLINE=1 \
+            -e INPUT_TARGET=/scoutme/contracts/soroban \
+            -e INPUT_SCOUT_ARGS="--output-format md-gh --output-path /scoutme/scout-out/report.md --cicd /scoutme/scout-out" \
+            -v "$GITHUB_WORKSPACE:/scoutme" \
+            "coinfabrik/scout:${SCOUT_VERSION}"
+          if [ -f scout-out/report.md ]; then cat scout-out/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f scout-out/FAIL ]; then
             echo "::error::Scout reported findings. See the job summary or the scout-audit-report artifact."
             exit 1
           fi
