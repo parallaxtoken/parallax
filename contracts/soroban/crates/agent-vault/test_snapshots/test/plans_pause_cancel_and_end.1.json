@@ -202,18 +202,18 @@
                           },
                           {
                             "key": {
-                              "symbol": "forward_fee"
-                            },
-                            "val": {
-                              "i128": "500000"
-                            }
-                          },
-                          {
-                            "key": {
                               "symbol": "max_fee_usdc"
                             },
                             "val": {
                               "i128": "50000000"
+                            }
+                          },
+                          {
+                            "key": {
+                              "symbol": "max_forward_fee"
+                            },
+                            "val": {
+                              "i128": "5000000"
                             }
                           },
                           {

@@ -72,7 +72,36 @@
       "contractId": "CBNVUPC44B2JWP3MUSC2VIGRLT2WA6EM4L657HCTXISVFIQ33XMURETI",
       "wasmHash": "a49ce882005b522063e2973047ebbfb6a7dd177b8f69330c63e197da38398750"
     },
-    "nativeXlmSac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+    "nativeXlmSac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "parallaxAgentVault": {
+      "contractId": "CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO",
+      "wasmHash": "baad0b8be100241b34d639a61d37c21ed7f27db48977e908af908574eab0d5a0",
+      "protocol": 30,
+      "deployTx": "a34dd7a24d6d23bf9009f931da7bd33fede9264f0cc5876aaa54463968162744",
+      "deployedAt": "2027-01-02",
+      "entry": "CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA",
+      "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+      "launchLimits": {
+        "maxOrderUsdc": "1000000000",
+        "maxDailyPerOwnerUsdc": "5000000000"
+      }
+    },
+    "parallaxAgentVaultV0": {
+      "contractId": "CC6UNVIHRVNB6SKUWVN5JFNAIJVVSQMYKOHCUZYCZR7R5ARIFDMZAOTM",
+      "wasmHash": "0c76374b66942a7e5a099fdfd559dbec06af00738fa10c02448e0b02fea02c81",
+      "protocol": 30,
+      "deployTx": "fe72466fb6591ac958865d13bc3f0d362bf6fbca467c32de73a146f9532f21ad",
+      "deployedAt": "2027-01-02",
+      "entry": "CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA",
+      "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+      "launchLimits": {
+        "maxOrderUsdc": "1000000000",
+        "maxDailyPerOwnerUsdc": "5000000000"
+      },
+      "retired": "2027-01-02: fixed forward fee; replaced by parallaxAgentVault"
+    }
   },
   "wrappers": [
     {

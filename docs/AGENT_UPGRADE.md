@@ -1,6 +1,6 @@
 # Parallax Agent: upgrade plan (draft)
 
-*Draft, 2027-01-02. Status: the Agent Vault contract (`contracts/soroban/crates/agent-vault`) passes 16/16 unit tests and the whole contract workspace passes; `clippy --no-deps -D warnings` and `fmt --check` are clean; `parallax_agent_vault.wasm` builds at 34,366 bytes with `stellar 30.0.1` and is in the CI size check. Routes are checked against the entry's own rules (EVM address padding, forward fee) when a mandate or plan is created. It is not deployed yet. The MCP tools, the Agent page and the keeper job are not built yet.*
+*Draft, 2027-01-02. Status: Phase 1 done. The Agent Vault (`contracts/soroban/crates/agent-vault`) passes 17/17 unit tests and is deployed on Stellar Testnet at `CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO`. Agent buys, an approved large order and plan runs executed through Circle's Testnet bridge and were delivered on Base Sepolia, each paying Circle's live forwarding fee (see `EVIDENCE.md`). The MCP tools, the Agent page and the keeper job are not built yet.*
 
 ## What it is
 
@@ -108,17 +108,17 @@ fn deposit(owner, amount) -> i128
 fn withdraw(owner, amount) -> i128
 fn grant_mandate(owner, agent, rules: Mandate) -> Mandate
 fn revoke_mandate(owner, agent)
-fn approve_pending(owner, order_id) -> OrderReceipt
+fn approve_pending(owner, order_id, forward_fee) -> OrderReceipt
 fn reject_pending(owner, order_id)
 fn create_plan(owner, plan: Plan) -> u64
 fn pause_plan(owner, plan_id, paused: bool)
 fn cancel_plan(owner, plan_id)
 
 // Agent (agent.require_auth())
-fn execute_agent_buy(owner, agent, ticker, amount_usdc, min_shares_wad) -> OrderOutcome // Executed or Pending
+fn execute_agent_buy(owner, agent, ticker, amount_usdc, min_shares_wad, forward_fee) -> OrderOutcome // Executed or Pending
 
 // Anyone, fully bounded by the plan
-fn run_plan(owner, plan_id) -> OrderReceipt
+fn run_plan(owner, plan_id, forward_fee) -> OrderReceipt
 
 // Read
 fn get_mandate(owner, agent) -> Option<Mandate>
@@ -133,7 +133,7 @@ Every change publishes an event, so the Agent page and receipts can be rebuilt f
 
 - The vault never spends more than the owner's own balance, and one owner's balance can never pay for another owner's order.
 - Storage is updated before the call to the purchase contract.
-- `run_plan` cannot change the stock, the amount, the delivery wallet or the price limit.
+- `run_plan` cannot change the stock, the amount, the delivery wallet or the price limit. Its caller passes only Circle's forwarding fee, which cannot exceed the plan's ceiling.
 - Tests check the exact signatures each function requires, every cap and limit, expiry, revoke and pending expiry, and that the vault holds nothing beyond owners' balances.
 - The agent never recommends what to buy. The owner sets every rule, and the agent only carries them out.
 
@@ -168,6 +168,7 @@ Proposed launch limits on Mainnet: 100 USDC per order and 500 USDC per owner per
 
 ## Known limits carried over
 
+- **Forwarding fee (fixed 2027-01-02).** Circle charges the whole forwarding fee it is given, and the price changes, so a fee stored in a mandate either goes stale (Testnet orders at 0.05 USDC were attested but not forwarded when the price rose to 0.0524) or overpays. The route now stores `max_forward_fee`, the owner's ceiling, and each `execute_agent_buy`, `approve_pending` and `run_plan` call passes Circle's current fee, read from `GET /v2/burn/USDC/fees/27/{domain}?forward=true`. `simulate_agent_order` and `build_agent_order` must fill it in. A plan runner who passes too low a fee only delays delivery: the attested USDC can still be minted to the same recipient with `receiveMessage`.
 - Delivery on the destination network still uses Parallax's settler wallet until the Stage 2 hook receiver replaces it.
 - Fixed 2027-01-02: `/api/agent-card`, `/mcp` and `/api/openapi.json` no longer say "Non-custodial"; they say delivery passes through a Parallax settler wallet, matching `SECURITY.md`. (The 9-market count is correct.)
 - `/app/agent` (`apps/web/app/app/agent/page.tsx`) currently hosts the legacy BSC `ParallaxBook` Keeper page, while `/app/orbit` hosts the Testnet `ParallaxAgentPolicy` batch UI. Step 2 needs to decide whether `/app/agent` replaces the legacy BSC keeper page (moving it to `/app/keeper`) or uses a dedicated route.

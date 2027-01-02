@@ -148,8 +148,10 @@ pub struct RouteCfg {
     pub mint_recipient: BytesN<32>,
     /// The owner's wallet on the destination network that receives the stock.
     pub delivery_recipient: BytesN<32>,
-    /// Circle forwarding fee allowance, 7-decimal USDC.
-    pub forward_fee: i128,
+    /// Highest Circle forwarding fee the owner accepts per order, 7-decimal USDC. Circle
+    /// charges the whole fee it is given, and its price changes, so each order passes the
+    /// current fee, which must not exceed this ceiling.
+    pub max_forward_fee: i128,
     pub min_finality_threshold: u32,
     /// Highest total fee the owner accepts per order, 7-decimal USDC.
     pub max_fee_usdc: i128,
@@ -465,7 +467,7 @@ impl ParallaxAgentVault {
         let zero = BytesN::from_array(env, &[0u8; 32]);
         if route.mint_recipient == zero
             || route.delivery_recipient == zero
-            || route.forward_fee < 0
+            || route.max_forward_fee < 0
             || route.max_fee_usdc <= 0
             || route.min_finality_threshold > MAX_FINALITY_THRESHOLD
         {
@@ -480,7 +482,8 @@ impl ParallaxAgentVault {
         {
             return Err(VaultError::InvalidParams);
         }
-        if domain.forward && (route.forward_fee == 0 || route.forward_fee > domain.max_forward_fee)
+        if domain.forward
+            && (route.max_forward_fee == 0 || route.max_forward_fee > domain.max_forward_fee)
         {
             return Err(VaultError::InvalidParams);
         }
@@ -538,6 +541,7 @@ impl ParallaxAgentVault {
         caller_min_shares: i128,
         max_price: i128,
         route: &RouteCfg,
+        forward_fee: i128,
     ) -> Result<OrderReceipt, VaultError> {
         Self::ensure_not_paused(env)?;
         if amount <= 0 || max_price <= 0 || caller_min_shares < 0 {
@@ -581,10 +585,22 @@ impl ParallaxAgentVault {
 
         // Same fee arithmetic as ParallaxCctpEntry::buy_stock_cross_chain_v2.
         let domain = Self::entry_domain(env, &cfg, route.destination_domain)?;
+        // The caller passes Circle's current forwarding fee; the owner's ceiling bounds it.
+        let forward_fee = if domain.forward {
+            if forward_fee <= 0 {
+                return Err(VaultError::InvalidParams);
+            }
+            if forward_fee > route.max_forward_fee {
+                return Err(VaultError::FeeAboveLimit);
+            }
+            forward_fee
+        } else {
+            0
+        };
         let q = match EntryClient::new(env, &cfg.entry).try_quote(
             &amount,
             &route.destination_domain,
-            &route.forward_fee,
+            &forward_fee,
         ) {
             Ok(Ok(q)) => q,
             _ => return Err(VaultError::EntryRejected),
@@ -693,7 +709,7 @@ impl ParallaxAgentVault {
                 delivery_recipient: route.delivery_recipient.clone(),
                 ticker: ticker.clone(),
                 min_shares_wad: min_shares,
-                max_fee: route.forward_fee,
+                max_fee: forward_fee,
                 min_finality_threshold: route.min_finality_threshold,
                 approval_expiration_ledger: approval_ledger,
                 max_wrapper_fee: route.max_fee_usdc,
@@ -973,6 +989,7 @@ impl ParallaxAgentVault {
         ticker: Symbol,
         amount_usdc: i128,
         min_shares_wad: i128,
+        forward_fee: i128,
     ) -> Result<OrderOutcome, VaultError> {
         agent.require_auth();
         Self::bump_instance(&env);
@@ -1044,6 +1061,7 @@ impl ParallaxAgentVault {
             min_shares_wad,
             max_price,
             &route,
+            forward_fee,
         )?;
         Ok(OrderOutcome::Executed(receipt))
     }
@@ -1055,6 +1073,7 @@ impl ParallaxAgentVault {
         env: Env,
         owner: Address,
         order_id: u64,
+        forward_fee: i128,
     ) -> Result<OrderReceipt, VaultError> {
         owner.require_auth();
         Self::bump_instance(&env);
@@ -1086,6 +1105,7 @@ impl ParallaxAgentVault {
             p.min_shares_wad,
             max_price,
             &route,
+            forward_fee,
         )
     }
 
@@ -1193,9 +1213,16 @@ impl ParallaxAgentVault {
         Ok(())
     }
 
-    /// Runs a due plan purchase. Anyone may call it (Parallax's keeper does); the caller
-    /// chooses nothing: stock, amount, price limit and delivery all come from the plan.
-    pub fn run_plan(env: Env, owner: Address, plan_id: u64) -> Result<OrderReceipt, VaultError> {
+    /// Runs a due plan purchase. Anyone may call it (Parallax's keeper does). The caller
+    /// chooses only the forwarding fee, within the plan's ceiling; stock, amount, price limit
+    /// and delivery all come from the plan. A fee below Circle's price delays delivery until
+    /// the attested transfer is minted by hand; it cannot redirect or lose the USDC.
+    pub fn run_plan(
+        env: Env,
+        owner: Address,
+        plan_id: u64,
+        forward_fee: i128,
+    ) -> Result<OrderReceipt, VaultError> {
         Self::bump_instance(&env);
         Self::ensure_not_paused(&env)?;
         let mut plan = Self::load_plan(&env, &owner, plan_id)?;
@@ -1227,6 +1254,7 @@ impl ParallaxAgentVault {
             0,
             plan.terms.max_price_usdc,
             &plan.terms.route,
+            forward_fee,
         )
     }
 
