@@ -3,6 +3,8 @@ contracts/lib/
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+contracts/soroban/target/
+contracts/solana/target/
 node_modules/
 **/node_modules/
 data/discovery/raw/
