@@ -2,17 +2,18 @@
 
 Official TypeScript Developer SDK for **Parallax** on Stellar Soroban.
 
-Integrated directly into `apps/web` to prepare and execute non-custodial cross-chain stock purchases (`ParallaxCctpClient`, `ParallaxRouterClient`), standing limit orders (`ParallaxBookClient`), on-chain share multiplier reads (`WrapperRegistryClient`), and Stellar SEP utilities (`Sep10Client`, `Sep38Client`).
+Integrated directly into `apps/web` to prepare cross-chain stock purchases (`ParallaxCctpClient`, `ParallaxRouterClient`), Parallax Agent orders (`ParallaxAgentVaultClient`), standing limit orders (`ParallaxBookClient`), on-chain share multiplier reads (`WrapperRegistryClient`), and Stellar SEP utilities (`Sep10Client`, `Sep38Client`).
 
 ---
 
 ## Features
 
-- **`ParallaxCctpClient` & `ParallaxRouterClient`**: Typed Soroban v27 transaction builders for `buy_stock_cross_chain` (Circle CCTP V2 entry with 32-byte Solana/EVM recipient + `min_shares_wad` floor) and `swap_asset_to_usdc` (native Stellar XLM SAC → settlement USDC).
+- **`ParallaxAgentVaultClient`**: the Parallax Agent. Builders for the owner's USDC spending limit, mandates, plans, agent orders and plan runs; dry runs with named contract errors; reads (`spendable`, `getMandate`, `pending`, `plans`). Plus `fetchCircleForwardFee` (Circle's live forwarding fee, in stroops) and `evmRecipient32`.
+- **`ParallaxCctpClient` & `ParallaxRouterClient`**: Typed Soroban transaction builders for `buy_stock_cross_chain_v2`, `buy_stock_cross_chain_with_xlm`, `buy_stock_cross_chain` (Circle CCTP V2 entry with 32-byte Solana/EVM recipient + `min_shares_wad` floor) and `swap_asset_to_usdc` (native Stellar XLM SAC → settlement USDC).
 - **`ParallaxBookClient` & `WrapperRegistryClient`**: Typed Soroban RPC clients for standing limit orders and live SEP-40 share multiplier reads.
 - **ScVal Serialization Utilities**: Bidirectional conversion between TypeScript models and Soroban XDR `ScVal`.
 - **SEP-10 & SEP-38 Utilities**: Stellar WebAuth challenge signing/JWT verification and RFQ peg divergence helpers.
-- **92 Automated Unit & Fuzz Tests**: Pure TypeScript compiled to modern ESM with full `.d.ts` declarations.
+- **Offline unit and fuzz tests** (`pnpm test`): pure TypeScript compiled to modern ESM with full `.d.ts` declarations.
 
 ---
 
@@ -63,7 +64,59 @@ const burnTx = await cctp.prepareBuyStockCrossChainTx({
 });
 ```
 
-### 2. Standing Orders & Share Multipliers (`ParallaxBookClient` & `WrapperRegistryClient`)
+### 2. Parallax Agent (`ParallaxAgentVaultClient`)
+
+The owner's USDC stays in the owner's own wallet. The owner sets a spending limit and the rules once; the agent then signs its own orders.
+
+```typescript
+import {
+  AGENT_VAULT_TESTNET,
+  CIRCLE_USDC_SAC_TESTNET,
+  ParallaxAgentVaultClient,
+  RouteMode,
+  evmRecipient32,
+  fetchCircleForwardFee,
+} from '@parallaxtoken/stellar-sdk';
+
+const vault = new ParallaxAgentVaultClient({ contractId: AGENT_VAULT_TESTNET });
+const wallet = evmRecipient32('0x7BA41Dd2041AC7eb115bBaF48184C8d35a06F4B1');
+
+// Owner: a 20 USDC spending limit on their own wallet, then the agent's rules.
+const limitOp = vault.buildSpendingLimitOp({
+  usdcContractId: CIRCLE_USDC_SAC_TESTNET,
+  owner: 'G...OWNER',
+  limitStroops: 20_0000000n,
+  liveUntilLedger: currentLedger + 100_000,
+});
+const mandateOp = vault.buildGrantMandateOp('G...OWNER', 'G...AGENT', {
+  maxOrderUsdc: 10_0000000n,
+  dailyCapUsdc: 30_0000000n,
+  maxOrdersPerDay: 5,
+  approvalAboveUsdc: 8_0000000n,
+  priceLimits: { NVDA: 300_0000000n },
+  route: {
+    destinationDomain: 6,
+    routeMode: RouteMode.DirectBase,
+    mintRecipient32: wallet,
+    deliveryRecipient32: wallet,
+    maxForwardFee: 1_000_000n, // 0.10 USDC ceiling
+    minFinalityThreshold: 1000,
+    maxFeeUsdc: 5_000_000n, // 0.50 USDC
+  },
+  expiresAt: BigInt(Math.floor(Date.now() / 1000) + 30 * 86_400),
+});
+
+// Agent: dry-run, then build an unsigned order with Circle's live forwarding fee.
+const forwardFee = await fetchCircleForwardFee(6);
+const op = vault.buildExecuteAgentBuyOp({
+  owner: 'G...OWNER', agent: 'G...AGENT', ticker: 'NVDA',
+  amountUsdc: 5_0000000n, minSharesWad: 0n, forwardFee,
+});
+const verdict = await vault.simulate(op); // { ok: true, result } or { ok: false, error: 'AllowanceTooLow' }
+const unsignedXdr = await vault.prepare('G...AGENT', op); // sign with the agent key, then submit
+```
+
+### 3. Standing Orders & Share Multipliers (`ParallaxBookClient` & `WrapperRegistryClient`)
 
 ```typescript
 import { ParallaxBookClient, WrapperRegistryClient } from '@parallaxtoken/stellar-sdk';
@@ -90,12 +143,14 @@ const unitWad = await registry.getSharesPerToken(wrapper.token);
 | **ParallaxOracle (SEP-40)** | `CBTJKZKIOEJUV2ELX7L3NB6D3W2KT7OPLBRGT2ZIC3TORNJFPMF54L42` |
 | **Native XLM SAC** | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
 | **Circle Testnet USDC SAC** | `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA` |
+| **ParallaxAgentVault** | `CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK` |
+| **ParallaxCctpEntry (Circle sandbox)** | `CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA` |
 
 ---
 
 ## Exports
 
-- `@parallaxtoken/stellar-sdk` — Main entrypoint (`ParallaxCctpClient`, `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient`, `Sep10Client`, `Sep38Client`)
+- `@parallaxtoken/stellar-sdk` — Main entrypoint (`ParallaxCctpClient`, `ParallaxAgentVaultClient`, `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient`, `Sep10Client`, `Sep38Client`)
 - `@parallaxtoken/stellar-sdk/contracts` — Contract clients and ScVal serializers
 - `@parallaxtoken/stellar-sdk/sep` — SEP-10 & SEP-38 clients
 - `@parallaxtoken/stellar-sdk/types` — TypeScript interfaces and enums

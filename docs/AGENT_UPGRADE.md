@@ -1,6 +1,6 @@
 # Parallax Agent: upgrade plan (draft)
 
-*Draft, 2027-01-02. Status: Phase 1 done. The Agent Vault (`contracts/soroban/crates/agent-vault`) passes 17/17 unit tests and is deployed on Stellar Testnet at `CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO`. Agent buys, an approved large order and plan runs executed through Circle's Testnet bridge and were delivered on Base Sepolia, each paying Circle's live forwarding fee (see `EVIDENCE.md`). The MCP tools, the Agent page and the keeper job are not built yet.*
+*Draft, 2027-01-02. Status: Phase 1 done, and the MCP tools from Phase 2 are built. The Agent Vault (`contracts/soroban/crates/agent-vault`) passes 18/18 unit tests and is deployed on Stellar Testnet at `CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK`. The owner's USDC stays in the owner's own wallet under a spending limit; an agent buy, an approved large order and a plan run were delivered on Base Sepolia at Circle's live forwarding fee (see `EVIDENCE.md`). The SDK has `ParallaxAgentVaultClient`; the MCP server has `get_mandate`, `list_agent_orders`, `simulate_agent_order` and `build_agent_order`. The Agent page and the keeper job are not built yet.*
 
 ## What it is
 
@@ -23,7 +23,7 @@ Version 1 takes the common safety features and the two rare ones. Everything els
 
 `ParallaxAgentVault` is a new contract. The existing Testnet `ParallaxAgentPolicy` stays as it is, because the Orbit batch payouts (`/app/orbit`, `/api/agent/batch`) use it.
 
-The owner deposits USDC into their own balance in the vault and can withdraw the unspent part at any time, even while the vault is paused. Each mandate, one per agent, sets:
+The owner's USDC stays in the owner's own Stellar wallet. The owner sets a USDC spending limit for the vault on the USDC token (`approve`), and each order pulls exactly its amount and spends it in the same transaction, so the vault holds no USDC between transactions. The owner can lower the limit to zero at any time without calling the vault. (The first Testnet versions used deposits; this changed on 2027-01-02 so owners' money never sits in a contract.) Each mandate, one per agent, sets:
 
 | Rule | In `ParallaxAgentPolicy` today |
 |---|---|
@@ -78,7 +78,7 @@ The six existing read-only tools stay as they are.
 
 `/app/agent` shows the owner:
 
-- vault balance, with deposit and withdraw;
+- the USDC the agent may still spend, with a control to change the spending limit;
 - each agent's rules, and spending against each cap;
 - pending approvals, with Approve and Reject;
 - auto-invest plans, with Pause and Cancel;
@@ -90,9 +90,9 @@ Each receipt shows the Stellar transaction, the cross-chain transfer status (`tr
 
 **The owner:**
 1. Connects a Stellar wallet and opens the Agent page.
-2. Deposits USDC into the vault.
+2. Sets a USDC spending limit for the vault on their own wallet.
 3. Either adds an agent (its Stellar address, plus the rules) or creates an auto-invest plan.
-4. Watches orders arrive, approves large ones, and revokes or withdraws at any time.
+4. Watches orders arrive, approves large ones, and revokes or lowers the limit at any time.
 
 **An agent:**
 1. Reads its rules with `get_mandate`.
@@ -103,9 +103,10 @@ Each receipt shows the Stellar transaction, the cross-chain transfer status (`tr
 ## Contract sketch
 
 ```rust
+// Owner: USDC limit on the USDC token itself, not on the vault
+usdc.approve(owner, vault, limit, live_until_ledger)
+
 // Owner (owner.require_auth())
-fn deposit(owner, amount) -> i128
-fn withdraw(owner, amount) -> i128
 fn grant_mandate(owner, agent, rules: Mandate) -> Mandate
 fn revoke_mandate(owner, agent)
 fn approve_pending(owner, order_id, forward_fee) -> OrderReceipt
@@ -123,7 +124,7 @@ fn run_plan(owner, plan_id, forward_fee) -> OrderReceipt
 // Read
 fn get_mandate(owner, agent) -> Option<Mandate>
 fn get_plan(owner, plan_id) -> Option<Plan>
-fn balance(owner) -> i128
+fn spendable(owner) -> i128 // min(owner's limit for the vault, wallet balance)
 fn pending(owner) -> Vec<PendingOrder>
 ```
 

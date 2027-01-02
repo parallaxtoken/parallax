@@ -36,6 +36,22 @@ export const PARALLAX_ORACLE_TESTNET = 'CBTJKZKIOEJUV2ELX7L3NB6D3W2KT7OPLBRGT2ZI
 /** Mintable Parallax Testnet Settlement pUSDC SAC */
 export const USDC_SAC_TESTNET = 'CBA7KQWJZP4RDSWH72X7W7DOYF7Q22KIZFCCMICCFX4K3BIDVOAG24Q5';
 
+/** ParallaxAgentVault on Stellar Testnet: spends from the owner's own wallet within a USDC limit. */
+export const AGENT_VAULT_TESTNET = 'CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK';
+
+/** ParallaxCctpEntry (sandbox) on Stellar Testnet, wired to Circle's real Testnet CCTP V2. */
+export const CCTP_ENTRY_TESTNET = 'CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA';
+
+/** Circle's USDC Stellar Asset Contract on Testnet (classic issuer GBBD47IF...FLA5). */
+export const CIRCLE_USDC_SAC_TESTNET = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
+
+/** Funded Testnet account used only as the source of read-only simulations. */
+export const AGENT_VAULT_SIMULATION_SOURCE =
+  'GAUE4N72VRMLJQ6Q2UVM3WO3NG7RUUIJQP66BHGTERQG2M6W2OZAYANK';
+
+/** Circle CCTP domain ids used by Parallax. */
+export const CCTP_DOMAIN = { stellar: 27, base: 6, solana: 5, arbitrum: 3 } as const;
+
 /** Verified Live Testnet Demo Equity SAC Wrappers */
 export const NVDA_TOKEN_TESTNET = 'CAOZ7W4UWQABE4ODOEJXTHLAJABBQCFN5QWTHYCBN6YV7HEKAQNXUEQ4';
 export const AAPL_TOKEN_TESTNET = 'CD7J2P4S6PL6ARDWJBPZQZDMNQWOOKIP5UHKW3RPU2YGOE2FTRDYBATZ';

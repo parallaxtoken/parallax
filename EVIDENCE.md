@@ -36,6 +36,21 @@ The route now stores the owner's ceiling (`max_forward_fee`), and each order pas
 
 Circle's `feeExecuted` equalled the fee passed (`52594`, 6 decimals) on both, and the vault held exactly the owner's 16 USDC afterwards.
 
+### Current design: USDC stays in the owner's wallet (2027-01-02)
+
+The owner no longer deposits. They set a USDC spending limit for the vault on their own wallet, and each order pulls exactly its amount and spends it in the same transaction. Vault [`CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK`](https://stellar.expert/explorer/testnet/contract/CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK) (Wasm `c1621148…90db`, deploy [`3b209ccb…bd40d`](https://stellar.expert/explorer/testnet/tx/3b209ccb805d0f6df8d4854720dee7f4f07f2416f3348b1543284b7a871bd40d)). The deposit-model vault's remaining 16 USDC went back to the owner ([`ea9e5ba5…608b`](https://stellar.expert/explorer/testnet/tx/ea9e5ba5c35b575e890bffd9fbe3014a9c2b8073b51dcde08d0e4d638803608b)).
+
+| Step | Transaction | Result |
+| :--- | :--- | :--- |
+| Owner sets a 20 USDC limit on their own wallet (no deposit) | [`641368c9…b20c`](https://stellar.expert/explorer/testnet/tx/641368c960de7bff5c38be6410e4dad31439d83df83a107ffbb8ea148c8eb20c) | Spendable 20; vault holds 0 |
+| Mandate (approval above 8 USDC, fee ceiling 0.10) | [`ca21695d…abc5`](https://stellar.expert/explorer/testnet/tx/ca21695de333e851d9bead768aee06759be5032888fbe4c0f259f769bc3eabc5) | — |
+| Agent buys 5 USDC of NVDA at Circle's fee (0.0526) | [`e75c9844…09d5`](https://stellar.expert/explorer/testnet/tx/e75c9844a82c3fcdfea9cd1df094a61e2d978135f1a072ab4ff15c8e1da409d5) | Minted on Base Sepolia: [`0x274e5b66…06b9`](https://sepolia.basescan.org/tx/0x274e5b664c25f4159286b185cbe6029205e6a5989f67bb1c593e93a3c38e06b9); wallet 28 → 23, vault 0 |
+| Agent asks for 9 USDC: waits; owner approves | [`20fcdee3…d740`](https://stellar.expert/explorer/testnet/tx/20fcdee3a5d665c40ec8e621c4934a6988bed758425c0bfbca43ba751050d740) → [`974b1267…7729`](https://stellar.expert/explorer/testnet/tx/974b1267f604fb186bbd5b8efb0c102e1a043751d8312f324ad9466c8bb27729) | Minted on Base Sepolia: [`0xd9ef2d1e…f5d5`](https://sepolia.basescan.org/tx/0xd9ef2d1e88a4191b281061a14c1613e067e5e24fa605daa185246323dca3f5d5) |
+| Weekly 4 USDC plan ([`2f01e4de…00f0`](https://stellar.expert/explorer/testnet/tx/2f01e4de6a44757547e3d187241c8fa484b478b39c31be53de8dc0aba47900f0)) run by the agent key | [`c493ac76…eda5`](https://stellar.expert/explorer/testnet/tx/c493ac767d01f4c488aba7a21aeb12f25a650cec71d341e749a650ad7b8deda5) | Minted on Base Sepolia: [`0xf2501692…0ac7`](https://sepolia.basescan.org/tx/0xf250169211a49c99753ddbbb856c2c0510aa97a477fddf837979a5666ffb0ac7) |
+| Before the limit was set; fee above the ceiling; order above the limit left | simulated | Refused: `#25` limit too low, `#21` fee above limit, `#25` |
+
+Circle's `feeExecuted` equalled the fee passed on all three. Afterwards the owner's wallet held 10 USDC (28 − 18 spent), the limit left was 2, and the vault held 0.
+
 ## Stellar Mainnet ↔ Robinhood Chain (4663): first live `AAPL` round trip (2027-01-01)
 
 Checked against Stellar Horizon, the Base and Robinhood Chain RPCs, Circle Iris, and the LI.FI and NEAR Intents status APIs.

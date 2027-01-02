@@ -52,26 +52,31 @@ Parallax lets anyone with a Stellar wallet buy tokenized US stocks (`NVDA`, `AAP
 
 ## Parallax Agent
 
-An owner deposits USDC into the **Agent Vault** (`ParallaxAgentVault`, Soroban) and lets an AI agent, or an auto-invest plan, buy stocks for them. The contract enforces the owner's rules on every order:
+<p align="center">
+  <img src="docs/media/parallax-agent-flow.svg" width="100%" alt="How Parallax Agent works: the owner sets rules, an AI agent or plan asks, the Agent Vault checks every order and buys through Circle CCTP V2, and the stock arrives in the owner's wallet" />
+</p>
+
+An owner lets an AI agent, or an auto-invest plan, buy stocks for them. **The USDC stays in the owner's own Stellar wallet (`G…`).** The owner gives the **Agent Vault** contract (`ParallaxAgentVault`, Soroban) a USDC spending limit, and each order pulls exactly its amount from the owner's wallet and spends it in the same transaction. The contract holds no USDC between transactions. The contract enforces the owner's rules on every order:
 
 - largest order, daily cap and orders per day;
 - allowed stocks and the highest price per share for each;
 - highest total fee and highest Circle forwarding fee, and the delivery wallet and network;
 - orders above an amount wait for the owner to approve them;
 - auto-invest plans that anyone can trigger when due, with no catch-up;
-- expiry, instant revoke, and withdrawal of unspent USDC at any time.
+- expiry, instant revoke, and a spending limit the owner can lower to zero at any time.
 
-The vault buys through the same live `buy_stock_cross_chain_v2` function as every other buyer and authorises only that one order's transfers. Design and roadmap: [`docs/AGENT_UPGRADE.md`](docs/AGENT_UPGRADE.md).
+The vault buys through the same live `buy_stock_cross_chain_v2` function as every other buyer and authorises only that one order's transfers. Agents use it through the MCP tools below or the SDK's `ParallaxAgentVaultClient`. Design and roadmap: [`docs/AGENT_UPGRADE.md`](docs/AGENT_UPGRADE.md).
 
-**Tested on Stellar Testnet** (`2027-01-02`) with Circle's real Testnet bridge to Base Sepolia. Vault [`CAWFKY…WBSO`](https://stellar.expert/explorer/testnet/contract/CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO):
+**Tested on Stellar Testnet** (`2027-01-02`) with Circle's real Testnet bridge to Base Sepolia. Vault [`CBKHXS…AMUK`](https://stellar.expert/explorer/testnet/contract/CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK):
 
 | Test | Stellar | Delivered on Base Sepolia |
 | :--- | :--- | :--- |
-| Agent buys with only its own signature, paying Circle's live fee | [`acd56a2f…9896`](https://stellar.expert/explorer/testnet/tx/acd56a2ff840c1ad422c7d641a0a65bf7a348519c636ca44221c1222371b9896) | [`0x384eda58…a688`](https://sepolia.basescan.org/tx/0x384eda58fdc4c7a94e084f058665c767d7cbc0d9c81c2397a987c21f1d4ba688) |
-| Weekly plan run by a key that is not the owner | [`71339ee3…0c3b`](https://stellar.expert/explorer/testnet/tx/71339ee32cd3792147a281885200dbe655a19538e433cfedeca5722a30bd0c3b) | [`0xd03a7bf4…8f45`](https://sepolia.basescan.org/tx/0xd03a7bf47e53ec1a34db9dd1db52087d19f5a564e559ac80a5d0240f00e38f45) |
-| Large order waits, then the owner approves it | [`10b851a6…f2f7`](https://stellar.expert/explorer/testnet/tx/10b851a607e9f05c5f3dab6db09d173ed2aedd1a4a41b7e3f6cb23ec4703f2f7) → [`c6bee7da…f23a`](https://stellar.expert/explorer/testnet/tx/c6bee7dabb135d17c0c3b672f0dec7f420654cf9be04804274e4bd2de326f23a) | First test vault |
+| Owner sets a USDC spending limit on their own wallet | [`641368c9…b20c`](https://stellar.expert/explorer/testnet/tx/641368c960de7bff5c38be6410e4dad31439d83df83a107ffbb8ea148c8eb20c) | — |
+| Agent buys with only its own signature, paying Circle's live fee | [`e75c9844…09d5`](https://stellar.expert/explorer/testnet/tx/e75c9844a82c3fcdfea9cd1df094a61e2d978135f1a072ab4ff15c8e1da409d5) | [`0x274e5b66…06b9`](https://sepolia.basescan.org/tx/0x274e5b664c25f4159286b185cbe6029205e6a5989f67bb1c593e93a3c38e06b9) |
+| Large order waits, then the owner approves it | [`20fcdee3…d740`](https://stellar.expert/explorer/testnet/tx/20fcdee3a5d665c40ec8e621c4934a6988bed758425c0bfbca43ba751050d740) → [`974b1267…7729`](https://stellar.expert/explorer/testnet/tx/974b1267f604fb186bbd5b8efb0c102e1a043751d8312f324ad9466c8bb27729) | [`0xd9ef2d1e…f5d5`](https://sepolia.basescan.org/tx/0xd9ef2d1e88a4191b281061a14c1613e067e5e24fa605daa185246323dca3f5d5) |
+| Weekly plan run by a key that is not the owner | [`c493ac76…eda5`](https://stellar.expert/explorer/testnet/tx/c493ac767d01f4c488aba7a21aeb12f25a650cec71d341e749a650ad7b8deda5) | [`0xf2501692…0ac7`](https://sepolia.basescan.org/tx/0xf250169211a49c99753ddbbb856c2c0510aa97a477fddf837979a5666ffb0ac7) |
 
-Orders over the cap, stocks off the list, plans run before they were due and fees above the owner's limit were all refused, and after every order the vault held exactly the owner's balance. The first test run also found that a fixed forwarding fee goes stale, so each order now passes Circle's current fee. Every step is in [`EVIDENCE.md`](EVIDENCE.md). The vault is not on Mainnet yet.
+Orders above the remaining limit, fees above the owner's ceiling, stocks off the list and plans run before they were due were all refused. The owner's wallet went down by exactly what the orders spent, and the contract held zero USDC throughout. Earlier test runs, including the one that found a fixed forwarding fee goes stale, are in [`EVIDENCE.md`](EVIDENCE.md). The vault is not on Mainnet yet.
 
 The older Testnet `ParallaxAgentPolicy` still powers multi-account payouts at [`/app/orbit`](https://web-mu-rosy-80.vercel.app/app/orbit).
 
@@ -112,7 +117,7 @@ flowchart LR
 
 - **Live on Mainnet:** buying and selling through the contracts above, the Shelf, swap, claim and the MCP server.
 - **Custody:** stock delivery passes through a Parallax settler wallet, and the Stellar entry contract has a single admin key. Both are planned to change ([`SECURITY.md`](SECURITY.md)).
-- **Testnet only:** the Agent Vault, and owning stocks directly on Stellar (`ParallaxBook`, `WrapperRegistry`, `ParallaxOracle` v2), which waits for regulated stock tokens on Stellar.
+- **Testnet only:** the Agent Vault and its MCP tools, and owning stocks directly on Stellar (`ParallaxBook`, `WrapperRegistry`, `ParallaxOracle` v2), which waits for regulated stock tokens on Stellar.
 - The npm SDK is at `0.1.0`; newer builders are in [`packages/stellar-sdk`](packages/stellar-sdk/README.md) and not yet published.
 
 ---
@@ -128,9 +133,10 @@ npm install @parallaxtoken/stellar-sdk
 - `ParallaxCctpClient` — prepares `buy_stock_cross_chain_v2` (1-sig USDC), `buy_stock_cross_chain_with_xlm` (1-sig dual-mode Aquarius XLM), and legacy v1 `buy_stock_cross_chain` Soroban transactions
 - `estimateAquariusXlmToUsdc` — read-only Soroban RPC simulation helper for live Mainnet Aquarius `CA6PU…CJBE` quotes
 - `ParallaxRouterClient`, `ParallaxBookClient`, `WrapperRegistryClient` — standing order book, reverse off-ramp, and on-chain share multiplier clients
+- `ParallaxAgentVaultClient` — the Parallax Agent: spending limit, mandates, plans, agent orders, dry runs and reads, plus `fetchCircleForwardFee` and `evmRecipient32`
 - `Sep10Client` & `Sep38Client` — Stellar SEP-10 WebAuth and SEP-38 RFQ helpers
 
-- **MCP server:** `POST https://web-mu-rosy-80.vercel.app/mcp` (`list_markets`, `quote_stock_buy`, `quote_stock_sell`, `check_oracle_guard`, `plan_agent_batch`, `track_transfer`)
+- **MCP server:** `POST https://web-mu-rosy-80.vercel.app/mcp` (`list_markets`, `quote_stock_buy`, `quote_stock_sell`, `check_oracle_guard`, `plan_agent_batch`, `track_transfer`, and the agent tools `get_mandate`, `list_agent_orders`, `simulate_agent_order`, `build_agent_order`). The MCP server holds no keys: `build_agent_order` returns an unsigned transaction that the agent signs with its own key.
 - **Agent card:** [`/api/agent-card`](https://web-mu-rosy-80.vercel.app/api/agent-card) · **OpenAPI:** [`/api/openapi.json`](https://web-mu-rosy-80.vercel.app/api/openapi.json) · **llms.txt:** [`/llms.txt`](https://web-mu-rosy-80.vercel.app/llms.txt)
 
 ---
@@ -161,6 +167,12 @@ cd contracts/soroban
 cargo test --workspace
 stellar contract build --package parallax-cctp-entry --optimize
 ```
+
+---
+
+## Architecture
+
+The whole system, contract by contract, is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ---
 

@@ -14,6 +14,8 @@ export async function GET() {
 - Protocol 30 Orbit Hub (Zebra Bridge, Two-Way Reverser, Multi-Account Agent Batch, Oracle Guard): https://web-mu-rosy-80.vercel.app/app/orbit
 - Permissionless Recovery & Stellar Claim: https://web-mu-rosy-80.vercel.app/app/claim
 - MCP Server (Stateless Streamable HTTP, no auth): POST https://web-mu-rosy-80.vercel.app/mcp
+  Tools: list_markets, quote_stock_buy, quote_stock_sell, check_oracle_guard, plan_agent_batch, track_transfer,
+  and the Parallax Agent tools get_mandate, list_agent_orders, simulate_agent_order, build_agent_order (Stellar Testnet).
 - OpenAPI 3.1 Spec: https://web-mu-rosy-80.vercel.app/api/openapi.json
 - GitHub: https://github.com/parallaxtoken/parallax
 - npm SDK: https://www.npmjs.com/package/@parallaxtoken/stellar-sdk
@@ -43,11 +45,13 @@ export async function GET() {
 - Base Mainnet ParallaxCctpReceiver (8453): 0x341C73CbD8703F57394c62882F490265392d55eF
 - Stellar Testnet Protocol 30 ParallaxOracle (Multi-Oracle Guard): ${STELLAR_TESTNET.parallaxP30OracleContractId}
 - Stellar Testnet Protocol 30 ParallaxDepositRouter (Muxed Routes): ${STELLAR_TESTNET.parallaxDepositRouterContractId}
+- Stellar Testnet ParallaxAgentVault (Parallax Agent; spends from the owner's own G wallet within a USDC limit): CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK
 - Stellar Testnet Protocol 30 ParallaxAgentPolicy (Multi-Account Batch): ${STELLAR_TESTNET.parallaxAgentPolicyContractId}
 - Stellar Testnet Protocol 30 ParallaxRouter (Two-Way Stock <-> XLM): ${STELLAR_TESTNET.parallaxRouterContractId}
 
 ## Safety Properties
 - Parallax never holds user private keys on any public API or MCP endpoint.
+- Parallax Agent: the owner's USDC stays in the owner's own Stellar wallet. The agent can only spend within the owner's USDC limit and signed rules, and the stock goes only to the wallet the owner set.
 - Base -> Stellar reverse sells enforce Circle CctpForwarder hooks on-chain and pin KyberSwap MetaAggregationRouterV2 as an immutable with exact-amount ERC-20 approvals.
 - Direct Solana CCTP burns require and encode the recipient's verified Solana USDC Associated Token Account (ATA) PDA.
 - Stellar batch CCTP calls cap at 5 cross-chain burns per transaction to respect Stellar's 16,384-byte contract event limit.

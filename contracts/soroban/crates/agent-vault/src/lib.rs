@@ -1,13 +1,17 @@
 #![no_std]
-//! ParallaxAgentVault: owners deposit USDC and let an AI agent, or an auto-invest plan,
-//! buy stocks for them through the live `ParallaxCctpEntry::buy_stock_cross_chain_v2`.
+//! ParallaxAgentVault: owners keep their USDC in their own Stellar wallet (G...) and let
+//! an AI agent, or an auto-invest plan, buy stocks for them through the live
+//! `ParallaxCctpEntry::buy_stock_cross_chain_v2`.
 //!
+//! - Nothing is deposited. The owner gives this contract a USDC spending limit on their
+//!   own wallet (the USDC token's `approve`); each order pulls exactly its amount from the
+//!   owner's wallet and spends it in the same transaction. The contract holds no USDC
+//!   between transactions, and the owner can lower or remove the limit at any time.
 //! - Every order is bounded by the owner's signed rules (mandate or plan) and by
 //!   contract-wide launch limits set by the admin.
-//! - The vault is the buyer: it authorizes exactly the fee transfer, the burn allowance
-//!   and the burn of each order, for that order's amounts and nothing else.
+//! - The contract authorizes exactly the fee transfer, the burn allowance and the burn of
+//!   each order, for that order's amounts and nothing else.
 //! - The delivery wallet comes from the owner's rules; agents and keepers cannot change it.
-//! - Owners can always withdraw their unspent balance, also while the vault is paused.
 
 use parallax_types::{
     INSTANCE_TTL_EXTEND_TO, INSTANCE_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO,
@@ -136,6 +140,8 @@ pub enum VaultError {
     EntryRejected = 22,
     MathOverflow = 23,
     InvariantViolated = 24,
+    /// The owner's USDC spending limit for this contract is below the order amount.
+    AllowanceTooLow = 25,
 }
 
 /// Where and how a purchase is delivered. Signed by the owner; never chosen by an agent or keeper.
@@ -274,7 +280,6 @@ enum Key {
     Paused,
     OrderSeq,
     PlanSeq,
-    Balance(Address),
     OwnerDay(Address),
     Mandate(Address, Address),
     Pending(Address),
@@ -285,24 +290,6 @@ enum Key {
 // ---------------------------------------------------------------------------
 // Events
 // ---------------------------------------------------------------------------
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Deposited {
-    #[topic]
-    pub owner: Address,
-    pub amount: i128,
-    pub balance: i128,
-}
-
-#[contractevent]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Withdrawn {
-    #[topic]
-    pub owner: Address,
-    pub amount: i128,
-    pub balance: i128,
-}
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -449,11 +436,12 @@ impl ParallaxAgentVault {
         id
     }
 
-    fn balance_of(env: &Env, owner: &Address) -> i128 {
-        env.storage()
-            .persistent()
-            .get(&Key::Balance(owner.clone()))
-            .unwrap_or(0)
+    /// What the contract may pull from the owner's wallet now: the lower of the owner's
+    /// USDC spending limit for this contract and the wallet's USDC balance.
+    fn spendable_of(env: &Env, usdc: &Address, owner: &Address) -> i128 {
+        let t = token::Client::new(env, usdc);
+        let limit = t.allowance(owner, &env.current_contract_address());
+        limit.min(t.balance(owner))
     }
 
     fn entry_domain(env: &Env, cfg: &VaultConfig, domain: u32) -> Result<DomainCfg, VaultError> {
@@ -578,8 +566,12 @@ impl ParallaxAgentVault {
             return Err(VaultError::LaunchDailyLimit);
         }
 
-        let balance = Self::balance_of(env, owner);
-        if balance < amount {
+        let usdc = token::Client::new(env, &cfg.usdc);
+        let me = env.current_contract_address();
+        if usdc.allowance(owner, &me) < amount {
+            return Err(VaultError::AllowanceTooLow);
+        }
+        if usdc.balance(owner) < amount {
             return Err(VaultError::InsufficientBalance);
         }
 
@@ -624,12 +616,14 @@ impl ParallaxAgentVault {
             / max_price;
         let min_shares = caller_min_shares.max(floor_shares).max(1);
 
-        // Effects before the external call.
-        Self::put(env, &Key::Balance(owner.clone()), &(balance - spent));
+        // Effects before the external calls.
         Self::put(env, &day_key, &ds);
 
+        // Pull exactly this order's amount from the owner's wallet, within their limit.
+        let before = usdc.balance(&me);
+        usdc.transfer_from(&me, owner, &me, &amount);
+
         // Authorize exactly this order's inner steps, taken in the vault's name by the entry.
-        let me = env.current_contract_address();
         let approval_ledger = env.ledger().sequence() + APPROVAL_LEDGERS;
         let zero_caller = BytesN::from_array(env, &[0u8; 32]);
         let mut auths: Vec<InvokerContractAuthEntry> = vec![env];
@@ -695,8 +689,6 @@ impl ParallaxAgentVault {
             context: burn,
             sub_invocations: vec![env],
         }));
-        let usdc = token::Client::new(env, &cfg.usdc);
-        let before = usdc.balance(&me);
         // Applies to the very next call only, which must be the purchase.
         env.authorize_as_current_contract(auths);
         let transfer_id = match EntryClient::new(env, &cfg.entry).try_buy_stock_cross_chain_v2(
@@ -719,7 +711,12 @@ impl ParallaxAgentVault {
             Ok(Ok(id)) => id,
             _ => return Err(VaultError::EntryRejected),
         };
-        if before - usdc.balance(&me) != spent {
+        // Return the rounding remainder; the contract keeps nothing.
+        let remainder = amount - spent;
+        if remainder > 0 {
+            usdc.transfer(&me, owner, &remainder);
+        }
+        if usdc.balance(&me) != before {
             return Err(VaultError::InvariantViolated);
         }
 
@@ -849,60 +846,6 @@ impl ParallaxAgentVault {
         let mut cfg = Self::require_admin(&env);
         cfg.admin = new_admin;
         env.storage().instance().set(&Key::Config, &cfg);
-    }
-
-    // ----- owner: balance -----
-
-    pub fn deposit(env: Env, owner: Address, amount: i128) -> Result<i128, VaultError> {
-        owner.require_auth();
-        Self::bump_instance(&env);
-        if amount <= 0 {
-            return Err(VaultError::InvalidParams);
-        }
-        let cfg = Self::config(&env);
-        token::Client::new(&env, &cfg.usdc).transfer(
-            &owner,
-            env.current_contract_address(),
-            &amount,
-        );
-        let balance = Self::balance_of(&env, &owner)
-            .checked_add(amount)
-            .ok_or(VaultError::MathOverflow)?;
-        Self::put(&env, &Key::Balance(owner.clone()), &balance);
-        Deposited {
-            owner,
-            amount,
-            balance,
-        }
-        .publish(&env);
-        Ok(balance)
-    }
-
-    pub fn withdraw(env: Env, owner: Address, amount: i128) -> Result<i128, VaultError> {
-        owner.require_auth();
-        Self::bump_instance(&env);
-        let current = Self::balance_of(&env, &owner);
-        if amount <= 0 {
-            return Err(VaultError::InvalidParams);
-        }
-        if amount > current {
-            return Err(VaultError::InsufficientBalance);
-        }
-        let balance = current - amount;
-        Self::put(&env, &Key::Balance(owner.clone()), &balance);
-        let cfg = Self::config(&env);
-        token::Client::new(&env, &cfg.usdc).transfer(
-            &env.current_contract_address(),
-            &owner,
-            &amount,
-        );
-        Withdrawn {
-            owner,
-            amount,
-            balance,
-        }
-        .publish(&env);
-        Ok(balance)
     }
 
     // ----- owner: agent mandates -----
@@ -1260,8 +1203,11 @@ impl ParallaxAgentVault {
 
     // ----- reads -----
 
-    pub fn balance(env: Env, owner: Address) -> i128 {
-        Self::balance_of(&env, &owner)
+    /// USDC the contract may spend for this owner now: the lower of their spending limit
+    /// for this contract and their wallet balance.
+    pub fn spendable(env: Env, owner: Address) -> i128 {
+        let cfg = Self::config(&env);
+        Self::spendable_of(&env, &cfg.usdc, &owner)
     }
 
     pub fn get_mandate(env: Env, owner: Address, agent: Address) -> Option<Mandate> {

@@ -118,11 +118,17 @@ fn terms(env: &Env) -> MandateTerms {
     }
 }
 
+/// The owner keeps the USDC in their own wallet and gives the vault a spending limit.
 fn funded_owner(s: &Setup, amount: i128) -> Address {
     let owner = Address::generate(&s.env);
     s.usdc_admin.mint(&owner, &amount);
-    s.vault.deposit(&owner, &amount);
+    allow(s, &owner, amount);
     owner
+}
+
+fn allow(s: &Setup, owner: &Address, limit: i128) {
+    let expires = s.env.ledger().sequence() + 100_000;
+    s.usdc.approve(owner, &s.vault_id, &limit, &expires);
 }
 
 /// Fees for a 10 USDC order: 0.30 USDC total, of which 0.25 goes to Parallax and 0.05 to Circle
@@ -161,21 +167,26 @@ fn agent_buy_goes_through_the_live_purchase_contract_with_only_the_agents_signat
     // Price guard: at most 200 USDC per share.
     assert_eq!(r.min_shares_wad, TEN_NET_BURNED * WAD / NVDA_MAX_PRICE);
     assert_eq!(s.messenger.nonce(), 1);
-    assert_eq!(s.vault.balance(&owner), 90 * USDC);
-    // The vault holds exactly the owners' balances: nothing left behind.
-    assert_eq!(s.usdc.balance(&s.vault_id), 90 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 90 * USDC);
+    // The USDC stays in the owner's wallet; the vault keeps nothing.
+    assert_eq!(s.usdc.balance(&owner), 90 * USDC);
+    assert_eq!(s.usdc.balance(&s.vault_id), 0);
     assert_eq!(s.usdc.allowance(&s.vault_id, &s.messenger.address), 0);
 }
 
 #[test]
-fn owner_signs_deposits_mandates_and_withdrawals() {
+fn owner_signs_mandates_and_controls_the_spending_limit() {
     let s = setup();
     let owner = Address::generate(&s.env);
     let agent = Address::generate(&s.env);
     s.usdc_admin.mint(&owner, &(50 * USDC));
 
-    s.vault.deposit(&owner, &(50 * USDC));
+    // No limit, nothing to spend; the USDC never leaves the owner's wallet.
+    assert_eq!(s.vault.spendable(&owner), 0);
+    allow(&s, &owner, 50 * USDC);
     assert_eq!(s.env.auths()[0].0, owner);
+    assert_eq!(s.vault.spendable(&owner), 50 * USDC);
+
     s.vault.grant_mandate(&owner, &agent, &terms(&s.env));
     let (who, call) = &s.env.auths()[0];
     assert_eq!(who, &owner);
@@ -184,10 +195,22 @@ fn owner_signs_deposits_mandates_and_withdrawals() {
     };
     assert_eq!(contract, &s.vault_id);
     assert_eq!(name, &Symbol::new(&s.env, "grant_mandate"));
-    s.vault.withdraw(&owner, &(20 * USDC));
-    assert_eq!(s.env.auths()[0].0, owner);
-    assert_eq!(s.usdc.balance(&owner), 20 * USDC);
-    assert_eq!(s.vault.balance(&owner), 30 * USDC);
+
+    // Lowering the limit takes effect at once, with no call to the vault.
+    allow(&s, &owner, 0);
+    assert_eq!(s.vault.spendable(&owner), 0);
+    assert_eq!(
+        s.vault.try_execute_agent_buy(
+            &owner,
+            &agent,
+            &symbol_short!("NVDA"),
+            &(5 * USDC),
+            &0,
+            &FWD
+        ),
+        Err(Ok(VaultError::AllowanceTooLow))
+    );
+    assert_eq!(s.usdc.balance(&owner), 50 * USDC);
     s.vault.revoke_mandate(&owner, &agent);
     assert_eq!(s.env.auths()[0].0, owner);
 }
@@ -337,14 +360,14 @@ fn large_orders_wait_for_the_owner() {
         panic!("expected a pending order");
     };
     // Nothing spent yet.
-    assert_eq!(s.vault.balance(&owner), 100 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 100 * USDC);
     assert_eq!(s.messenger.nonce(), 0);
     assert_eq!(s.vault.pending(&owner).len(), 1);
 
     let r = s.vault.approve_pending(&owner, &id, &FWD);
     assert_eq!(s.env.auths()[0].0, owner);
     assert_eq!(r.order_id, id);
-    assert_eq!(s.vault.balance(&owner), 82 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 82 * USDC);
     assert_eq!(s.vault.pending(&owner).len(), 0);
     assert_eq!(
         s.vault.try_approve_pending(&owner, &id, &FWD),
@@ -361,7 +384,7 @@ fn large_orders_wait_for_the_owner() {
     s.vault.reject_pending(&owner, &id2);
     assert_eq!(s.env.auths()[0].0, owner);
     assert_eq!(s.vault.pending(&owner).len(), 0);
-    assert_eq!(s.vault.balance(&owner), 82 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 82 * USDC);
 
     // Approval still respects the daily cap (18 used; 16 more would pass 30).
     let OrderOutcome::Pending(id3) =
@@ -407,7 +430,7 @@ fn pending_orders_expire_and_stop_with_a_revoked_agent() {
         s.vault.try_approve_pending(&owner, &id2, &FWD),
         Err(Ok(VaultError::MandateInactive))
     );
-    assert_eq!(s.vault.balance(&owner), 100 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 100 * USDC);
 }
 
 #[test]
@@ -426,14 +449,24 @@ fn owners_balances_are_separate() {
             &0,
             &FWD
         ),
-        Err(Ok(VaultError::InsufficientBalance))
+        Err(Ok(VaultError::AllowanceTooLow))
     );
+    // A limit above the wallet balance does not let the vault spend money that is not there.
+    allow(&s, &poor, 100 * USDC);
+    assert_eq!(s.vault.spendable(&poor), 5 * USDC);
     assert_eq!(
-        s.vault.try_withdraw(&poor, &(6 * USDC)),
+        s.vault.try_execute_agent_buy(
+            &poor,
+            &agent,
+            &symbol_short!("NVDA"),
+            &(10 * USDC),
+            &0,
+            &FWD
+        ),
         Err(Ok(VaultError::InsufficientBalance))
     );
-    assert_eq!(s.vault.balance(&rich), 100 * USDC);
-    assert_eq!(s.usdc.balance(&s.vault_id), 105 * USDC);
+    assert_eq!(s.vault.spendable(&rich), 100 * USDC);
+    assert_eq!(s.usdc.balance(&s.vault_id), 0);
 }
 
 #[test]
@@ -467,7 +500,7 @@ fn launch_limits_and_pause_bound_every_owner() {
         Err(Ok(VaultError::LaunchDailyLimit))
     );
 
-    // Pause stops orders; withdrawals still work.
+    // Pause stops orders; the owner's USDC was never in the vault.
     s.env.ledger().with_mut(|l| l.timestamp = T0 + 86_400);
     s.vault.set_paused(&true);
     assert_eq!(s.env.auths()[0].0, s.admin);
@@ -476,8 +509,7 @@ fn launch_limits_and_pause_bound_every_owner() {
             .try_execute_agent_buy(&owner, &agent, &nvda, &(5 * USDC), &0, &FWD),
         Err(Ok(VaultError::Paused))
     );
-    s.vault.withdraw(&owner, &(500 * USDC));
-    assert_eq!(s.vault.balance(&owner), 0);
+    assert_eq!(s.usdc.balance(&s.vault_id), 0);
 
     assert_eq!(
         s.vault.try_set_launch_limits(&(10 * USDC), &(5 * USDC)),
@@ -586,7 +618,7 @@ fn each_order_passes_circles_current_fee_within_the_owners_ceiling() {
             .try_execute_agent_buy(&owner, &agent, &nvda, &(10 * USDC), &0, &5_000_001),
         Err(Ok(VaultError::FeeAboveLimit))
     );
-    assert_eq!(s.vault.balance(&owner), 100 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 100 * USDC);
 
     // A 0.05 fee leaves Parallax its 0.25; a 0.40 fee covers the whole 0.30 minimum,
     // so the entry keeps nothing. The fee used is the one passed with the order.
@@ -596,8 +628,8 @@ fn each_order_passes_circles_current_fee_within_the_owners_ceiling() {
     s.vault
         .execute_agent_buy(&owner, &agent, &nvda, &(10 * USDC), &0, &4_000_000);
     assert_eq!(s.usdc.balance(&entry), 2_500_000);
-    assert_eq!(s.vault.balance(&owner), 80 * USDC);
-    assert_eq!(s.usdc.balance(&s.vault_id), 80 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 80 * USDC);
+    assert_eq!(s.usdc.balance(&s.vault_id), 0);
 
     // Plans use the same ceiling; whoever runs one cannot pass a higher fee.
     let id = s.vault.create_plan(&owner, &weekly(&s.env));
@@ -647,7 +679,7 @@ fn fee_above_the_owners_limit_is_refused() {
         ),
         Err(Ok(VaultError::FeeAboveLimit))
     );
-    assert_eq!(s.vault.balance(&owner), 50 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 50 * USDC);
 }
 
 fn weekly(env: &Env) -> PlanTerms {
@@ -681,7 +713,7 @@ fn auto_invest_plan_runs_once_per_interval_with_no_signature() {
     assert_eq!(r.source, OrderSource::Plan(id));
     assert_eq!(r.spent_usdc, 10 * USDC);
     assert_eq!(r.min_shares_wad, TEN_NET_BURNED * WAD / NVDA_MAX_PRICE);
-    assert_eq!(s.vault.balance(&owner), 90 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 90 * USDC);
     assert_eq!(
         s.vault.try_run_plan(&owner, &id, &FWD),
         Err(Ok(VaultError::PlanNotDue))
@@ -700,8 +732,8 @@ fn auto_invest_plan_runs_once_per_interval_with_no_signature() {
         s.vault.get_plan(&owner, &id).unwrap().next_run_at,
         T0 + 3_600 + 28 * 86_400
     );
-    assert_eq!(s.vault.balance(&owner), 80 * USDC);
-    assert_eq!(s.usdc.balance(&s.vault_id), 80 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 80 * USDC);
+    assert_eq!(s.usdc.balance(&s.vault_id), 0);
 }
 
 #[test]
@@ -745,7 +777,7 @@ fn plans_pause_cancel_and_end() {
 }
 
 #[test]
-fn a_plan_cannot_spend_past_the_owners_balance() {
+fn a_plan_cannot_spend_past_the_owners_limit() {
     let s = setup();
     let owner = funded_owner(&s, 15 * USDC);
     let id = s.vault.create_plan(&owner, &weekly(&s.env));
@@ -756,7 +788,26 @@ fn a_plan_cannot_spend_past_the_owners_balance() {
         .with_mut(|l| l.timestamp = T0 + 3_600 + 7 * 86_400);
     assert_eq!(
         s.vault.try_run_plan(&owner, &id, &FWD),
-        Err(Ok(VaultError::InsufficientBalance))
+        Err(Ok(VaultError::AllowanceTooLow))
     );
-    assert_eq!(s.vault.balance(&owner), 5 * USDC);
+    assert_eq!(s.vault.spendable(&owner), 5 * USDC);
+}
+
+#[test]
+fn rounding_remainder_goes_back_to_the_owner() {
+    let s = setup();
+    let owner = funded_owner(&s, 100 * USDC);
+    let agent = Address::generate(&s.env);
+    s.vault.grant_mandate(&owner, &agent, &terms(&s.env));
+    // Not a multiple of 10 stroops: Circle burns whole 6-decimal units only.
+    let amount = 10 * USDC + 7;
+    let OrderOutcome::Executed(r) =
+        s.vault
+            .execute_agent_buy(&owner, &agent, &symbol_short!("NVDA"), &amount, &0, &FWD)
+    else {
+        panic!("expected an executed order");
+    };
+    assert!(r.spent_usdc < amount);
+    assert_eq!(s.usdc.balance(&owner), 100 * USDC - r.spent_usdc);
+    assert_eq!(s.usdc.balance(&s.vault_id), 0);
 }

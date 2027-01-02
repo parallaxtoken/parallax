@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 720" width="100%" height="auto" fill="none" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+  <title>How Parallax Agent works</title>
+  <defs>
+    <linearGradient id="card" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E1A14"/>
+      <stop offset="1" stop-color="#14110E"/>
+    </linearGradient>
+    <linearGradient id="vault" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#221A33"/>
+      <stop offset="1" stop-color="#15111F"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#00D2FF"/>
+    </marker>
+    <marker id="arrowG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#00B07A"/>
+    </marker>
+    <marker id="arrowA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#F5B83D"/>
+    </marker>
+  </defs>
+
+  <rect width="1120" height="720" rx="16" fill="#0C0A08"/>
+  <rect x="0.5" y="0.5" width="1119" height="719" rx="16" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+  <!-- Title -->
+  <text x="40" y="48" font-size="22" font-weight="700" fill="#FFFFFF">How Parallax Agent works</text>
+  <text x="40" y="72" font-size="13" fill="#A8A095">The owner sets the rules once. The agent or a schedule buys inside them. The contract refuses anything else.</text>
+
+  <!-- Column labels -->
+  <text x="40" y="112" font-size="11" font-weight="700" fill="#7D00FF" letter-spacing="1.5">WHO ASKS</text>
+  <text x="400" y="112" font-size="11" font-weight="700" fill="#7D00FF" letter-spacing="1.5">ON STELLAR (SOROBAN)</text>
+  <text x="820" y="112" font-size="11" font-weight="700" fill="#7D00FF" letter-spacing="1.5">DELIVERY</text>
+
+  <!-- Owner -->
+  <g transform="translate(40,126)">
+    <rect width="270" height="150" rx="12" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <text x="20" y="32" font-size="17" font-weight="700" fill="#FFFFFF">Owner</text>
+    <text x="20" y="52" font-size="12" fill="#A8A095">Own Stellar wallet (G…), Freighter</text>
+    <text x="20" y="80" font-size="13" fill="#E8E2D8">• Keeps USDC in own wallet; sets a limit</text>
+    <text x="20" y="100" font-size="13" fill="#E8E2D8">• Sets each agent's rules</text>
+    <text x="20" y="120" font-size="13" fill="#E8E2D8">• Approves or rejects large orders</text>
+    <text x="20" y="140" font-size="13" fill="#E8E2D8">• Revokes an agent instantly</text>
+  </g>
+
+  <!-- Agent -->
+  <g transform="translate(40,306)">
+    <rect width="270" height="162" rx="12" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <text x="20" y="32" font-size="17" font-weight="700" fill="#FFFFFF">AI agent</text>
+    <text x="20" y="52" font-size="12" fill="#A8A095">Its own key; cannot touch other funds</text>
+    <text x="20" y="80" font-size="13" fill="#E8E2D8">MCP tools:</text>
+    <text x="20" y="98" font-size="11.5" font-family="ui-monospace, monospace" fill="#00D2FF">get_mandate · list_agent_orders</text>
+    <text x="20" y="114" font-size="11.5" font-family="ui-monospace, monospace" fill="#00D2FF">simulate_agent_order</text>
+    <text x="20" y="130" font-size="11.5" font-family="ui-monospace, monospace" fill="#00D2FF">build_agent_order</text>
+    <text x="20" y="152" font-size="12" fill="#A8A095">Builds the order; signs with its own key</text>
+  </g>
+
+  <!-- Keeper -->
+  <g transform="translate(40,492)">
+    <rect width="270" height="104" rx="12" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <text x="20" y="32" font-size="17" font-weight="700" fill="#FFFFFF">Auto-invest plan</text>
+    <text x="20" y="52" font-size="12" fill="#A8A095">Anyone may trigger it when due (keeper)</text>
+    <text x="20" y="78" font-size="13" fill="#E8E2D8">Stock, amount, price limit and wallet</text>
+    <text x="20" y="96" font-size="13" fill="#E8E2D8">come from the plan, not the caller</text>
+  </g>
+
+  <!-- Vault -->
+  <g transform="translate(400,126)">
+    <rect width="340" height="470" rx="14" fill="url(#vault)" stroke="#7D00FF" stroke-opacity="0.7" stroke-width="2"/>
+    <text x="22" y="34" font-size="18" font-weight="700" fill="#FFFFFF">Agent Vault</text>
+    <text x="22" y="54" font-size="12" font-family="ui-monospace, monospace" fill="#B98CFF">ParallaxAgentVault</text>
+    <text x="22" y="72" font-size="12" fill="#A8A095">Holds no USDC: pulls each order from the G wallet</text>
+
+    <text x="22" y="104" font-size="12" font-weight="700" fill="#F5B83D" letter-spacing="1">CHECKS EVERY ORDER</text>
+    <text x="22" y="126" font-size="13" fill="#E8E2D8">• Largest order, daily cap, orders per day</text>
+    <text x="22" y="146" font-size="13" fill="#E8E2D8">• Allowed stocks, highest price per share</text>
+    <text x="22" y="166" font-size="13" fill="#E8E2D8">• Highest total fee and forwarding fee</text>
+    <text x="22" y="186" font-size="13" fill="#E8E2D8">• Delivery wallet locked by the owner</text>
+    <text x="22" y="206" font-size="13" fill="#E8E2D8">• Owner's USDC limit, expiry, revoke, pause</text>
+
+    <text x="22" y="244" font-size="12" font-weight="700" fill="#F5B83D" letter-spacing="1">THEN ONE OF THREE</text>
+    <rect x="22" y="258" width="296" height="40" rx="8" fill="#00B07A" fill-opacity="0.14" stroke="#00B07A" stroke-opacity="0.6"/>
+    <text x="36" y="283" font-size="13" fill="#FFFFFF"><tspan font-weight="700">Within the rules</tspan> → buys now</text>
+    <rect x="22" y="306" width="296" height="40" rx="8" fill="#F5B83D" fill-opacity="0.12" stroke="#F5B83D" stroke-opacity="0.6"/>
+    <text x="36" y="331" font-size="13" fill="#FFFFFF"><tspan font-weight="700">Above the approval amount</tspan> → waits</text>
+    <rect x="22" y="354" width="296" height="40" rx="8" fill="#FF5C5C" fill-opacity="0.12" stroke="#FF5C5C" stroke-opacity="0.6"/>
+    <text x="36" y="379" font-size="13" fill="#FFFFFF"><tspan font-weight="700">Breaks a rule</tspan> → refused, nothing moves</text>
+
+    <text x="22" y="422" font-size="12" fill="#A8A095">Buys through the live purchase contract,</text>
+    <text x="22" y="440" font-size="12" fill="#A8A095">authorising only that order's exact amounts.</text>
+    <text x="22" y="458" font-size="12" fill="#A8A095">Every step publishes an event (receipts).</text>
+  </g>
+
+  <!-- Entry -->
+  <g transform="translate(820,126)">
+    <rect width="260" height="110" rx="12" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <text x="20" y="32" font-size="16" font-weight="700" fill="#FFFFFF">Purchase contract</text>
+    <text x="20" y="52" font-size="12" font-family="ui-monospace, monospace" fill="#A8A095">ParallaxCctpEntry</text>
+    <text x="20" y="78" font-size="13" fill="#E8E2D8">Same live function every</text>
+    <text x="20" y="96" font-size="13" fill="#E8E2D8">buyer uses; takes the fee</text>
+  </g>
+
+  <!-- Circle -->
+  <g transform="translate(820,306)">
+    <rect width="260" height="110" rx="12" fill="url(#card)" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5"/>
+    <text x="20" y="32" font-size="16" font-weight="700" fill="#FFFFFF">Circle CCTP V2</text>
+    <text x="20" y="56" font-size="13" fill="#E8E2D8">Burns USDC on Stellar, mints</text>
+    <text x="20" y="74" font-size="13" fill="#E8E2D8">it on the stock's network at</text>
+    <text x="20" y="92" font-size="13" fill="#E8E2D8">Circle's live forwarding fee</text>
+  </g>
+
+  <!-- Destination -->
+  <g transform="translate(820,486)">
+    <rect width="260" height="110" rx="12" fill="url(#card)" stroke="#00B07A" stroke-opacity="0.6" stroke-width="1.5"/>
+    <text x="20" y="32" font-size="16" font-weight="700" fill="#FFFFFF">Stock in owner's wallet</text>
+    <text x="20" y="56" font-size="13" fill="#E8E2D8">Base, Solana, Robinhood</text>
+    <text x="20" y="74" font-size="13" fill="#E8E2D8">or BNB Chain</text>
+    <text x="20" y="96" font-size="12" fill="#A8A095">Swapped by the Parallax settler</text>
+  </g>
+
+  <!-- Arrows: askers -> vault -->
+  <path d="M310 190 H396" stroke="#00D2FF" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="318" y="182" font-size="12" font-weight="700" fill="#00D2FF">1 rules</text>
+  <path d="M310 380 H396" stroke="#00D2FF" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="318" y="372" font-size="12" font-weight="700" fill="#00D2FF">2 order</text>
+  <path d="M310 546 H396" stroke="#00D2FF" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="318" y="538" font-size="12" font-weight="700" fill="#00D2FF">2 run</text>
+
+  <!-- Pending loop back to owner -->
+  <path d="M400 452 H376 V252 H314" stroke="#F5B83D" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrowA)"/>
+  <text x="318" y="244" font-size="11" font-weight="700" fill="#F5B83D">approve</text>
+
+  <!-- Vault -> entry -> circle -> destination -->
+  <path d="M740 180 H816" stroke="#00D2FF" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="748" y="172" font-size="12" font-weight="700" fill="#00D2FF">3 buy</text>
+  <path d="M950 236 V302" stroke="#00D2FF" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="958" y="274" font-size="12" font-weight="700" fill="#00D2FF">4 burn</text>
+  <path d="M950 416 V482" stroke="#00B07A" stroke-width="2" marker-end="url(#arrowG)"/>
+  <text x="958" y="454" font-size="12" font-weight="700" fill="#00B07A">5 mint + swap</text>
+
+  <!-- Footer -->
+  <g transform="translate(40,626)">
+    <rect width="1040" height="64" rx="12" fill="#FFFFFF" fill-opacity="0.03" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <text x="20" y="27" font-size="13" fill="#E8E2D8"><tspan font-weight="700" fill="#FFFFFF">Your money stays yours:</tspan> USDC stays in the owner's own G wallet until an order spends it, within a limit they can set to zero.</text>
+    <text x="20" y="48" font-size="12" fill="#A8A095">Live on Stellar Testnet with Circle's real Testnet bridge to Base Sepolia. Not on Mainnet yet. Stock delivery passes through a Parallax settler wallet (SECURITY.md).</text>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 {
   "generators": {
-    "address": 7,
+    "address": 8,
     "nonce": 0,
     "mux_id": 0
   },
@@ -72,7 +72,35 @@
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                 },
                 {
-                  "i128": "150000000"
+                  "i128": "1000000000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
+              "function_name": "approve",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                },
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+                },
+                {
+                  "i128": "1000000000"
+                },
+                {
+                  "u32": 101000
                 }
               ]
             }
@@ -88,94 +116,71 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-              "function_name": "deposit",
+              "function_name": "grant_mandate",
               "args": [
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
                 },
                 {
-                  "i128": "150000000"
-                }
-              ]
-            }
-          },
-          "sub_invocations": [
-            {
-              "function": {
-                "contract_fn": {
-                  "contract_address": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
-                  "function_name": "transfer",
-                  "args": [
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
-                    },
-                    {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
-                    },
-                    {
-                      "i128": "150000000"
-                    }
-                  ]
-                }
-              },
-              "sub_invocations": []
-            }
-          ]
-        }
-      ]
-    ],
-    [
-      [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-              "function_name": "create_plan",
-              "args": [
-                {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                 },
                 {
                   "map": [
                     {
                       "key": {
-                        "symbol": "amount_usdc"
+                        "symbol": "approval_above_usdc"
                       },
                       "val": {
-                        "i128": "100000000"
+                        "i128": "150000000"
                       }
                     },
                     {
                       "key": {
-                        "symbol": "end_at"
+                        "symbol": "daily_cap_usdc"
                       },
                       "val": {
-                        "u64": "1805184000"
+                        "i128": "300000000"
                       }
                     },
                     {
                       "key": {
-                        "symbol": "first_run_at"
+                        "symbol": "expires_at"
                       },
                       "val": {
-                        "u64": "1800003600"
+                        "u64": "1802592000"
                       }
                     },
                     {
                       "key": {
-                        "symbol": "interval_secs"
+                        "symbol": "max_order_usdc"
                       },
                       "val": {
-                        "u64": "604800"
+                        "i128": "200000000"
                       }
                     },
                     {
                       "key": {
-                        "symbol": "max_price_usdc"
+                        "symbol": "max_orders_per_day"
                       },
                       "val": {
-                        "i128": "2000000000"
+                        "u32": 3
+                      }
+                    },
+                    {
+                      "key": {
+                        "symbol": "price_limits"
+                      },
+                      "val": {
+                        "map": [
+                          {
+                            "key": {
+                              "symbol": "NVDA"
+                            },
+                            "val": {
+                              "i128": "2000000000"
+                            }
+                          }
+                        ]
                       }
                     },
                     {
@@ -242,14 +247,6 @@
                           }
                         ]
                       }
-                    },
-                    {
-                      "key": {
-                        "symbol": "ticker"
-                      },
-                      "val": {
-                        "symbol": "NVDA"
-                      }
                     }
                   ]
                 }
@@ -260,14 +257,47 @@
         }
       ]
     ],
-    [],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
+              "function_name": "execute_agent_buy",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                },
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
+                },
+                {
+                  "symbol": "NVDA"
+                },
+                {
+                  "i128": "100000007"
+                },
+                {
+                  "i128": "0"
+                },
+                {
+                  "i128": "500000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
     [],
     []
   ],
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 1000,
-    "timestamp": 1800608400,
+    "timestamp": 1800000000,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -628,37 +658,13 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Balance"
+                    "symbol": "Mandate"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "i128": "50000000"
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 201000
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "OwnerDay"
                   },
                   {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5"
                   }
                 ]
               },
@@ -675,54 +681,15 @@
                   },
                   {
                     "key": {
-                      "symbol": "spent"
+                      "symbol": "orders_today"
                     },
                     "val": {
-                      "i128": "100000000"
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 201000
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "Plan"
-                  },
-                  {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
-                  },
-                  {
-                    "u64": "1"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "next_run_at"
-                    },
-                    "val": {
-                      "u64": "1800608400"
+                      "u32": 1
                     }
                   },
                   {
                     "key": {
-                      "symbol": "paused"
+                      "symbol": "revoked"
                     },
                     "val": {
                       "bool": false
@@ -730,10 +697,10 @@
                   },
                   {
                     "key": {
-                      "symbol": "plan_id"
+                      "symbol": "spent_today_usdc"
                     },
                     "val": {
-                      "u64": "1"
+                      "i128": "100000007"
                     }
                   },
                   {
@@ -744,42 +711,59 @@
                       "map": [
                         {
                           "key": {
-                            "symbol": "amount_usdc"
+                            "symbol": "approval_above_usdc"
                           },
                           "val": {
-                            "i128": "100000000"
+                            "i128": "150000000"
                           }
                         },
                         {
                           "key": {
-                            "symbol": "end_at"
+                            "symbol": "daily_cap_usdc"
                           },
                           "val": {
-                            "u64": "1805184000"
+                            "i128": "300000000"
                           }
                         },
                         {
                           "key": {
-                            "symbol": "first_run_at"
+                            "symbol": "expires_at"
                           },
                           "val": {
-                            "u64": "1800003600"
+                            "u64": "1802592000"
                           }
                         },
                         {
                           "key": {
-                            "symbol": "interval_secs"
+                            "symbol": "max_order_usdc"
                           },
                           "val": {
-                            "u64": "604800"
+                            "i128": "200000000"
                           }
                         },
                         {
                           "key": {
-                            "symbol": "max_price_usdc"
+                            "symbol": "max_orders_per_day"
                           },
                           "val": {
-                            "i128": "2000000000"
+                            "u32": 3
+                          }
+                        },
+                        {
+                          "key": {
+                            "symbol": "price_limits"
+                          },
+                          "val": {
+                            "map": [
+                              {
+                                "key": {
+                                  "symbol": "NVDA"
+                                },
+                                "val": {
+                                  "i128": "2000000000"
+                                }
+                              }
+                            ]
                           }
                         },
                         {
@@ -846,14 +830,6 @@
                               }
                             ]
                           }
-                        },
-                        {
-                          "key": {
-                            "symbol": "ticker"
-                          },
-                          "val": {
-                            "symbol": "NVDA"
-                          }
                         }
                       ]
                     }
@@ -876,7 +852,7 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "PlanIds"
+                    "symbol": "OwnerDay"
                   },
                   {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
@@ -885,9 +861,22 @@
               },
               "durability": "persistent",
               "val": {
-                "vec": [
+                "map": [
                   {
-                    "u64": "1"
+                    "key": {
+                      "symbol": "day"
+                    },
+                    "val": {
+                      "u64": "20833"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "spent"
+                    },
+                    "val": {
+                      "i128": "100000007"
+                    }
                   }
                 ]
               }
@@ -997,18 +986,6 @@
                       "val": {
                         "u64": "1"
                       }
-                    },
-                    {
-                      "key": {
-                        "vec": [
-                          {
-                            "symbol": "PlanSeq"
-                          }
-                        ]
-                      },
-                      "val": {
-                        "u64": "1"
-                      }
                     }
                   ]
                 }
@@ -1049,6 +1026,26 @@
               "key": {
                 "ledger_key_nonce": {
                   "nonce": "4837995959683129791"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6312999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARQG5",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "4270020994084947596"
                 }
               },
               "durability": "temporary",
@@ -1130,6 +1127,67 @@
               "key": {
                 "vec": [
                   {
+                    "symbol": "Allowance"
+                  },
+                  {
+                    "map": [
+                      {
+                        "key": {
+                          "symbol": "from"
+                        },
+                        "val": {
+                          "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOLZM"
+                        }
+                      },
+                      {
+                        "key": {
+                          "symbol": "spender"
+                        },
+                        "val": {
+                          "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              "durability": "temporary",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "amount"
+                    },
+                    "val": {
+                      "i128": "899999993"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "live_until_ledger"
+                    },
+                    "val": {
+                      "u32": 101000
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 101000
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CBEPDNVYXQGWB5YUBXKJWYJA7OXTZW5LFLNO5JRRGE6Z6C5OSUZPCCEL",
+              "key": {
+                "vec": [
+                  {
                     "symbol": "Balance"
                   },
                   {
@@ -1197,7 +1255,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "50000000"
+                      "i128": "0"
                     }
                   },
                   {
@@ -1249,7 +1307,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "0"
+                      "i128": "900000000"
                     }
                   },
                   {

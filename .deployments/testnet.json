@@ -74,11 +74,12 @@
     },
     "nativeXlmSac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
     "parallaxAgentVault": {
-      "contractId": "CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO",
-      "wasmHash": "baad0b8be100241b34d639a61d37c21ed7f27db48977e908af908574eab0d5a0",
+      "contractId": "CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK",
+      "wasmHash": "c162114867d7aed40359afa8fe51766292e3ba4eca70215033580fd65dc790db",
       "protocol": 30,
-      "deployTx": "a34dd7a24d6d23bf9009f931da7bd33fede9264f0cc5876aaa54463968162744",
+      "deployTx": "3b209ccb805d0f6df8d4854720dee7f4f07f2416f3348b1543284b7a871bd40d",
       "deployedAt": "2027-01-02",
+      "funds": "owner wallet + USDC spending limit (approve); holds no USDC between transactions",
       "entry": "CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA",
       "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
       "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
@@ -101,6 +102,21 @@
         "maxDailyPerOwnerUsdc": "5000000000"
       },
       "retired": "2027-01-02: fixed forward fee; replaced by parallaxAgentVault"
+    },
+    "parallaxAgentVaultV1": {
+      "contractId": "CAWFKYSMOXER5IURQH5KG25Q5CIPUVMMUH5GLRON3MJPR5JPY3U7WBSO",
+      "wasmHash": "baad0b8be100241b34d639a61d37c21ed7f27db48977e908af908574eab0d5a0",
+      "protocol": 30,
+      "deployTx": "a34dd7a24d6d23bf9009f931da7bd33fede9264f0cc5876aaa54463968162744",
+      "deployedAt": "2027-01-02",
+      "entry": "CC5JH55BDAF3ZOMUPXQE5I6ENN6DAQGGRB2MIVFGOWUBN537VRCRBGIA",
+      "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+      "launchLimits": {
+        "maxOrderUsdc": "1000000000",
+        "maxDailyPerOwnerUsdc": "5000000000"
+      },
+      "retired": "2027-01-02: deposit model; replaced by parallaxAgentVault (owner USDC stays in the owner wallet)"
     }
   },
   "wrappers": [

@@ -5,4 +5,5 @@
 export * from './parallax_book.js';
 export * from './wrapper_registry.js';
 export * from './cctp_entry.js';
+export * from './agent_vault.js';
 export * from './serializers.js';

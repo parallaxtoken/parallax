@@ -5,6 +5,8 @@ import {
   STELLAR_MAINNET_CCTP,
   STELLAR_TESTNET,
 } from '@parallax/registry';
+import { AGENT_VAULT_TOOLS, AGENT_VAULT_TOOL_NAMES, runAgentVaultTool } from '@/lib/agent-vault-mcp';
+import { AGENT_VAULT_TESTNET } from '@parallaxtoken/stellar-sdk';
 
 export const dynamic = 'force-dynamic';
 
@@ -97,6 +99,7 @@ const TOOLS = [
       required: ['txHash'],
     },
   },
+  ...AGENT_VAULT_TOOLS,
 ] as const;
 
 interface JsonRpcRequest {
@@ -116,6 +119,9 @@ function getBaseOrigin(req: Request): string {
 }
 
 async function runTool(origin: string, name: string, args: Record<string, unknown>) {
+  if (AGENT_VAULT_TOOL_NAMES.has(name)) {
+    return runAgentVaultTool(name, args);
+  }
   if (name === 'list_markets') {
     return {
       protocol: 'Parallax Protocol (Stellar Protocol 30 "Bell")',
@@ -132,6 +138,7 @@ async function runTool(origin: string, name: string, args: Record<string, unknow
         baseMainnetCctpReceiver: '0x341C73CbD8703F57394c62882F490265392d55eF',
         testnetP30Oracle: STELLAR_TESTNET.parallaxP30OracleContractId,
         testnetP30DepositRouter: STELLAR_TESTNET.parallaxDepositRouterContractId,
+        testnetAgentVault: AGENT_VAULT_TESTNET,
         testnetP30AgentPolicy: STELLAR_TESTNET.parallaxAgentPolicyContractId,
         testnetP30Router: STELLAR_TESTNET.parallaxRouterContractId,
       },
@@ -210,10 +217,10 @@ async function handleRpc(origin: string, msg: JsonRpcRequest) {
         capabilities: { tools: {} },
         serverInfo: {
           name: 'parallax-protocol-mcp',
-          version: '0.3.0',
+          version: '0.4.0',
         },
         instructions:
-          'Stateless, read-only Parallax Protocol MCP server for Stellar Mainnet <-> Base/Solana tokenized US stock quoting, reverse off-ramping, multi-oracle verification, and agent batch planning. Holds zero keys.',
+          'Stateless, read-only Parallax Protocol MCP server: tokenized US stock quotes (buy and sell), multi-oracle price checks, transfer tracking, and the Parallax Agent (Stellar Testnet): read an owner\'s rules, dry-run an order, and build an unsigned order for the agent to sign. Holds no keys and never signs.',
       },
     };
   }
@@ -261,8 +268,8 @@ async function handleRpc(origin: string, msg: JsonRpcRequest) {
 
 /**
  * Stateless Streamable HTTP MCP Server for AI Agents (`POST /mcp`).
- * Inspired by Xebra's zero-auth public MCP pattern: read-only quotes, oracle guard checks,
- * batch planning, and transfer tracking. Never holds keys or signs transactions.
+ * Read-only quotes, oracle guard checks, transfer tracking and Parallax Agent tools
+ * (rules, dry runs, unsigned orders). Never holds keys or signs transactions.
  */
 export async function POST(request: Request): Promise<Response> {
   const declared = Number(request.headers.get('content-length') ?? '0');

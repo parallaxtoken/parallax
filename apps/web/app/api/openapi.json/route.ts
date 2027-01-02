@@ -80,7 +80,8 @@ export async function GET() {
       },
       '/mcp': {
         post: {
-          summary: 'Stateless Streamable HTTP MCP Server for AI Agents (JSON-RPC 2.0)',
+          summary:
+            'Stateless Streamable HTTP MCP Server for AI Agents (JSON-RPC 2.0). Includes the Parallax Agent tools get_mandate, list_agent_orders, simulate_agent_order and build_agent_order (Stellar Testnet, unsigned only).',
           responses: { '200': { description: 'MCP JSON-RPC 2.0 response' } },
         },
       },
