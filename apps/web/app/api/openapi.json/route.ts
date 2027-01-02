@@ -10,7 +10,7 @@ export async function GET() {
       title: 'Parallax Protocol API',
       version: '0.4.0',
       description:
-        'Non-custodial tokenized US stock & USDC stablecoin execution, 1-click atomic Base <-> Stellar Circle CCTP V2 bridging via CctpForwarder, 3-source Multi-Oracle Median Guard, and multi-account AI agent batch planning on Stellar Protocol 30.',
+        'Tokenized US stock & USDC stablecoin execution, 1-click atomic Base <-> Stellar Circle CCTP V2 bridging via CctpForwarder, 3-source Multi-Oracle Median Guard, and multi-account AI agent batch planning on Stellar Protocol 30. Stock delivery passes through a Parallax settler wallet (see SECURITY.md).',
     },
     servers: [{ url: 'https://web-mu-rosy-80.vercel.app' }],
     paths: {
