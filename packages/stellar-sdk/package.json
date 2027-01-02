@@ -44,6 +44,11 @@
       "types": "./dist/constants.d.ts",
       "import": "./dist/constants.js",
       "default": "./dist/constants.js"
+    },
+    "./address": {
+      "types": "./dist/address.d.ts",
+      "import": "./dist/address.js",
+      "default": "./dist/address.js"
     }
   },
   "files": [

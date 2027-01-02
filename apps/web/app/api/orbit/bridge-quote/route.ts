@@ -9,7 +9,7 @@ import {
   encodeSolanaRecipient32,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { StrKey } from '@stellar/stellar-sdk';
+import { decodeStellarAddress32, validateStellarAddress } from '@/lib/stellarAddress';
 import { estimateAquariusXlmToUsdc } from '@parallaxtoken/stellar-sdk';
 
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -234,11 +234,14 @@ function validateRecipient(chain: BridgeChainId, recipient: string): { valid: bo
       return { valid: false, error: e instanceof Error ? e.message : 'Invalid Solana Base58 address.' };
     }
   }
-  if (StrKey.isValidEd25519PublicKey(trimmed)) {
-    const bytes = StrKey.decodeEd25519PublicKey(trimmed);
-    return { valid: true, encoded32Hex: `0x${Buffer.from(bytes).toString('hex')}` };
+  const stellarCheck = validateStellarAddress(trimmed, { fieldLabel: 'Stellar recipient address' });
+  if (stellarCheck.valid) {
+    const bytes = decodeStellarAddress32(trimmed);
+    if (bytes) {
+      return { valid: true, encoded32Hex: `0x${Buffer.from(bytes).toString('hex')}` };
+    }
   }
-  return { valid: false, error: 'Invalid Stellar G... public key.' };
+  return { valid: false, error: stellarCheck.error ?? 'Invalid Stellar address.' };
 }
 
 /**

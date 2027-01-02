@@ -9,7 +9,7 @@ import {
   STELLAR_MAINNET_CCTP,
   type FlagshipStockTicker,
 } from '@parallax/registry';
-import { StrKey } from '@stellar/stellar-sdk';
+import { decodeStellarAddress32, isValidStellarAddress } from '@/lib/stellarAddress';
 import { fetchRobinhoodAsset, fetchRobinhoodPrice } from '@/lib/server/robinhood';
 
 export const preferredRegion = ['sin1', 'hkg1'];
@@ -257,14 +257,10 @@ export async function GET(req: Request) {
   let stellarMintRecipientBytes32: string | null = null;
   let recipientValid: boolean | null = null;
   if (stellarRecipient) {
-    const isG = StrKey.isValidEd25519PublicKey(stellarRecipient);
-    const isM = StrKey.isValidMed25519PublicKey(stellarRecipient);
-    recipientValid = isG || isM;
-    if (isG) {
-      stellarMintRecipientBytes32 = `0x${Buffer.from(StrKey.decodeEd25519PublicKey(stellarRecipient)).toString('hex')}`;
-    } else if (isM) {
-      const rawM = StrKey.decodeMed25519PublicKey(stellarRecipient);
-      stellarMintRecipientBytes32 = `0x${Buffer.from(rawM.subarray(0, 32)).toString('hex')}`;
+    recipientValid = isValidStellarAddress(stellarRecipient);
+    const decoded = decodeStellarAddress32(stellarRecipient);
+    if (decoded) {
+      stellarMintRecipientBytes32 = `0x${Buffer.from(decoded).toString('hex')}`;
     }
   }
 

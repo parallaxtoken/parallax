@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ORDER_VENUE_LABELS, baseTokenFor, encodeSolanaRecipient32 } from '@parallax/registry';
-import { StrKey } from '@stellar/stellar-sdk';
+import { PLAIN_ACCOUNT_ONLY, isValidStellarAddress, validateStellarAddress } from '@/lib/stellarAddress';
 import { isAddress, type Address } from 'viem';
 import {
   BASE_USDC,
@@ -121,7 +121,7 @@ async function quote(req: Request) {
       decimals: token.decimals,
       amountRaw,
       from: sender,
-      to: StrKey.isValidEd25519PublicKey(to) ? to : PREVIEW_STELLAR,
+      to: isValidStellarAddress(to, PLAIN_ACCOUNT_ONLY) ? to : PREVIEW_STELLAR,
       receive,
       preview: true,
     });
@@ -175,7 +175,11 @@ export async function POST(req: Request) {
     const to = (body.to ?? '').trim();
     const receive = payoutAsset(body.receive);
     if (!validSender(venue, from)) return fail(400, 'Connect the wallet that holds the stock.');
-    if (!StrKey.isValidEd25519PublicKey(to)) return fail(400, 'Enter a Stellar address that starts with G.');
+    const payoutCheck = validateStellarAddress(to, {
+      allowedKinds: PLAIN_ACCOUNT_ONLY,
+      fieldLabel: 'Payout destination',
+    });
+    if (!payoutCheck.valid) return fail(400, payoutCheck.error!);
     if (!/^\d{1,40}$/.test(body.amountRaw ?? '') || BigInt(body.amountRaw!) <= 0n) return fail(400, 'Enter an amount to sell.');
     const amountRaw = BigInt(body.amountRaw!);
 

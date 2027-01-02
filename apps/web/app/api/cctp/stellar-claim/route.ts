@@ -14,6 +14,12 @@ import {
 import { toEventHash } from 'viem';
 import { acquireIrisBudget } from '@/lib/server/iris';
 import { relayToXlm } from '@/lib/server/autoXlm';
+import {
+  PLAIN_ACCOUNT_ONLY,
+  extractPlainAccount,
+  isValidStellarAddress,
+  validateStellarAddress,
+} from '@/lib/stellarAddress';
 
 export const preferredRegion = ['sin1', 'hkg1'];
 export const dynamic = 'force-dynamic';
@@ -122,11 +128,7 @@ function extractHookRecipient(msgBytes: Buffer): string | null {
   if (strLen !== 56 && strLen !== 69) return null;
   if (start + strLen > msgBytes.length) return null;
   const candidate = msgBytes.subarray(start, start + strLen).toString('utf8');
-  if (
-    StrKey.isValidEd25519PublicKey(candidate) ||
-    StrKey.isValidContract(candidate) ||
-    StrKey.isValidMed25519PublicKey(candidate)
-  ) {
+  if (isValidStellarAddress(candidate)) {
     return candidate;
   }
   return null;
@@ -181,7 +183,7 @@ async function extractSignedPxlmRecipientFromBaseTx(baseTxHash: string): Promise
         const strLen = buf[lenOffset] ?? 0;
         if ((strLen === 56 || strLen === 69) && lenOffset + 1 + strLen <= buf.length) {
           const candidate = buf.subarray(lenOffset + 1, lenOffset + 1 + strLen).toString('utf8');
-          if (StrKey.isValidEd25519PublicKey(candidate) || StrKey.isValidMed25519PublicKey(candidate)) {
+          if (isValidStellarAddress(candidate, ['account', 'muxed-account'])) {
             found.push(candidate);
           }
         }
@@ -235,12 +237,7 @@ async function ensureRelayerUsdcTrustline(relayerKp: Keypair): Promise<void> {
 }
 
 function normalizeGAccount(stellarAccount: string): string | null {
-  if (StrKey.isValidEd25519PublicKey(stellarAccount)) return stellarAccount;
-  if (StrKey.isValidMed25519PublicKey(stellarAccount)) {
-    const raw = StrKey.decodeMed25519PublicKey(stellarAccount);
-    return StrKey.encodeEd25519PublicKey(Buffer.from(raw.subarray(0, 32)));
-  }
-  return null;
+  return extractPlainAccount(stellarAccount);
 }
 
 async function checkStellarUsdcTrustline(stellarAccount: string): Promise<{ exists: boolean; hasUsdc: boolean }> {
@@ -637,8 +634,12 @@ export async function POST(req: Request) {
 
     // MODE 2: MANUAL USER-SIGNED CLAIM FALLBACK
     const caller = (body.callerStellarAddress ?? '').trim();
-    if (!StrKey.isValidEd25519PublicKey(caller)) {
-      return NextResponse.json({ ok: false, error: 'Valid Stellar G… caller address is required.' }, { status: 400 });
+    const callerCheck = validateStellarAddress(caller, {
+      allowedKinds: PLAIN_ACCOUNT_ONLY,
+      fieldLabel: 'Caller Stellar address',
+    });
+    if (!callerCheck.valid) {
+      return NextResponse.json({ ok: false, error: callerCheck.error }, { status: 400 });
     }
 
     // A hand-submitted mint into the relayer would bypass its delivery record and strand the funds.

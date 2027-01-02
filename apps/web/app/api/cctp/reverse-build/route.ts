@@ -3,6 +3,7 @@ import { PriceBusyError } from '@/lib/server/lifi';
 import { NextResponse } from 'next/server';
 import { baseTokenFor } from '@parallax/registry';
 import { Keypair, StrKey } from '@stellar/stellar-sdk';
+import { ALL_STELLAR_ADDRESS_KINDS, validateStellarAddress } from '@/lib/stellarAddress';
 import {
   createPublicClient,
   encodeFunctionData,
@@ -102,14 +103,13 @@ export async function POST(req: Request) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(senderEvm)) {
       return NextResponse.json({ ok: false, error: 'Valid Base 0x sender wallet is required.' }, { status: 400 });
     }
-    if (
-      !StrKey.isValidEd25519PublicKey(stellarRecipient) &&
-      !StrKey.isValidMed25519PublicKey(stellarRecipient)
-    ) {
-      return NextResponse.json(
-        { ok: false, error: 'Valid Stellar G… (or muxed M…) recipient address is required.' },
-        { status: 400 }
-      );
+    const recipientCheck = validateStellarAddress(stellarRecipient, {
+      allowedKinds:
+        receiveAsset === 'XLM' ? ['account', 'muxed-account'] : ALL_STELLAR_ADDRESS_KINDS,
+      fieldLabel: receiveAsset === 'XLM' ? 'Stellar XLM payout destination' : 'Stellar recipient address',
+    });
+    if (!recipientCheck.valid) {
+      return NextResponse.json({ ok: false, error: recipientCheck.error }, { status: 400 });
     }
 
     const baseClient = createPublicClient({ chain: base, transport: http(BASE_MAINNET_RPC) });

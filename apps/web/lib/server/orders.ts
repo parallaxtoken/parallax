@@ -11,6 +11,7 @@ import {
 } from '@stellar/stellar-sdk';
 import { retainedJournal } from './journal';
 import { SignedClient } from '@parallax/binance';
+import { PLAIN_ACCOUNT_ONLY, isValidStellarAddress } from '@/lib/stellarAddress';
 
 export const BOOK = (process.env.NEXT_PUBLIC_PARALLAXBOOK || '') as `0x${string}` | '';
 const chain = makeClient(process.env.BSC_RPC_URL);
@@ -102,7 +103,7 @@ export function diaryFor(orderId: string, rows: JournalRow[], tickerSymbol: stri
 }
 
 export async function ordersOf(owner: string): Promise<{ deployed: boolean; orders: OrderView[]; keeper: 'ok' | 'unconfigured' | 'unreachable' }> {
-  if (owner.startsWith('G')) {
+  if (isValidStellarAddress(owner, PLAIN_ACCOUNT_ONLY)) {
     // Query real on-chain Stellar Testnet ParallaxBook orders via Soroban RPC simulation
     const bookId = process.env.NEXT_PUBLIC_STELLAR_BOOK_ID || STELLAR_TESTNET.parallaxBookContractId;
     if (!bookId || !/^C[A-Z2-7]{55}$/.test(bookId)) {
