@@ -4,6 +4,40 @@
  * Mainnet contract IDs remain empty until Soroban Audit Bank sign-off (see `.deployments/mainnet.json`).
  */
 
+export type AssetBackingModel = 'DTC_1_TO_1' | 'TRACKER_NOTE' | 'TESTNET_DEMO';
+
+export type JurisdictionScope = 'US_AND_GLOBAL' | 'REG_S_NON_US' | 'DEX_PERMISSIONLESS';
+
+export type StellarComplianceMode =
+  | 'NONE'
+  | 'STELLAR_AUTH_REQUIRED'
+  | 'SOROBAN_ERC3643';
+
+export interface DtccReadinessMeta {
+  backingModel: AssetBackingModel;
+  complianceMode: StellarComplianceMode;
+  jurisdictionScope: JurisdictionScope;
+  /** Optional 9-character CUSIP when backed 1:1 by DTC-custodied securities. */
+  cusip?: string;
+  /** True when the asset issuer enforces trustline authorization or transfer compliance hooks. */
+  requiresIssuerAuth: boolean;
+}
+
+const chainlinkDataId = (prefix16Hex: string): `0x${string}` =>
+  `0x${prefix16Hex.padEnd(64, '0')}`;
+
+/**
+ * Verified live Chainlink Data Feeds shared Soroban proxy on Stellar Mainnet.
+ * Interface verified against Stellar Mainnet RPC (`latest_round(data_id: BytesN<32>, decimals: u32) -> Round`).
+ */
+export const CHAINLINK_STELLAR_MAINNET = {
+  proxyContractId: 'CDQBHEUGLDHMSUHG4IH33RJBUTMNCZOT4JIAQR4WZFRDZW6DR6S32ZLZ',
+  feeds: {
+    BTC_USD: chainlinkDataId('01a0b4d920000332'),
+    ETH_USD: chainlinkDataId('01d585327c000332'),
+  },
+} as const;
+
 export interface StellarNetworkConfig {
   networkPassphrase: string;
   rpcUrl: string;
@@ -17,6 +51,9 @@ export interface StellarNetworkConfig {
   parallaxP30OracleContractId?: string;
   parallaxDepositRouterContractId?: string;
   parallaxAgentPolicyContractId?: string;
+  parallaxAgentVaultContractId?: string;
+  parallaxDvpRouterContractId?: string;
+  chainlinkDataFeedsProxyContractId?: string;
   mockCctpMessengerContractId?: string;
   nativeXlmContractId?: string;
 }
@@ -35,6 +72,8 @@ export const STELLAR_TESTNET: StellarNetworkConfig = {
   parallaxP30OracleContractId: 'CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46',
   parallaxDepositRouterContractId: 'CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U',
   parallaxAgentPolicyContractId: 'CCFHQJU4FPVP4CRYPJIGTOXV25POOSPLUK7REXOX53JFLBTBBT4RR2ZU',
+  parallaxAgentVaultContractId: 'CBKHXSPCKDIHUSJ57M6JHNQQUO5UXZJ2QOFCZVEWPI2KFVXYFPQWAMUK',
+  parallaxDvpRouterContractId: 'CALF3AAJZKGR6MNEZB4YAU7F4WIAOL4LBOT57N5T5JXHTCWTAQXZ5DXV',
   parallaxCctpEntryContractId: 'CAKKM3V7OS7X5I76GNWHUCU4243KBCZ3G6CKGXEV34MZCIBYUJCBLT37',
   mockCctpMessengerContractId: 'CBNVUPC44B2JWP3MUSC2VIGRLT2WA6EM4L657HCTXISVFIQ33XMURETI',
   nativeXlmContractId: 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC',
@@ -52,6 +91,7 @@ export const STELLAR_MAINNET: StellarNetworkConfig = {
   parallaxRouterContractId: 'CDAB7RYZNXUPLWCHVRJW6SC3EGH4NR6PSU2IZSEOUEEIFKQ5CYDUS3M6',
   parallaxOracleContractId: '',
   parallaxCctpEntryContractId: 'CBI5TAWZE6IIVIA7IXVZBA43O6CSN7NLOGK44Y5F3NVEZPUXVM2EIZO3',
+  chainlinkDataFeedsProxyContractId: CHAINLINK_STELLAR_MAINNET.proxyContractId,
 };
 
 export interface StellarWrapperRecord {

@@ -6,8 +6,33 @@ use parallax_types::{
     PERSISTENT_TTL_THRESHOLD, WAD,
 };
 use soroban_sdk::{
-    contract, contractevent, contractimpl, contracttype, Address, BytesN, Env, Symbol, Vec,
+    contract, contractclient, contractevent, contractimpl, contracttype, Address, BytesN, Env,
+    Symbol, Vec,
 };
+
+/// Optional ERC-3643 / OpenZeppelin Soroban RWA identity registry interface.
+#[contractclient(name = "RwaComplianceClient")]
+pub trait RwaComplianceTrait {
+    fn is_verified(env: Env, wallet: Address) -> bool;
+}
+
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum AssetClass {
+    Equity = 0,
+    Etf = 1,
+    Treasury = 2,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RwaWrapperMeta {
+    pub asset_class: AssetClass,
+    pub requires_auth: bool,
+    pub cusip: BytesN<9>,
+    pub compliance_registry: Option<Address>,
+}
 
 #[contracttype]
 #[derive(Clone)]
@@ -22,6 +47,7 @@ pub enum RegistryDataKey {
     IsPaused(Address),
     CustomUnit(Address),
     OracleAsset(Address),
+    RwaMeta(Address),
 }
 
 #[contractevent]
@@ -95,6 +121,16 @@ pub struct OracleAssetLinked {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegistryUpgraded {
     pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RwaMetaUpdated {
+    #[topic]
+    pub token: Address,
+    pub asset_class: AssetClass,
+    pub requires_auth: bool,
+    pub cusip: BytesN<9>,
 }
 
 #[cfg(test)]
@@ -320,6 +356,65 @@ impl WrapperRegistry {
         );
         OracleAssetLinked { token, asset }.publish(&env);
         Ok(())
+    }
+
+    /// Attaches optional DTCC / regulated RWA metadata (`AssetClass`, `requires_auth`, `cusip`,
+    /// and optional Soroban ERC-3643 compliance registry) to a known wrapper token.
+    pub fn set_rwa_meta(
+        env: Env,
+        token: Address,
+        meta: RwaWrapperMeta,
+    ) -> Result<(), ParallaxError> {
+        Self::require_admin(&env);
+        let is_known: bool = env
+            .storage()
+            .persistent()
+            .get(&RegistryDataKey::Known(token.clone()))
+            .unwrap_or(false);
+        if !is_known {
+            return Err(ParallaxError::UnknownWrapper);
+        }
+        Self::set_persistent(&env, &RegistryDataKey::RwaMeta(token.clone()), &meta);
+        RwaMetaUpdated {
+            token,
+            asset_class: meta.asset_class,
+            requires_auth: meta.requires_auth,
+            cusip: meta.cusip,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn rwa_meta(env: Env, token: Address) -> Option<RwaWrapperMeta> {
+        env.storage()
+            .persistent()
+            .get(&RegistryDataKey::RwaMeta(token))
+    }
+
+    /// Pre-flight eligibility check for regulated RWA wrappers.
+    /// Returns `false` if paused or if a configured compliance registry rejects `wallet`.
+    pub fn is_eligible(env: Env, token: Address, wallet: Address) -> Result<bool, ParallaxError> {
+        let is_known: bool = env
+            .storage()
+            .persistent()
+            .get(&RegistryDataKey::Known(token.clone()))
+            .unwrap_or(false);
+        if !is_known {
+            return Err(ParallaxError::UnknownWrapper);
+        }
+        if Self::is_paused(env.clone(), token.clone()) {
+            return Ok(false);
+        }
+        if let Some(meta) = Self::rwa_meta(env.clone(), token) {
+            if let Some(reg) = meta.compliance_registry {
+                let verified = match RwaComplianceClient::new(&env, &reg).try_is_verified(&wallet) {
+                    Ok(Ok(v)) => v,
+                    _ => false,
+                };
+                return Ok(verified);
+            }
+        }
+        Ok(true)
     }
 
     pub fn wrapper_count(env: Env, ticker: Symbol) -> u32 {

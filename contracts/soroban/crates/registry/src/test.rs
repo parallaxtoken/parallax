@@ -428,3 +428,59 @@ fn oracle_reads_fail_closed() {
         Err(Ok(ParallaxError::UnsupportedDecimals))
     );
 }
+
+#[contract]
+pub struct MockRwaCompliance;
+
+#[contractimpl]
+impl MockRwaCompliance {
+    pub fn set_verified(env: Env, wallet: Address, ok: bool) {
+        env.storage().persistent().set(&wallet, &ok);
+    }
+
+    pub fn is_verified(env: Env, wallet: Address) -> bool {
+        env.storage().persistent().get(&wallet).unwrap_or(false)
+    }
+}
+
+#[test]
+fn rwa_meta_and_eligibility_gate_enforce_admin_auth_and_compliance_registry() {
+    let s = setup();
+    s.env.mock_all_auths();
+    let token = Address::generate(&s.env);
+    let alice = Address::generate(&s.env);
+    let comp_id = s.env.register(MockRwaCompliance, ());
+    let comp = MockRwaComplianceClient::new(&s.env, &comp_id);
+    let cusip = BytesN::from_array(&s.env, b"67066G104");
+
+    // Unknown token is rejected
+    let meta = RwaWrapperMeta {
+        asset_class: AssetClass::Equity,
+        requires_auth: true,
+        cusip: cusip.clone(),
+        compliance_registry: Some(comp_id.clone()),
+    };
+    assert_eq!(
+        s.reg.try_set_rwa_meta(&token, &meta),
+        Err(Ok(ParallaxError::UnknownWrapper))
+    );
+
+    s.reg
+        .add_wrapper(&symbol_short!("NVDA"), &token, &Issuer::Ondo, &false);
+    s.reg.set_rwa_meta(&token, &meta);
+    assert_admin_only(
+        &s,
+        "set_rwa_meta",
+        (token.clone(), meta.clone()).into_val(&s.env),
+    );
+    assert_eq!(s.reg.rwa_meta(&token), Some(meta));
+
+    // Unverified wallet -> ineligible
+    assert!(!s.reg.is_eligible(&token, &alice));
+    // Verified wallet -> eligible
+    comp.set_verified(&alice, &true);
+    assert!(s.reg.is_eligible(&token, &alice));
+    // Paused token -> ineligible even for verified wallet
+    s.reg.set_token_paused(&token, &true);
+    assert!(!s.reg.is_eligible(&token, &alice));
+}

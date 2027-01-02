@@ -13,6 +13,7 @@ members = [
     "crates/agent-policy",
     "crates/agent-vault",
     "crates/batch-router",
+    "crates/dvp-router",
     "crates/xlm-receiver",
 ]
 # The fuzz harness is its own workspace; CI runs it with cargo-fuzz on Linux nightly.

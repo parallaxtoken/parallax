@@ -1,0 +1,17 @@
+[package]
+name = "parallax-dvp-router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Zero-custody atomic Delivery-vs-Payment (DvP) router for regulated Stellar equities, ETFs, and U.S. Treasuries (DTCC DTS / AUTH_REQUIRED / Soroban ERC-3643 ready)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+parallax-types = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

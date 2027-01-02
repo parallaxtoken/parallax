@@ -1421,6 +1421,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "parallax-dvp-router"
+version = "0.3.0"
+dependencies = [
+ "parallax-types",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "parallax-mock-aquarius-pool"
 version = "0.3.0"
 dependencies = [

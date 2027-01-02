@@ -11,7 +11,11 @@
     },
     "wrapperRegistry": {
       "contractId": "CCMRGJKG2OCHEK47CIWYDEMJIEXGFGZR3MSHCC3JFQSJ3AM55II5ZIZ4",
-      "wasmHash": "10e723c29daabbf8a6d424fad2a28e8eb184f0f021d1a210c7320d5d14d53e71"
+      "wasmHash": "7486a0fdf645c3f1364e3c0e8c7d135fe8307b8572b9186ea70b78fd459642b9",
+      "protocol": "30-bell",
+      "sorobanSdk": "30.0.0",
+      "upgradeTx": "a9c48239104054648229abef3d6dc3bf3f6da9ed6c60fad90ebc2811f7dbc27f",
+      "rwaMetaVerifyTx": "b821fc4fd98b826f70112e3f2e4c7efee7fb1a94f69bd6b8c1b231cf2a8edae9"
     },
     "parallaxRouter": {
       "contractId": "CBWWSPN2I662A5MB2RKZ55I7YCATWQJXDWFYATLF2SK3N5WAVA6DNZP5",
@@ -23,11 +27,12 @@
     },
     "parallaxP30Oracle": {
       "contractId": "CDJLRUJIKHPMUQ5EK3HUBYS2NJMP7PYKPFGSQ5DHQPAFU2GLIBISLQ46",
-      "wasmHash": "f38212cdf057dfa4c1f310710bb36a26e0a7164f41dfd943c03be72ead791ebf",
+      "wasmHash": "64520da920989e6fd8df187e0bff20ae67e0078bd8ef9b024109bca5e1272433",
       "protocol": "30-bell",
       "sorobanSdk": "30.0.0",
       "deployTx": "91f82c23127607640e83f8be33b85213c8b77044e2a69d0e58ba864867698032",
-      "verifyTx": "1b02aea122a86a937b3d1c3e4bf9c65fa94d305ebbb966a93c487d533556af83"
+      "verifyTx": "1b02aea122a86a937b3d1c3e4bf9c65fa94d305ebbb966a93c487d533556af83",
+      "upgradeTx": "891c705445a3d32a17c7d6f95e3dd62646fffd7d85c787a452ea6a48a9d80672"
     },
     "parallaxDepositRouter": {
       "contractId": "CDIZM36YYPIYPH2GOSL26S36HAE4QK6CCKXOF4DAXA5MYQFQQHK2CJ4U",
@@ -87,6 +92,19 @@
         "maxOrderUsdc": "1000000000",
         "maxDailyPerOwnerUsdc": "5000000000"
       }
+    },
+    "parallaxDvpRouter": {
+      "contractId": "CALF3AAJZKGR6MNEZB4YAU7F4WIAOL4LBOT57N5T5JXHTCWTAQXZ5DXV",
+      "wasmHash": "12b76a13ea58ac3df0d7a6f0b6ec720b2eb9043bc65a08f6ae7434659d01f49e",
+      "protocol": 30,
+      "sorobanSdk": "30.0.0",
+      "deployedAt": "2027-01-02",
+      "uploadTx": "2ded8da60acd367143819377b086ed04ae634130c7d02bb31fb4a22a9d0333b6",
+      "deployTx": "3032b9fe59b98cdba12fdac8ae94e88c30136b135a3e26cc6931ebac20f11281",
+      "usdc": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+      "custodyModel": "zero-custody direct wallet-to-wallet DvP settlement (AUTH_REQUIRED SAC & ERC-3643 compatible)",
+      "smokeBuyTx": "e06e785a92caa062fd62f44eb76f1f1c444f100bf85f2fcd039645121b5953b8",
+      "smokeSwapTx": "d9d60e71961a3b6d8af0d162c8e4a0179d0276a1909a51248de2cebdea952521"
     },
     "parallaxAgentVaultV0": {
       "contractId": "CC6UNVIHRVNB6SKUWVN5JFNAIJVVSQMYKOHCUZYCZR7R5ARIFDMZAOTM",

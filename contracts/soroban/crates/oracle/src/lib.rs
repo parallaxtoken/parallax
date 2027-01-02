@@ -6,10 +6,35 @@ use parallax_types::{
     PERSISTENT_TTL_THRESHOLD,
 };
 use soroban_sdk::{
-    contract, contractevent, contractimpl, contracttype, Address, BytesN, Env, Vec,
+    contract, contractclient, contractevent, contractimpl, contracttype, Address, BytesN, Env,
+    Vec, I256,
 };
 
 const MAX_GUARD_FEEDS: u32 = 5;
+
+/// Live Chainlink Stellar Mainnet Data Feeds shared proxy ABI
+/// (`CDQBHEUGLDHMSUHG4IH33RJBUTMNCZOT4JIAQR4WZFRDZW6DR6S32ZLZ`).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChainlinkRound {
+    pub answer: I256,
+    pub round_id: u64,
+    pub timestamp: u64,
+}
+
+#[contractclient(name = "ChainlinkProxyClient")]
+pub trait ChainlinkProxyTrait {
+    fn decimals(env: Env, data_id: BytesN<32>) -> u32;
+    fn latest_round(env: Env, data_id: BytesN<32>, decimals: u32) -> ChainlinkRound;
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChainlinkFeedConfig {
+    pub proxy: Address,
+    pub data_id: BytesN<32>,
+    pub max_age_secs: u64,
+}
 
 #[contracttype]
 #[derive(Clone)]
@@ -18,6 +43,7 @@ pub enum OracleDataKey {
     Decimals,
     Price(OracleAsset),
     GuardConfig(OracleAsset),
+    ChainlinkFeed(OracleAsset),
 }
 
 #[contracttype]
@@ -76,6 +102,15 @@ pub struct OracleAdminUpdated {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OracleUpgraded {
     pub new_wasm_hash: BytesN<32>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChainlinkFeedConfigured {
+    pub asset: OracleAsset,
+    pub proxy: Address,
+    pub data_id: BytesN<32>,
+    pub max_age_secs: u64,
 }
 
 #[contract]
@@ -318,6 +353,78 @@ impl ParallaxOracle {
         })
     }
 
+    /// Links an asset to Chainlink's live Stellar Data Feeds shared proxy (`data_id` + freshness).
+    pub fn configure_chainlink_feed(
+        env: Env,
+        asset: OracleAsset,
+        proxy: Address,
+        data_id: BytesN<32>,
+        max_age_secs: u64,
+    ) -> Result<ChainlinkFeedConfig, ParallaxError> {
+        Self::require_admin(&env);
+        if max_age_secs == 0 {
+            return Err(ParallaxError::InvalidParams);
+        }
+        let cfg = ChainlinkFeedConfig {
+            proxy: proxy.clone(),
+            data_id: data_id.clone(),
+            max_age_secs,
+        };
+        let key = OracleDataKey::ChainlinkFeed(asset.clone());
+        env.storage().persistent().set(&key, &cfg);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, PERSISTENT_TTL_THRESHOLD, PERSISTENT_TTL_EXTEND_TO);
+
+        ChainlinkFeedConfigured {
+            asset,
+            proxy,
+            data_id,
+            max_age_secs,
+        }
+        .publish(&env);
+        Ok(cfg)
+    }
+
+    pub fn chainlink_feed(env: Env, asset: OracleAsset) -> Option<ChainlinkFeedConfig> {
+        env.storage()
+            .persistent()
+            .get(&OracleDataKey::ChainlinkFeed(asset))
+    }
+
+    /// Reads a fresh, positive price from Chainlink's shared Stellar Data Feeds proxy,
+    /// scaled to this oracle's `decimals()`. Fails closed on stale, future, or non-positive reads.
+    pub fn chainlink_price(env: Env, asset: OracleAsset) -> Result<OraclePriceData, ParallaxError> {
+        Self::extend_instance(&env);
+        let cfg: ChainlinkFeedConfig = env
+            .storage()
+            .persistent()
+            .get(&OracleDataKey::ChainlinkFeed(asset))
+            .ok_or(ParallaxError::OraclePriceMissing)?;
+
+        let target_dec = Self::decimals(env.clone());
+        let client = ChainlinkProxyClient::new(&env, &cfg.proxy);
+        let round = match client.try_latest_round(&cfg.data_id, &target_dec) {
+            Ok(Ok(r)) => r,
+            _ => return Err(ParallaxError::OraclePriceMissing),
+        };
+        let price = round
+            .answer
+            .to_i128()
+            .ok_or(ParallaxError::MathOverflow)?;
+        if price <= 0 {
+            return Err(ParallaxError::OraclePriceNonPositive);
+        }
+        let now = env.ledger().timestamp();
+        if round.timestamp.abs_diff(now) > cfg.max_age_secs {
+            return Err(ParallaxError::OraclePriceStale);
+        }
+        Ok(OraclePriceData {
+            price,
+            timestamp: round.timestamp,
+        })
+    }
+
     /// SEP-49 gated upgrade.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         Self::require_admin(&env);
@@ -389,6 +496,76 @@ mod test {
         assert_eq!(
             guard.try_guarded_median_price(&nvda),
             Err(Ok(ParallaxError::OracleDivergenceTooHigh))
+        );
+    }
+
+    #[contract]
+    pub struct MockChainlinkProxy;
+
+    #[contractimpl]
+    impl MockChainlinkProxy {
+        pub fn set_round(env: Env, data_id: BytesN<32>, answer: I256, timestamp: u64) {
+            env.storage().persistent().set(
+                &data_id,
+                &ChainlinkRound {
+                    answer,
+                    round_id: 42,
+                    timestamp,
+                },
+            );
+        }
+
+        pub fn decimals(_env: Env, _data_id: BytesN<32>) -> u32 {
+            8
+        }
+
+        pub fn latest_round(env: Env, data_id: BytesN<32>, _decimals: u32) -> ChainlinkRound {
+            env.storage().persistent().get(&data_id).unwrap()
+        }
+    }
+
+    #[test]
+    fn chainlink_proxy_adapter_reads_fresh_prices_and_rejects_stale_or_non_positive() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_798_000_000);
+
+        let admin = Address::generate(&env);
+        let oracle_id = env.register(ParallaxOracle, (&admin, &8u32));
+        let oracle = ParallaxOracleClient::new(&env, &oracle_id);
+
+        let proxy_id = env.register(MockChainlinkProxy, ());
+        let proxy = MockChainlinkProxyClient::new(&env, &proxy_id);
+
+        let mut raw_id = [0u8; 32];
+        raw_id[0] = 0x01;
+        raw_id[1] = 0xa0;
+        let data_id = BytesN::from_array(&env, &raw_id);
+        let asset = OracleAsset::Other(symbol_short!("NVDA"));
+
+        oracle.configure_chainlink_feed(&asset, &proxy_id, &data_id, &300u64);
+        proxy.set_round(&data_id, &I256::from_i128(&env, 13_542_000_000), &1_798_000_000);
+
+        let got = oracle.chainlink_price(&asset);
+        assert_eq!(got.price, 13_542_000_000);
+        assert_eq!(got.timestamp, 1_798_000_000);
+
+        // Stale round fails closed
+        proxy.set_round(
+            &data_id,
+            &I256::from_i128(&env, 13_542_000_000),
+            &(1_798_000_000 - 301),
+        );
+        assert_eq!(
+            oracle.try_chainlink_price(&asset),
+            Err(Ok(ParallaxError::OraclePriceStale))
+        );
+
+        // Non-positive round fails closed
+        proxy.set_round(&data_id, &I256::from_i128(&env, 0), &1_798_000_000);
+        assert_eq!(
+            oracle.try_chainlink_price(&asset),
+            Err(Ok(ParallaxError::OraclePriceNonPositive))
         );
     }
 }
