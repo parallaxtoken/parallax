@@ -1,6 +1,7 @@
 'use client';
 
 import { spendableXlm, toStroops, type HorizonAccount } from './spendable';
+import type { StellarNetworkMode } from './stellarNetwork';
 import {
   Account,
   Asset,
@@ -71,11 +72,12 @@ export async function connectFreighterWallet(): Promise<ActiveStellarWallet> {
 /** Signs a prepared XDR transaction with Freighter. */
 export async function signStellarTransactionXdr(
   xdr: string,
-  wallet: ActiveStellarWallet
+  wallet: ActiveStellarWallet,
+  networkPassphrase?: string
 ): Promise<string> {
   const freighter = await import('@stellar/freighter-api');
   const signed = await freighter.signTransaction(xdr, {
-    networkPassphrase: getNetworkPassphrase(),
+    networkPassphrase: networkPassphrase ?? getNetworkPassphrase(),
     address: wallet.publicKey,
   });
   if (signed?.error || !signed?.signedTxXdr) {
@@ -98,7 +100,8 @@ function bytesToBase64(bytes: Uint8Array): string {
  */
 export async function signStellarMessageSep53(
   message: string,
-  wallet: ActiveStellarWallet
+  wallet: ActiveStellarWallet,
+  networkPassphrase?: string
 ): Promise<{ signatureBase64: string; signerAddress: string }> {
   const freighter = await import('@stellar/freighter-api');
   if (typeof freighter.signMessage !== 'function') {
@@ -106,7 +109,7 @@ export async function signStellarMessageSep53(
   }
 
   const res = await freighter.signMessage(message, {
-    networkPassphrase: getNetworkPassphrase(),
+    networkPassphrase: networkPassphrase ?? getNetworkPassphrase(),
     address: wallet.publicKey,
   });
   if (res?.error || !res?.signedMessage) {
@@ -362,7 +365,10 @@ export interface StellarAssetHolding {
 }
 
 /** Fetches live XLM, USDC, USDC trustline status, and all detected Stellar assets for any connected account via Horizon. */
-export async function fetchStellarWalletBalances(publicKey: string): Promise<{
+export async function fetchStellarWalletBalances(
+  publicKey: string,
+  networkMode?: StellarNetworkMode
+): Promise<{
   xlm: number;
   usdc: number;
   hasUsdcTrustline: boolean;
@@ -372,10 +378,11 @@ export async function fetchStellarWalletBalances(publicKey: string): Promise<{
 }> {
   const none = { xlm: 0, usdc: 0, hasUsdcTrustline: false, stocks: {}, allAssets: [], spendable: { XLM: 0n, USDC: 0n } };
   try {
-    const res = await fetch(`${getHorizonUrl()}/accounts/${publicKey}`, { cache: 'no-store' });
+    const mainnet = networkMode ? networkMode === 'mainnet' : isMainnetMode();
+    const horizonUrl = mainnet ? 'https://horizon.stellar.org' : STELLAR_TESTNET.horizonUrl;
+    const res = await fetch(`${horizonUrl}/accounts/${publicKey}`, { cache: 'no-store' });
     if (!res.ok) return none;
     const data = (await res.json()) as HorizonAccount;
-    const mainnet = isMainnetMode();
     let xlm = 0;
     let usdc = 0;
     let usdcSpendable = 0n;

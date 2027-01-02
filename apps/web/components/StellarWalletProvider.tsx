@@ -7,6 +7,7 @@ import {
   connectFreighterWallet,
   fetchStellarWalletBalances,
 } from '@/lib/stellarWallet';
+import type { StellarNetworkMode } from '@/lib/stellarNetwork';
 
 export interface StellarBalances {
   xlm: number;
@@ -26,7 +27,7 @@ interface StellarWalletContextValue {
   clearError: () => void;
   connectFreighter: () => Promise<void>;
   disconnect: () => void;
-  refreshBalances: (pub?: string) => Promise<void>;
+  refreshBalances: (pub?: string, networkMode?: StellarNetworkMode) => Promise<void>;
 }
 
 const EMPTY_BALANCES: StellarBalances = {
@@ -64,10 +65,10 @@ export function StellarWalletProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   const refreshBalances = useCallback(
-    async (pub?: string) => {
+    async (pub?: string, networkMode?: StellarNetworkMode) => {
       const target = pub ?? wallet?.publicKey;
       if (!target) return;
-      const b = await fetchStellarWalletBalances(target);
+      const b = await fetchStellarWalletBalances(target, networkMode);
       setBalances(toStellarBalances(b));
     },
     [wallet?.publicKey]
