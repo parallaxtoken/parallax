@@ -21,8 +21,14 @@ export async function GET(req: Request) {
     );
   }
 
-  const isMainnet = process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet';
-  const rpcUrl = process.env.NEXT_PUBLIC_STELLAR_RPC_URL || STELLAR_TESTNET.rpcUrl;
+  const networkParam = (searchParams.get('network') || '').trim().toLowerCase();
+  const isMainnet =
+    networkParam === 'testnet'
+      ? false
+      : process.env.NEXT_PUBLIC_STELLAR_NETWORK === 'mainnet';
+  const rpcUrl = isMainnet
+    ? process.env.NEXT_PUBLIC_STELLAR_RPC_URL || 'https://mainnet.sorobanrpc.com'
+    : STELLAR_TESTNET.rpcUrl;
   const horizonUrl = isMainnet
     ? 'https://horizon.stellar.org'
     : 'https://horizon-testnet.stellar.org';
