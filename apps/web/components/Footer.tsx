@@ -5,7 +5,7 @@ const LINKS = [
   ['Home', '/'],
   ['Shelf', '/app'],
   ['Swap', '/app/swap'],
-  ['Agent', '/app/orbit'],
+  ['Agent', '/app/agent'],
   ['Docs', '/docs'],
   ['Claim Recovery', '/app/claim'],
 ] as const;

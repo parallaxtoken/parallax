@@ -19,7 +19,7 @@ const NAV_ITEMS: Array<{ label: string; href: string; external?: boolean }> = [
   { label: 'Home', href: '/' },
   { label: 'Shelf', href: '/app' },
   { label: 'Swap', href: '/app/swap' },
-  { label: 'Agent', href: '/app/orbit' },
+  { label: 'Agent', href: '/app/agent' },
   { label: 'Docs', href: '/docs' },
 ];
 

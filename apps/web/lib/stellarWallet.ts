@@ -68,14 +68,18 @@ export async function connectFreighterWallet(): Promise<ActiveStellarWallet> {
   return { publicKey: access.address, mode: 'freighter' };
 }
 
-/** Signs a prepared XDR transaction with Freighter. */
+/**
+ * Signs a prepared XDR transaction with Freighter. `networkPassphrase` defaults to the
+ * site's network; Testnet-only contracts (the Agent Vault) pass Testnet's explicitly.
+ */
 export async function signStellarTransactionXdr(
   xdr: string,
-  wallet: ActiveStellarWallet
+  wallet: ActiveStellarWallet,
+  networkPassphrase: string = getNetworkPassphrase()
 ): Promise<string> {
   const freighter = await import('@stellar/freighter-api');
   const signed = await freighter.signTransaction(xdr, {
-    networkPassphrase: getNetworkPassphrase(),
+    networkPassphrase,
     address: wallet.publicKey,
   });
   if (signed?.error || !signed?.signedTxXdr) {
