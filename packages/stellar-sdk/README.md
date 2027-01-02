@@ -1,8 +1,22 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/parallaxtoken/parallax/main/docs/media/parallax-logo.png" width="96" alt="Parallax logo" />
+</p>
+
 # @parallaxtoken/stellar-sdk
 
-Official TypeScript Developer SDK for **Parallax** on Stellar Soroban.
+[![npm](https://img.shields.io/npm/v/@parallaxtoken/stellar-sdk)](https://www.npmjs.com/package/@parallaxtoken/stellar-sdk)
+[![CI](https://github.com/parallaxtoken/parallax/actions/workflows/ci.yml/badge.svg)](https://github.com/parallaxtoken/parallax/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Integrated directly into `apps/web` to prepare cross-chain stock purchases (`ParallaxCctpClient`, `ParallaxRouterClient`), Parallax Agent orders (`ParallaxAgentVaultClient`), standing limit orders (`ParallaxBookClient`), on-chain share multiplier reads (`WrapperRegistryClient`), and Stellar SEP utilities (`Sep10Client`, `Sep38Client`).
+The TypeScript SDK for **Parallax**: buy and sell tokenized US stocks from a Stellar wallet, delivered to **Base, Solana, Robinhood Chain or BNB Chain** through Circle CCTP V2, and let **AI agents buy within rules the owner signed on-chain**.
+
+Every builder returns an unsigned transaction: the user's wallet, or the agent's own key, signs. The SDK never holds keys or funds.
+
+```bash
+npm install @parallaxtoken/stellar-sdk
+```
+
+Clients: `ParallaxAgentVaultClient` (Parallax Agent), `ParallaxCctpClient` and `ParallaxRouterClient` (cross-chain buys), `ParallaxBookClient` (standing orders), `WrapperRegistryClient` (share multipliers), `Sep10Client` and `Sep38Client` (Stellar SEPs). Node.js 22+, `@stellar/stellar-sdk` 17.
 
 ---
 

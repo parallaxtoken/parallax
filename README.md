@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/parallax-banner.svg" width="100%" alt="Parallax — The real price of a tokenized stock, net of the wrapper" />
+  <img src="docs/media/parallax-banner.svg" width="100%" alt="Parallax: buy and sell US stocks from a Stellar wallet, on any chain" />
 </p>
 
 <p align="center">
